@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use globset::GlobSet;
@@ -64,31 +64,6 @@ type Running = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 #[derive(Default)]
 pub struct SearchService {
     running: Running,
-    pacing: Arc<Mutex<Pacing>>,
-}
-
-// Search workers share a burst limit so parallel walks leave room in the event transport.
-#[derive(Default)]
-struct Pacing {
-    batch: Option<Instant>,
-    emitted: u8,
-}
-
-impl Pacing {
-    fn emit(&mut self, emit: impl FnOnce()) {
-        const WINDOW: Duration = Duration::from_millis(2);
-        if self.emitted == 16 {
-            if let Some(batch) = self.batch {
-                thread::sleep(WINDOW.saturating_sub(batch.elapsed()));
-            }
-            self.emitted = 0;
-        }
-        if self.emitted == 0 {
-            self.batch = Some(Instant::now());
-        }
-        self.emitted += 1;
-        emit();
-    }
 }
 
 impl SearchService {
@@ -100,7 +75,6 @@ impl SearchService {
     ) -> Result<SearchId, RpcError> {
         let config = Configuration {
             policy: scoped(&root)?,
-            pacing: self.pacing.clone(),
             root,
             regex: pattern::compile(
                 &params.query,
@@ -149,7 +123,6 @@ impl SearchService {
 
 struct Configuration {
     policy: PathPolicy,
-    pacing: Arc<Mutex<Pacing>>,
     root: PathBuf,
     regex: Regex,
     include: GlobSet,
@@ -236,14 +209,12 @@ fn search(
             done.files_matched += 1;
             done.match_count += matches.len() as u32;
             if let Some(path) = path.to_str() {
-                state(&config.pacing).emit(|| {
-                    emit(Event::Matches(SearchMatches {
-                        search_id: id.into(),
-                        path: path.into(),
-                        relative_path,
-                        matches,
-                    }))
-                });
+                emit(Event::Matches(SearchMatches {
+                    search_id: id.into(),
+                    path: path.into(),
+                    relative_path,
+                    matches,
+                }));
             }
         }
         done.truncated = done.match_count >= config.max_results;

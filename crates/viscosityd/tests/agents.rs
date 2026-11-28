@@ -1,5 +1,8 @@
+#[path = "support/wire.rs"]
+mod wire;
+
 use anyhow::{Context, Result, anyhow, ensure};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::SinkExt;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, process::Stdio, time::Duration};
 use tokio::{
@@ -22,10 +25,7 @@ struct Wire {
 }
 impl Wire {
     async fn recv(&mut self) -> Result<Value> {
-        let frame = tokio::time::timeout(Duration::from_secs(65), self.socket.next())
-            .await?
-            .context("RPC socket closed")??;
-        Ok(serde_json::from_str(frame.to_text()?)?)
+        tokio::time::timeout(Duration::from_secs(65), wire::json(&mut self.socket)).await?
     }
     async fn send(&mut self, value: Value) -> Result<()> {
         self.socket
@@ -354,7 +354,7 @@ printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-session"}
 '{"type":"assistant","message":{"id":"fixture-message","content":[{"type":"text","text":"final"}]}}' \
 '{"type":"result","is_error":false}'
 if [ "$input" = "settle" ]; then
-    sleep 2
+    while [ ! -f allow-process-exit ]; do sleep 0.02; done
     touch process-exited
     printf 'fixture late exit' >&2
     exit 2
@@ -431,6 +431,7 @@ fi
         "idle"
     );
     fixture.turn(&id, "next during cleanup", None).await?;
+    std::fs::File::create(fixture.root.path().join("allow-process-exit"))?;
     loop {
         let message = fixture.wire.event().await?;
         let event = &message["payload"]["event"];

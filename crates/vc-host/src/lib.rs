@@ -32,7 +32,7 @@ use std::{
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, Once, Weak},
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 use vc_fs::{PathPolicy, Watcher, canonical_directory};
 use vc_protocol::*;
 use vc_pty::{PtyEvent, PtyManager, SpawnOptions, detect_shells};
@@ -60,6 +60,7 @@ pub struct Host {
     pty: Arc<PtyManager>,
     remote: Arc<vc_ssh::Manager>,
     search: Arc<vc_search::SearchService>,
+    search_events: Arc<Mutex<Vec<mpsc::Sender<EventEnvelope>>>>,
     lsp: Arc<vc_lsp::Manager>,
     index: Arc<vc_index::Service>,
     extensions_gate: Arc<Mutex<()>>,
@@ -482,6 +483,7 @@ impl Host {
             pty: Arc::new(pty),
             remote,
             search: Arc::new(vc_search::SearchService::default()),
+            search_events: Arc::default(),
             lsp: lsp::manager(events.clone()),
             index,
             extensions_gate: Default::default(),
@@ -544,6 +546,19 @@ impl Host {
 
     pub fn subscribe(&self) -> broadcast::Receiver<EventEnvelope> {
         self.events.subscribe()
+    }
+
+    /// Search results cannot be reconstructed after a broadcast receiver lags.
+    /// Their bounded queue applies backpressure to the search worker instead.
+    pub fn subscribe_search(&self) -> mpsc::Receiver<EventEnvelope> {
+        let (send, receive) = mpsc::channel(128);
+        let mut subscribers = self
+            .search_events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        subscribers.retain(|sink| !sink.is_closed());
+        subscribers.push(send);
+        receive
     }
 
     pub async fn dispatch(&self, method: &str, params: Value) -> Result<Value> {
@@ -932,10 +947,34 @@ impl Host {
 
     fn search_start(&self, params: SearchStartParams) -> Result<SearchId> {
         let root = self.search_root(&params.root)?;
-        let events = self.events.clone();
-        self.search.start(root, params, move |event| match event {
-            vc_search::Event::Matches(matches) => emit(&events, SEARCH_MATCHES, matches),
-            vc_search::Event::Done(done) => emit(&events, SEARCH_DONE, done),
+        let subscribers = self.search_events.clone();
+        self.search.start(root, params, move |event| {
+            let (name, payload) = match event {
+                vc_search::Event::Matches(matches) => (SEARCH_MATCHES, encode(matches)),
+                vc_search::Event::Done(done) => (SEARCH_DONE, encode(done)),
+            };
+            let payload = match payload {
+                Ok(payload) => payload,
+                Err(error) => {
+                    tracing::error!(%error, name, "Cannot serialize search event");
+                    return;
+                }
+            };
+            let destinations = {
+                let mut subscribers = subscribers
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                subscribers.retain(|sink| !sink.is_closed());
+                subscribers.clone()
+            };
+            let event = EventEnvelope {
+                event: name.into(),
+                payload,
+            };
+            for sink in destinations {
+                // The transport drops its receiver on disconnect, releasing a blocked sender.
+                let _ = sink.blocking_send(event.clone());
+            }
         })
     }
 

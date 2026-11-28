@@ -130,6 +130,7 @@ async fn connection(
         return;
     }
     let mut events = host.subscribe();
+    let mut search_events = host.subscribe_search();
     if !matches!(
         timeout(
             WRITE_TIMEOUT,
@@ -181,10 +182,8 @@ async fn connection(
                             }
                         }
                     },
-                    Some(Ok(Message::Ping(payload))) => {
-                        if outgoing.try_send(Message::Pong(payload)).is_err() { break None; }
-                    }
-                    Some(Ok(Message::Pong(_))) => {}
+                    // Tungstenite queues the automatic Pong when it reads a Ping.
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                     Some(Ok(Message::Close(_)) | Err(_)) | None => break None,
                     Some(Ok(_)) => break Some(close_frame(4400, "Expected an RPC text frame")),
                 }
@@ -198,6 +197,9 @@ async fn connection(
                     Err(error) => tracing::warn!(%error, "RPC request task failed"),
                 }
             }
+            Some(event) = search_events.recv() => {
+                if enqueue(&outgoing, &event).await.is_err() { break None; }
+            }
             event = events.recv() => {
                 match event {
                     Ok(event) => if enqueue(&outgoing, &event).await.is_err() { break None; },
@@ -210,6 +212,7 @@ async fn connection(
             }
         }
     };
+    drop(search_events);
     if let Some(message) = close {
         let _ = outgoing.try_send(message);
     }

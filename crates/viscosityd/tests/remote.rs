@@ -3,6 +3,9 @@
 #[path = "../../vc-ssh/tests/support/fixture.rs"]
 mod fixture;
 
+#[path = "support/wire.rs"]
+mod wire;
+
 use anyhow::{Context, Result, ensure};
 use fixture::{Fixture, high_port};
 use futures_util::{SinkExt, StreamExt};
@@ -19,10 +22,7 @@ use vc_ssh::{Configuration, ConnectPlan, Event, KnownKeys, Manager, Transport};
 async fn read(
     socket: &mut WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>,
 ) -> Result<Value> {
-    let message = tokio::time::timeout(Duration::from_secs(12), socket.next())
-        .await?
-        .context("Missing RPC response")??;
-    Ok(serde_json::from_str(message.to_text()?)?)
+    tokio::time::timeout(Duration::from_secs(12), wire::json(socket)).await?
 }
 async fn call(
     socket: &mut WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>,

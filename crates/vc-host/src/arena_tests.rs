@@ -88,7 +88,9 @@ case "$1" in
  login) printf 'Logged in using ChatGPT\n'; exit 0 ;;
 esac
 prompt=$(cat)
-case "$prompt" in *Cancel*) exec sleep 30;; esac
+case "$prompt" in
+ *Cancel*) touch contestant-ready; exec python3 -c 'import signal; signal.alarm(30); signal.pause()' ;;
+esac
 "#;
         fs::write(&claude,setup.to_owned()+r#"
 case "$PWD" in *-1) printf 'first\n' > first.txt;; esac
@@ -254,6 +256,17 @@ async fn arena_cancel_interrupts_contestants_and_preserves_workspace() {
     let created = fixture
         .launch("Cancel fixture", candidates(true), Value::Null)
         .await;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        for contestant in &created.contestants {
+            let marker =
+                Path::new(contestant.worktree_path.as_ref().unwrap()).join("contestant-ready");
+            while !marker.is_file() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+    })
+    .await
+    .expect("Both contestants should reach their cancellation gate");
     fixture
         .call("arena.cancel", json!({"arenaId":created.arena.id}))
         .await;

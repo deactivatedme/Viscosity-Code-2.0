@@ -25,7 +25,11 @@ impl Fixture {
             git(&root, &args);
         }
         fs::write(root.join("README.md"), "Base project\n").unwrap();
-        if let Some(scenario) = &scenario {
+        let scripted = scenario.is_some();
+        if let Some(mut scenario) = scenario {
+            let markers = temp.path().join("markers");
+            fs::create_dir(&markers).unwrap();
+            scenario["markerDir"] = json!(markers);
             fs::write(root.join("mission-fixture.json"), scenario.to_string()).unwrap();
         } else {
             fs::write(root.join("math.js"), "exports.add = (a, b) => a + b;\n").unwrap();
@@ -41,7 +45,7 @@ impl Fixture {
             .as_str()
             .unwrap()
             .to_owned();
-        if scenario.is_some() {
+        if scripted {
             let executable = temp.path().join("claude-fixture");
             fs::write(
                 &executable,
@@ -63,6 +67,20 @@ impl Fixture {
             host,
             workspace,
         }
+    }
+
+    fn marker(&self, name: &str) -> PathBuf {
+        self._temp.path().join("markers").join(name)
+    }
+
+    async fn wait_for_marker(&self, name: &str) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !self.marker(name).exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("Missing mission fixture marker {name}"));
     }
 
     async fn start(&self, options: Value, reviewer: bool, real: bool) -> Mission {
@@ -150,7 +168,10 @@ fn terminal(data: &MissionDetails) -> bool {
 
 #[tokio::test]
 async fn missions_parallel_dependencies_passport_gates_and_finish() {
-    let fixture=Fixture::new(Some(json!({"tasks":[step("t1","one.txt",&[]),step("t2","two.txt",&[]),step("t3","three.txt",&["t1","t2"])]}))).await;
+    let fixture = Fixture::new(Some(json!({
+        "rendezvous":{"t1":"t2","t2":"t1"},
+        "tasks":[step("t1","one.txt",&[]),step("t2","two.txt",&[]),step("t3","three.txt",&["t1","t2"])]
+    }))).await;
     let original = fs::read(fixture.root.join(".git/index")).unwrap();
     let head = git(&fixture.root, &["rev-parse", "HEAD"]);
     let mission = fixture.start(json!({"maxParallel":2}), false, false).await;
@@ -190,24 +211,8 @@ async fn missions_parallel_dependencies_passport_gates_and_finish() {
         }
     }
     assert_eq!(peak, 2);
-    let mut times = Vec::new();
-    for task in approval.tasks.iter().take(2) {
-        let log = fixture
-            .host
-            .dispatch("agents.getSession", json!({"sessionId":task.session_id}))
-            .await
-            .unwrap();
-        let marker = log["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|entry| entry["event"]["text"].as_str())
-            .find_map(|text| text.strip_prefix("fixture-timing:"))
-            .unwrap();
-        let (start, end) = marker.split_once(':').unwrap();
-        times.push((start.parse::<u64>().unwrap(), end.parse::<u64>().unwrap()));
-    }
-    assert!(times[0].0 < times[1].1 && times[1].0 < times[0].1);
+    assert!(fixture.marker("t1.observed-t2").is_file());
+    assert!(fixture.marker("t2.observed-t1").is_file());
 
     for key in ["t1", "t2"] {
         fixture
@@ -249,7 +254,7 @@ async fn missions_parallel_dependencies_passport_gates_and_finish() {
         !passport["markdown"]
             .as_str()
             .unwrap()
-            .contains("fixture-timing:")
+            .contains("fixture-private-marker")
     );
 
     fixture
@@ -309,6 +314,35 @@ async fn missions_parallel_dependencies_passport_gates_and_finish() {
         .await
         .unwrap();
     assert!(fixture.root.join("three.txt").exists());
+}
+
+#[tokio::test]
+async fn missions_max_parallel_one_waits_for_the_first_implementer() {
+    let fixture = Fixture::new(Some(json!({
+        "hold":true,"serialTrace":true,
+        "tasks":[step("t1","one.txt",&[]),step("t2","two.txt",&[])]
+    })))
+    .await;
+    let mission = fixture
+        .start(
+            json!({"maxParallel":1,"approvePlan":false,"approveMerges":false}),
+            false,
+            false,
+        )
+        .await;
+    fixture.wait_for_marker("t1.started").await;
+    let running = fixture.get(&mission.id).await;
+    assert_eq!(running.tasks[0].status, MissionTaskStatus::Implementing);
+    assert_eq!(running.tasks[1].status, MissionTaskStatus::Pending);
+    fs::File::create(fixture.marker("release")).unwrap();
+    assert_eq!(
+        fixture.wait(&mission.id, terminal).await.mission.status,
+        MissionStatus::Completed
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.marker("order")).unwrap(),
+        "t1 started\nt1 finished\nt2 started\nt2 finished\n"
+    );
 }
 
 #[tokio::test]
@@ -419,7 +453,7 @@ async fn missions_retry_invalid_plan_review_and_validation() {
 #[tokio::test]
 async fn missions_conflict_retry_cancel_and_restart() {
     let fixture = Fixture::new(Some(
-        json!({"tasks":[step("t1","README.md",&[]),step("t2","README.md",&[])]}),
+        json!({"rendezvous":{"t1":"t2","t2":"t1"},"tasks":[step("t1","README.md",&[]),step("t2","README.md",&[])]}),
     ))
     .await;
     let m = fixture
@@ -451,7 +485,10 @@ async fn missions_conflict_retry_cancel_and_restart() {
         MissionStatus::Completed
     );
 
-    let mut f = Fixture::new(Some(json!({"delay":1,"tasks":[step("t1","slow.txt",&[])]}))).await;
+    let mut f = Fixture::new(Some(
+        json!({"hold":true,"tasks":[step("t1","slow.txt",&[])]}),
+    ))
+    .await;
     let m = f
         .start(
             json!({"approvePlan":false,"approveMerges":false}),
@@ -459,12 +496,7 @@ async fn missions_conflict_retry_cancel_and_restart() {
             false,
         )
         .await;
-    f.wait(&m.id, |d| {
-        d.tasks
-            .first()
-            .is_some_and(|t| t.status == MissionTaskStatus::Implementing)
-    })
-    .await;
+    f.wait_for_marker("t1.started").await;
     drop(f.host);
     f.host = engine(&f.root, &f.data);
     f.host
@@ -474,6 +506,7 @@ async fn missions_conflict_retry_cancel_and_restart() {
     let interrupted = f.get(&m.id).await;
     assert_eq!(interrupted.tasks[0].status, MissionTaskStatus::Interrupted);
     assert!(Path::new(interrupted.tasks[0].worktree_path.as_ref().unwrap()).exists());
+    fs::File::create(f.marker("release")).unwrap();
     f.host
         .dispatch("missions.retryTask", json!({"missionId":m.id,"key":"t1"}))
         .await
@@ -482,6 +515,8 @@ async fn missions_conflict_retry_cancel_and_restart() {
         f.wait(&m.id, terminal).await.mission.status,
         MissionStatus::Completed
     );
+    fs::remove_file(f.marker("t1.started")).unwrap();
+    fs::remove_file(f.marker("release")).unwrap();
     let cancel = f
         .start(
             json!({"approvePlan":false,"approveMerges":false}),
@@ -489,12 +524,7 @@ async fn missions_conflict_retry_cancel_and_restart() {
             false,
         )
         .await;
-    f.wait(&cancel.id, |d| {
-        d.tasks
-            .first()
-            .is_some_and(|t| t.status == MissionTaskStatus::Implementing)
-    })
-    .await;
+    f.wait_for_marker("t1.started").await;
     f.host
         .dispatch("missions.cancel", json!({"missionId":cancel.id}))
         .await

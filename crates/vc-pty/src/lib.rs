@@ -417,6 +417,11 @@ mod windows_tests {
         read_until(&events, &mut output, "777777");
         manager.write(&session.pty_id, b"exit /b 7\r").unwrap();
         await_exit(&events, &session.pty_id, &mut output, 7);
+        drop(manager);
+        assert!(matches!(
+            events.recv_timeout(Duration::from_secs(20)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
     }
 
     fn read_until(events: &mpsc::Receiver<PtyEvent>, output: &mut Vec<u8>, marker: &str) {
@@ -479,6 +484,11 @@ mod windows_tests {
             .unwrap();
         let mut output = Vec::new();
         await_exit(&events, &session.pty_id, &mut output, 0);
+        drop(manager);
+        assert!(matches!(
+            events.recv_timeout(Duration::from_secs(20)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
         assert!(visible_text(&output).contains("viscosity-conpty"));
     }
 
@@ -504,9 +514,5 @@ mod windows_tests {
                 }
             }
         }
-        assert!(matches!(
-            events.recv_timeout(Duration::from_millis(100)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
     }
 }

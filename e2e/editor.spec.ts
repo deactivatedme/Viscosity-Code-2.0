@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { startDaemon, stop } from "./daemon";
+import { wsConnection } from "../src/host/wsConnection";
 import { submitFolderPath } from "./workspace-fixture";
 
 const source = `// Inventory stays ordered by SKU.
@@ -47,8 +48,12 @@ inventory.add({ sku: "P-03", name: "Pencil", cents: 250 });
 export { Inventory, total };
 `;
 
-const test = base.extend<{ root: string }>({
-  root: async ({ page }, provide, info) => {
+const test = base.extend<{
+  root: string;
+  editorFixture: { root: string; endpoint: string; token: string };
+}>({
+  root: async ({ editorFixture }, provide) => provide(editorFixture.root),
+  editorFixture: async ({ page }, provide, info) => {
     const tmp = resolve("tmp");
     const dir = await mkdtemp(join(tmp, "m2a-e2e-"));
     const root = join(dir, "workspace");
@@ -74,7 +79,7 @@ const test = base.extend<{ root: string }>({
       await expect(
         page.getByRole("treeitem", { name: "README.md" }),
       ).toBeVisible();
-      await provide(root);
+      await provide({ root, endpoint: daemon.endpoint, token: daemon.token });
     } finally {
       await page.close();
       if (daemon) await stop(daemon.processHandle);
@@ -206,10 +211,26 @@ test("splits right from the palette and shares the text model", async ({
 test("restores a dirty buffer without writing the file", async ({
   page,
   root,
+  editorFixture: { endpoint, token },
 }) => {
   await openReadme(page);
   await typeLine(page, "restore this line");
-  await page.waitForTimeout(1500);
+  const host = wsConnection(endpoint, token);
+  try {
+    const { workspaces } = await host.call("workspace.recent", { limit: 1 });
+    expect(workspaces).toHaveLength(1);
+    await expect
+      .poll(async () => {
+        const { entry } = await host.call("recovery.get", {
+          workspaceId: workspaces[0].id,
+          path: join(root, "README.md"),
+        });
+        return entry?.content;
+      })
+      .toContain("restore this line");
+  } finally {
+    host.close();
+  }
   await page.reload();
   await expect(editor(page)).toContainText("restore this line");
   await expect(dirty(page)).toHaveCount(1);

@@ -103,17 +103,25 @@ fn reports_nonzero_exit_code() {
 fn writes_to_cat() {
     let fixture = Fixture::new();
     let session = fixture.spawn("stty -echo; printf ready; exec cat");
-    let event = fixture.events.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert!(matches!(event, PtyEvent::Data { ref bytes, .. } if bytes == b"ready"));
+    let mut output = Vec::new();
+    let mut collect = |length| {
+        while output.len() < length {
+            let event = fixture.events.recv_timeout(Duration::from_secs(2)).unwrap();
+            let PtyEvent::Data { offset, bytes, .. } = event else {
+                panic!("Terminal exited before writing the expected output");
+            };
+            assert_eq!(offset, output.len() as u64);
+            output.extend(bytes);
+        }
+    };
+    collect(b"ready".len());
     fixture
         .manager
         .write(&session.pty_id, b"line via PTY\n")
         .unwrap();
-    let event = fixture.events.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert!(
-        matches!(event, PtyEvent::Data { offset: 5, ref bytes, .. } if bytes == b"line via PTY\r\n")
-    );
+    collect(b"readyline via PTY\r\n".len());
     fixture.manager.kill(&session.pty_id).unwrap();
+    assert_eq!(output, b"readyline via PTY\r\n");
 }
 
 #[test]
@@ -132,7 +140,7 @@ fn adjusts_kernel_size() {
 #[test]
 fn kills_a_running_command_and_emits_exit() {
     let fixture = Fixture::new();
-    let session = fixture.spawn("sleep 600");
+    let session = fixture.spawn("read release");
     fixture.manager.kill(&session.pty_id).unwrap();
     fixture.manager.kill(&session.pty_id).unwrap();
     let event = fixture.events.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -186,7 +194,7 @@ fn caps_scrollback_and_preserves_contiguous_offsets_for_fast_output() {
 fn drop_reaps_a_running_child() {
     use rustix::process::{Pid, test_kill_process};
     let fixture = Fixture::new();
-    let session = fixture.spawn("sleep 600");
+    let session = fixture.spawn("read release");
     let pid = Pid::from_raw(session.pid.unwrap() as i32).unwrap();
     drop(fixture.manager);
     assert!(matches!(

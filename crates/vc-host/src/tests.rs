@@ -270,7 +270,14 @@ async fn hello_reports_launch_path_or_null() {
 async fn search_streams_matches_and_done_through_host_subscription() {
     let data = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("test.txt"), "content needle").unwrap();
+    const COUNT: usize = 300;
+    for index in 0..COUNT {
+        std::fs::write(
+            root.path().join(format!("test-{index}.txt")),
+            "content needle",
+        )
+        .unwrap();
+    }
     let host = Host::new(HostConfig {
         launch_path: None,
         data_dir: data.path().to_owned(),
@@ -279,7 +286,8 @@ async fn search_streams_matches_and_done_through_host_subscription() {
         host_version: "test".into(),
     })
     .unwrap();
-    let mut events = host.subscribe();
+    let mut events = host.subscribe_search();
+    let paused = host.subscribe_search();
     let params = json!({ "root":root.path(),"query":"needle","isRegex":false,"caseSensitive":true,"wholeWord":false,"include":[],"exclude":[],"useIgnoreFiles":false });
     assert_eq!(
         host.dispatch("search.start", params.clone())
@@ -292,25 +300,32 @@ async fn search_streams_matches_and_done_through_host_subscription() {
         .await
         .unwrap();
     let started = host.dispatch("search.start", params).await.unwrap();
-    for expected in ["search.matches", "search.done"] {
-        let event = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            loop {
-                let event = events.recv().await.unwrap();
-                if event.event.starts_with("search.") {
-                    break event;
-                }
+    let capacity = paused.max_capacity();
+    let mut paused = Some(paused);
+    let mut paths = BTreeSet::new();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            assert_eq!(event.payload["searchId"], started["searchId"]);
+            if event.event == "search.done" {
+                assert_eq!(event.payload["matchCount"], COUNT);
+                break;
             }
-        })
-        .await
-        .unwrap();
-        assert_eq!(event.event, expected);
-        assert_eq!(event.payload["searchId"], started["searchId"]);
-        if expected == "search.matches" {
+            assert_eq!(event.event, "search.matches");
             assert_eq!(event.payload["matches"][0]["startColumn"], 9);
-        } else {
-            assert_eq!(event.payload["matchCount"], 1);
+            assert!(paths.insert(event.payload["relativePath"].as_str().unwrap().to_owned()));
+            // The worker delivers to the fast subscriber first. At capacity + 1
+            // it can only continue once the paused subscriber drains or drops.
+            if paths.len() == capacity + 1 {
+                let receiver = paused.take().unwrap();
+                assert_eq!(receiver.len(), capacity);
+                drop(receiver);
+            }
         }
-    }
+    })
+    .await
+    .unwrap();
+    assert_eq!(paths.len(), COUNT);
 }
 
 #[tokio::test]

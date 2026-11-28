@@ -33,6 +33,7 @@ while line := sys.stdin.buffer.readline():
         document["version"] = params["textDocument"]["version"]
     elif method == "fake/first":
         waiting = identifier
+        send({"method": "window/logMessage", "params": {"type": 3, "message": "first request received"}})
     elif method == "fake/second":
         send({"id": identifier, "result": 2})
         send({"id": waiting, "result": 1})

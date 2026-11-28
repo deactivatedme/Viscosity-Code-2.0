@@ -79,10 +79,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             let host = Host::new(config)?;
             let mut events = host.subscribe();
+            let mut search = host.subscribe_search();
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    match events.recv().await {
+                    let next = tokio::select! {
+                        event = events.recv() => event,
+                        event = search.recv() => match event {
+                            Some(event) => Ok(event),
+                            None => break,
+                        }
+                    };
+                    match next {
                         Ok(event) => {
                             if let Err(error) = app_handle.emit("host-event", event) {
                                 tracing::warn!(%error, "Cannot forward host event");

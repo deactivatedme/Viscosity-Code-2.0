@@ -51,8 +51,9 @@ test("Femboy Mode animates, persists, changes variant and restores the previous 
     .poll(async () => (await canvasSample(canvas)).pixels)
     .toBeGreaterThan(0);
   const first = await canvasSample(canvas);
-  await page.waitForTimeout(500);
-  expect((await canvasSample(canvas)).checksum).not.toBe(first.checksum);
+  await expect
+    .poll(async () => (await canvasSample(canvas)).checksum)
+    .not.toBe(first.checksum);
 
   await page.getByRole("button", { name: /^Close Settings/ }).click();
   await expect(

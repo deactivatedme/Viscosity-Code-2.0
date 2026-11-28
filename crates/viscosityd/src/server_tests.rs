@@ -1,3 +1,6 @@
+#[path = "../tests/support/wire.rs"]
+mod wire;
+
 use super::*;
 use std::path::Path;
 use tokio::task::JoinHandle;
@@ -72,14 +75,16 @@ async fn send(client: &mut Client, value: Value) {
         .unwrap();
 }
 async fn receive(client: &mut Client) -> Message {
-    timeout(Duration::from_secs(7), client.next())
+    timeout(Duration::from_secs(7), wire::frame(client))
         .await
-        .unwrap()
         .unwrap()
         .unwrap()
 }
 async fn receive_json(client: &mut Client) -> Value {
-    serde_json::from_str(receive(client).await.to_text().unwrap()).unwrap()
+    timeout(Duration::from_secs(7), wire::json(client))
+        .await
+        .expect("RPC text frame timed out")
+        .unwrap()
 }
 async fn auth(client: &mut Client, token: &str) {
     send(client, json!({"type":"auth","token":token})).await;
@@ -111,6 +116,35 @@ async fn unauthenticated_client_times_out() {
     let fixture = Fixture::start().await;
     let mut client = fixture.connect().await;
     assert!(matches!(receive(&mut client).await, Message::Close(_)));
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn responds_to_ping_and_reports_the_close_reason() {
+    let fixture = Fixture::start().await;
+    let mut client = fixture.connect().await;
+    auth(&mut client, TOKEN).await;
+    assert_eq!(receive_json(&mut client).await["type"], "ready");
+    client
+        .send(Message::Ping(b"keepalive".as_slice().into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        receive(&mut client).await,
+        Message::Pong(b"keepalive".as_slice().into())
+    );
+    client
+        .send(Message::Binary(vec![1, 2, 3].into()))
+        .await
+        .unwrap();
+    let error = timeout(Duration::from_secs(7), wire::json(&mut client))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Unexpected WebSocket close 4400: Expected an RPC text frame"
+    );
     fixture.finish().await;
 }
 
@@ -225,8 +259,7 @@ async fn terminal_data_round_trip_over_websocket() {
     let mut output = Vec::new();
     timeout(Duration::from_secs(20), async {
         while id.is_none() || exit_code.is_none() {
-            let message = client.next().await.unwrap().unwrap();
-            let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            let frame = wire::json(&mut client).await.unwrap();
             if frame["id"] == 7 {
                 assert_eq!(frame["ok"], true, "{frame}");
                 id = Some(frame["result"]["ptyId"].clone());
@@ -304,12 +337,15 @@ async fn search_delivers_a_large_burst_without_dropping_the_rpc_connection() {
         "root":opened["result"]["rootPath"],"query":"needle","isRegex":false,"caseSensitive":true,"wholeWord":false,
         "include":[],"exclude":[],"useIgnoreFiles":false
     }})).await;
+    client
+        .send(Message::Ping(b"search burst".as_slice().into()))
+        .await
+        .unwrap();
     let (mut started, mut done) = (false, None);
     let mut matched = HashSet::new();
     timeout(Duration::from_secs(30), async {
         while !started || done.is_none() {
-            let message = client.next().await.unwrap().unwrap();
-            let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            let frame = wire::json(&mut client).await.unwrap();
             if frame["id"] == 8 {
                 assert_eq!(frame["ok"], true, "{frame}");
                 started = true;

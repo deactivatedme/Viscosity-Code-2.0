@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic Claude CLI stand-in for local mission fixtures."""
 import json
+import os
 import pathlib
 import re
 import sys
@@ -38,13 +39,33 @@ elif "Reviewer contract:" in prompt:
                           "message": "Use revised content."}] if request else [],
         }) + "\n```"
 else:
-    begin = time.time_ns()
     key = re.search(r"## Task ([\w-]+):", prompt).group(1)
     task = next(task for task in config["tasks"] if task["key"] == key)
-    if config.get("delay"):
-        time.sleep(config["delay"])
-    else:
-        time.sleep(.18 if key == "t1" else .28)
+    def mark(stage):
+        (markers / f"{key}.{stage}").touch()
+        if config.get("serialTrace"):
+            fd = os.open(markers / "order", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.write(fd, f"{key} {stage}\n".encode())
+            finally:
+                os.close(fd)
+
+    def wait_for(path):
+        deadline = time.monotonic() + 30
+        while not path.exists():
+            if time.monotonic() >= deadline:
+                sys.exit(f"Timed out waiting for fixture marker: {path}")
+            time.sleep(.01)
+
+    markers = pathlib.Path(config["markerDir"]) if "markerDir" in config else None
+    if markers:
+        mark("started")
+        other = config.get("rendezvous", {}).get(key)
+        if other:
+            wait_for(markers / f"{other}.started")
+            mark(f"observed-{other}")
+        if config.get("hold"):
+            wait_for(markers / "release")
     if not config.get("noChanges"):
         for file in task["files"]:
             path = pathlib.Path(file)
@@ -55,8 +76,10 @@ else:
             path.write_text(value + "\n")
     answer = "Visible summary for " + key + (" after revision" if resume else "")
 
-    emit({"type": "assistant", "message": {"id": session + "timing", "content": [
-        {"type": "thinking", "thinking": f"fixture-timing:{begin}:{time.time_ns()}"}]}})
+    if markers:
+        mark("finished")
+    emit({"type": "assistant", "message": {"id": session + "thinking", "content": [
+        {"type": "thinking", "thinking": "fixture-private-marker"}]}})
 
 emit({"type": "assistant", "message": {"id": session + "msg", "content": [{"type": "text", "text": answer}]}})
 emit({"type": "result", "subtype": "success", "is_error": False})

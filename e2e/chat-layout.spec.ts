@@ -166,11 +166,14 @@ const test = workspaceTest(
       `#!/bin/sh
 if [ "$1" = "--version" ]; then echo '2.1.332 (fixture)'; exit 0; fi
 if [ "$1" = "auth" ]; then printf '{"loggedIn":true,"subscriptionType":"test"}\\n'; exit 0; fi
-cat >/dev/null
+prompt=$(cat)
+case "$prompt" in
+  *"Thanks. Show the TypeScript again."*) gate=second ;;
+  *) gate=first ;;
+esac
 printf '%s\\n' '${serialize(init)}' '${serialize(use)}' '${serialize(tool)}'
-sleep .4
 printf '%s\\n' '${serialize(start)}' '${serialize(delta)}'
-sleep 1.1
+while [ ! -f ".reply-$gate" ]; do sleep 0.02; done
 printf '%s\\n' '${serialize(final)}' '${serialize(usage)}'
 `,
     );
@@ -267,6 +270,7 @@ test("chat streams with serif replies and opens, resizes and restores the workbe
     .getByRole("article", { name: "Assistant message" })
     .last();
   await expect(answer).toHaveCSS("font-family", /Source Serif/);
+  await writeFile(join(workspace, ".reply-first"), "");
   await expect(answer).toContainText("same scale");
   await expect(
     chat(page).getByRole("button", { name: "Copy code" }),
@@ -279,6 +283,7 @@ test("chat streams with serif replies and opens, resizes and restores the workbe
   await expect(
     chat(page).getByRole("button", { name: "Stop", exact: true }),
   ).toBeVisible();
+  await writeFile(join(workspace, ".reply-second"), "");
   await expect(
     chat(page).getByRole("button", { name: "Stop", exact: true }),
   ).toBeHidden();

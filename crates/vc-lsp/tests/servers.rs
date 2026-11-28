@@ -137,10 +137,27 @@ async fn fake_sync_requests_timeout_cancel_and_restart() {
     let latest = server.ask("fake/document", &path, json!({})).await;
     assert_eq!(latest["version"], 3);
     assert_eq!(latest["text"], "💡final");
-    let (first, second) = tokio::join!(server.ask("fake/first", &path, json!({})), async {
-        tokio::time::sleep(Duration::from_millis(25)).await;
-        server.ask("fake/second", &path, json!({})).await
-    });
+    let first = server
+        .manager
+        .request("test", "fake/first", &path, json!({}));
+    let second = async {
+        while let Some(event) = server.events.recv().await {
+            if matches!(event, Event::Log(log) if log.message == "first request received") {
+                return server
+                    .manager
+                    .request("test", "fake/second", &path, json!({}))
+                    .await
+                    .unwrap();
+            }
+        }
+        panic!("Fake LSP server did not acknowledge the first request");
+    };
+    let (first, second) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(first, second)
+    })
+    .await
+    .unwrap();
+    let first = first.unwrap();
     assert_eq!((first, second), (json!(1), json!(2)));
     let error = server
         .manager

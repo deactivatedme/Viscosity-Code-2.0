@@ -32,9 +32,9 @@ test("Ink stars really animate in the editor", async ({ page, workspace }) => {
     .poll(async () => (await canvasSample(canvas)).pixels)
     .toBeGreaterThan(0);
   const first = await canvasSample(canvas);
-  await page.waitForTimeout(500);
-  const second = await canvasSample(canvas);
-  expect(second.checksum).not.toBe(first.checksum);
+  await expect
+    .poll(async () => (await canvasSample(canvas)).checksum)
+    .not.toBe(first.checksum);
   await page.screenshot({ path: "tmp/shots/m4c-stars-ink.png" });
 });
 
@@ -44,13 +44,11 @@ test("uploaded wallpapers make the editor surface translucent until None is sele
 }) => {
   expect(workspace).toBeTruthy();
   await openSettings(page, "Background");
-  await page
-    .getByLabel("Add background images")
-    .setInputFiles({
-      name: "sunset.png",
-      mimeType: "image/png",
-      buffer: wallpaperPng(),
-    });
+  await page.getByLabel("Add background images").setInputFiles({
+    name: "sunset.png",
+    mimeType: "image/png",
+    buffer: wallpaperPng(),
+  });
   await page.getByRole("button", { name: "sunset.png", exact: true }).click();
   await expect(page.locator("img[data-wallpaper]")).toBeAttached();
   await page.screenshot({ path: "tmp/shots/m4c-background-settings.png" });
