@@ -119,7 +119,11 @@ impl Engine {
             .parent()
             .ok_or_else(|| RpcError::internal("Profile path is unavailable"))?;
         let profile = vc_platform::canonicalize(profile)?;
-        if let Ok(relative) = profile.strip_prefix(&root) {
+        if let Some(relative) = profile.ancestors().find_map(|ancestor| {
+            vc_platform::paths_equal(ancestor, &root)
+                .then(|| profile.strip_prefix(ancestor).ok())
+                .flatten()
+        }) {
             if relative.as_os_str().is_empty() {
                 return Err(RpcError::invalid_params(
                     "The host data directory cannot checkpoint itself",

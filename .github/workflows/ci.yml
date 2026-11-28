@@ -29,11 +29,14 @@ jobs:
       - run: npm run check
       - run: npx playwright install --with-deps chromium
       - run: node scripts/ci-run.mjs "Playwright" -- npm run e2e -- --workers=2
+      - name: Report end-to-end startup logs
+        if: failure()
+        run: node scripts/ci-run.mjs --logs tmp/m1-e2e-daemon.log tmp/m1-e2e-preview.log tmp/m1-e2e-setup.log
 
   windows:
     runs-on: windows-latest
     env:
-      RUST_BACKTRACE: "1"
+      RUST_BACKTRACE: "0"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6

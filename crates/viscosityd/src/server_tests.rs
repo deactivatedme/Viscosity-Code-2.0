@@ -210,42 +210,57 @@ async fn terminal_data_round_trip_over_websocket() {
     )
     .await;
     #[cfg(unix)]
-    let (program, args) = ("/bin/sh", Vec::<&str>::new());
+    let (program, args) = (
+        "/bin/sh",
+        vec!["-c", r#"read value; printf '%s' "$value"; exit 7"#],
+    );
     #[cfg(windows)]
-    let (program, args) = ("cmd.exe", vec!["/d", "/q", "/k", "echo ws-42"]);
-    let session = rpc(
-        &mut client,
-        "pty.spawn",
-        json!({
+    let (program, args) = ("cmd.exe", vec!["/d", "/s", "/c", "echo ws-42 & exit /b 7"]);
+    send(&mut client, json!({
+        "id": 7, "method": "pty.spawn", "params": {
             "program":program, "args":args, "cwd":workspace["result"]["rootPath"], "cols":80, "rows":24
-        }),
-    )
-    .await;
-    assert_eq!(session["ok"], true);
-    let id = &session["result"]["ptyId"];
-    #[cfg(unix)]
-    send(
-        &mut client,
-        json!({"id":8,"method":"pty.write","params":{"ptyId":id,"data":"echo ws-$((40+2))\n"}}),
-    )
-    .await;
+        }
+    })).await;
+    let (mut id, mut terminal_id, mut exit_code) = (None, None, None);
     let mut output = Vec::new();
-    loop {
-        let frame = receive_json(&mut client).await;
-        if frame["event"] != "pty.data" {
-            assert_ne!(frame["event"], "pty.exit");
-            continue;
+    timeout(Duration::from_secs(20), async {
+        while id.is_none() || exit_code.is_none() {
+            let message = client.next().await.unwrap().unwrap();
+            let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            if frame["id"] == 7 {
+                assert_eq!(frame["ok"], true, "{frame}");
+                id = Some(frame["result"]["ptyId"].clone());
+                #[cfg(unix)]
+                send(
+                    &mut client,
+                    json!({"id":8,"method":"pty.write","params":{
+                        "ptyId":id,"data":"ws-42\n"
+                    }}),
+                )
+                .await;
+            } else if matches!(frame["event"].as_str(), Some("pty.data" | "pty.exit")) {
+                let payload = &frame["payload"];
+                let expected = terminal_id.get_or_insert_with(|| payload["ptyId"].clone());
+                assert_eq!(*expected, payload["ptyId"]);
+                if frame["event"] == "pty.data" {
+                    assert_eq!(payload["offset"], output.len());
+                    output.extend(
+                        STANDARD
+                            .decode(payload["dataBase64"].as_str().unwrap())
+                            .unwrap(),
+                    );
+                } else {
+                    assert!(exit_code.is_none());
+                    exit_code = payload["exitCode"].as_u64();
+                    assert_eq!(exit_code, Some(7));
+                }
+            }
         }
-        assert_eq!(&frame["payload"]["ptyId"], id);
-        output.extend(
-            STANDARD
-                .decode(frame["payload"]["dataBase64"].as_str().unwrap())
-                .unwrap(),
-        );
-        if String::from_utf8_lossy(&output).contains("ws-42") {
-            break;
-        }
-    }
+    })
+    .await
+    .expect("PTY did not deliver its spawn response and exit");
+    assert_eq!(terminal_id, id);
+    assert!(String::from_utf8_lossy(&output).contains("ws-42"));
     assert_eq!(
         rpc(&mut client, "pty.close", json!({"ptyId":id})).await["ok"],
         true
@@ -257,41 +272,73 @@ async fn terminal_data_round_trip_over_websocket() {
 async fn search_delivers_a_large_burst_without_dropping_the_rpc_connection() {
     let fixture = Fixture::start().await;
     let count = 2500;
+    let nested = fixture.workspace.path().join("nested");
+    std::fs::create_dir(&nested).unwrap();
     for index in 0..count {
-        std::fs::write(
-            fixture.workspace.path().join(format!("entry-{index}.txt")),
-            "needle",
-        )
-        .unwrap();
+        std::fs::write(nested.join(format!("entry-{index}.txt")), "needle").unwrap();
     }
     let mut client = fixture.connect().await;
     auth(&mut client, TOKEN).await;
     assert_eq!(receive_json(&mut client).await["type"], "ready");
+    // The burst exercises search and the socket, without a second scanner
+    // contending for the fixture's files.
+    assert_eq!(
+        rpc(
+            &mut client,
+            "settings.set",
+            json!({
+                "scope": "user", "key": "index.enabled", "value": false,
+            })
+        )
+        .await["ok"],
+        true
+    );
     let opened = rpc(
         &mut client,
         "workspace.open",
         json!({"path":fixture.workspace.path()}),
     )
     .await;
-    assert_eq!(opened["ok"], true);
+    assert_eq!(opened["ok"], true, "{opened}");
     send(&mut client, json!({"id":8,"method":"search.start","params":{
-        "root":fixture.workspace.path(),"query":"needle","isRegex":false,"caseSensitive":true,"wholeWord":false,
+        "root":opened["result"]["rootPath"],"query":"needle","isRegex":false,"caseSensitive":true,"wholeWord":false,
         "include":[],"exclude":[],"useIgnoreFiles":false
     }})).await;
-    let mut matches = 0;
-    let done = loop {
-        let response = receive_json(&mut client).await;
-        if response["id"] == 8 {
-            assert_eq!(response["ok"], true);
+    let (mut started, mut done) = (false, None);
+    let mut matched = HashSet::new();
+    timeout(Duration::from_secs(30), async {
+        while !started || done.is_none() {
+            let message = client.next().await.unwrap().unwrap();
+            let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            if frame["id"] == 8 {
+                assert_eq!(frame["ok"], true, "{frame}");
+                started = true;
+            }
+            if frame["event"] == "search.matches" {
+                let relative = frame["payload"]["relativePath"].as_str().unwrap();
+                assert!(
+                    relative.starts_with("nested/") && !relative.contains('\\'),
+                    "{relative}"
+                );
+                assert!(
+                    matched.insert(relative.to_owned()),
+                    "duplicate match: {relative}"
+                );
+            }
+            if frame["event"] == "search.done" {
+                done = Some(frame["payload"].clone());
+            }
         }
-        if response["event"] == "search.matches" {
-            matches += 1;
-        }
-        if response["event"] == "search.done" {
-            break response["payload"].clone();
-        }
-    };
-    assert_eq!(matches, count);
-    assert_eq!(done["matchCount"], count);
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "Search burst stalled: started={started}, matches={}, done={done:?}",
+            matched.len()
+        )
+    });
+    assert_eq!(matched.len(), count);
+    assert_eq!(done.unwrap()["matchCount"], count);
+    assert_eq!(rpc(&mut client, "host.hello", json!({})).await["ok"], true);
     fixture.finish().await;
 }

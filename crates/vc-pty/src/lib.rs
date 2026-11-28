@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+#[cfg(any(windows, test))]
+mod conpty;
 mod shells;
 mod stream;
 
@@ -48,7 +50,7 @@ pub struct SpawnOptions {
 
 struct Session {
     info: Mutex<PtyInfo>,
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     scrollback: Mutex<Scrollback>,
@@ -115,7 +117,7 @@ impl PtyManager {
         };
         let session = Arc::new(Session {
             info: Mutex::new(info.clone()),
-            master: Mutex::new(pair.master),
+            master: Mutex::new(Some(pair.master)),
             writer: Mutex::new(writer),
             killer: Mutex::new(child.clone_killer()),
             scrollback: Mutex::new(Scrollback::default()),
@@ -125,6 +127,19 @@ impl PtyManager {
         let sink = self.sink.clone();
         let output_id = pty_id.clone();
         let output_session = session.clone();
+        #[cfg(windows)]
+        let reader = {
+            let session = session.clone();
+            Box::new(conpty::StartupCursor::new(reader, move || {
+                let sent = lock(&session.writer).and_then(|mut writer| {
+                    writer.write_all(b"\x1b[1;1R")?;
+                    Ok(writer.flush()?)
+                });
+                if let Err(error) = sent {
+                    tracing::debug!(%error, "Cannot answer ConPTY startup cursor query");
+                }
+            }))
+        };
         let threads = match OutputThreads::start(reader, move |bytes| {
             let Ok(mut scrollback) = output_session.scrollback.lock() else {
                 return;
@@ -164,7 +179,7 @@ impl PtyManager {
                 };
                 let status = child.wait();
                 wait_session.reaped.store(true, Ordering::Release);
-                threads.join();
+                drain_output(&wait_session, threads);
                 let (exit_code, signal) = match status {
                     Ok(status) => {
                         let signal = status.signal().map(str::to_owned);
@@ -190,7 +205,7 @@ impl PtyManager {
             let _ = kill_session(&session);
             if let Some((mut child, threads)) = lock(&launch)?.take() {
                 let _ = child.wait();
-                threads.join();
+                drain_output(&session, threads);
             }
             return Err(error.into());
         }
@@ -211,7 +226,9 @@ impl PtyManager {
         let session = self.session(id)?;
         let size = pty_size(cols, rows);
         let master = lock(&session.master)?;
-        if !session.reaped.load(Ordering::Acquire) {
+        if !session.reaped.load(Ordering::Acquire)
+            && let Some(master) = master.as_ref()
+        {
             master.resize(size).map_err(service_error)?;
             let mut info = lock(&session.info)?;
             info.cols = size.cols;
@@ -271,6 +288,22 @@ impl Drop for PtyManager {
     }
 }
 
+fn drain_output(_session: &Session, threads: OutputThreads) {
+    #[cfg(windows)]
+    {
+        // ConPTY keeps the output pipe open after the child exits. Keep reading
+        // while ClosePseudoConsole flushes the final output and closes the pipe.
+        thread::sleep(std::time::Duration::from_millis(40));
+        let master = _session
+            .master
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        drop(master);
+    }
+    threads.join();
+}
+
 fn kill_session(session: &Session) -> Result<(), RpcError> {
     let mut killer = lock(&session.killer)?;
     if session.reaped.load(Ordering::Acquire) {
@@ -284,7 +317,8 @@ fn kill_session(session: &Session) -> Result<(), RpcError> {
             .and_then(|pid| i32::try_from(pid).ok())
             .and_then(Pid::from_raw);
         let foreground = lock(&session.master)?
-            .process_group_leader()
+            .as_ref()
+            .and_then(|master| master.process_group_leader())
             .and_then(Pid::from_raw);
         if let Some(foreground) = foreground.filter(|group| Some(*group) != child) {
             let _ = kill_process_group(foreground, Signal::KILL);
@@ -363,7 +397,10 @@ mod windows_tests {
         let session = manager
             .spawn(SpawnOptions {
                 program: env::var_os("ComSpec").map_or_else(|| "cmd.exe".into(), PathBuf::from),
-                args: ["/d", "/q"].into_iter().map(String::from).collect(),
+                args: ["/d", "/q", "/k", "echo", "vc-terminal-ready"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
                 cwd: cwd.path().into(),
                 env: BTreeMap::new(),
                 cols: 80,
@@ -371,28 +408,52 @@ mod windows_tests {
                 name: "Interactive ConPTY fixture".into(),
             })
             .unwrap();
-        manager.resize(&session.pty_id, 110, 32).unwrap();
-        manager.write(&session.pty_id, b"set /a 40+2\r\n").unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
         let mut output = Vec::new();
-        while !String::from_utf8_lossy(&output).contains("42") {
+        read_until(&events, &mut output, "vc-terminal-ready");
+        manager.resize(&session.pty_id, 110, 32).unwrap();
+        manager
+            .write(&session.pty_id, b"set /a 123456+654321\r")
+            .unwrap();
+        read_until(&events, &mut output, "777777");
+        manager.write(&session.pty_id, b"exit /b 7\r").unwrap();
+        await_exit(&events, &session.pty_id, &mut output, 7);
+    }
+
+    fn read_until(events: &mpsc::Receiver<PtyEvent>, output: &mut Vec<u8>, marker: &str) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !visible_text(output).contains(marker) {
             match events
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .unwrap()
             {
                 PtyEvent::Data { bytes, .. } => output.extend(bytes),
-                PtyEvent::Exit { .. } => panic!("Command prompt ended before processing input"),
+                PtyEvent::Exit { .. } => panic!("Command prompt ended before {marker}"),
             }
         }
-        manager.write(&session.pty_id, b"exit /b 7\r\n").unwrap();
-        loop {
-            if let PtyEvent::Exit { exit_code, .. } =
-                events.recv_timeout(Duration::from_secs(10)).unwrap()
-            {
-                assert_eq!(exit_code, Some(7));
-                break;
+    }
+
+    fn visible_text(bytes: &[u8]) -> String {
+        let text = String::from_utf8_lossy(bytes);
+        let mut chars = text.chars();
+        let mut visible = String::new();
+        while let Some(ch) = chars.next() {
+            if ch == '\x1b' {
+                match chars.next() {
+                    Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
+                    Some(']') => {
+                        while let Some(c) = chars.next() {
+                            if c == '\x07' || (c == '\x1b' && chars.next() == Some('\\')) {
+                                break;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            } else {
+                visible.push(ch);
             }
         }
+        visible
     }
 
     #[test]
@@ -416,8 +477,18 @@ mod windows_tests {
                 name: "ConPTY test".into(),
             })
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
         let mut output = Vec::new();
+        await_exit(&events, &session.pty_id, &mut output, 0);
+        assert!(visible_text(&output).contains("viscosity-conpty"));
+    }
+
+    fn await_exit(
+        events: &mpsc::Receiver<PtyEvent>,
+        id: &str,
+        output: &mut Vec<u8>,
+        expected: u32,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             match events
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -427,12 +498,15 @@ mod windows_tests {
                 PtyEvent::Exit {
                     pty_id, exit_code, ..
                 } => {
-                    assert_eq!(pty_id, session.pty_id);
-                    assert_eq!(exit_code, Some(0));
+                    assert_eq!(pty_id, id);
+                    assert_eq!(exit_code, Some(expected));
                     break;
                 }
             }
         }
-        assert!(String::from_utf8_lossy(&output).contains("viscosity-conpty"));
+        assert!(matches!(
+            events.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
     }
 }

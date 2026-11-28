@@ -8,7 +8,7 @@ import {
   token,
   wallpaperPng,
 } from "./background-fixture";
-import { workspaceTest } from "./workspace-fixture";
+import { submitFolderPath, workspaceTest } from "./workspace-fixture";
 
 const test = workspaceTest(async (root) => {
   await mkdir(join(root, "src"));
@@ -81,9 +81,7 @@ test("Femboy Mode animates, persists, changes variant and restores the previous 
     .poll(async () => (await canvasSample(canvas)).pixels)
     .toBeGreaterThan(0);
   await page.keyboard.press("Control+O");
-  const folder = page.getByRole("textbox", { name: "Folder path on host" });
-  await folder.fill(workspace);
-  await folder.press("Enter");
+  await submitFolderPath(page, workspace);
   await expect(page.getByRole("tree")).toBeVisible();
 
   await openSettings(page, "Background");

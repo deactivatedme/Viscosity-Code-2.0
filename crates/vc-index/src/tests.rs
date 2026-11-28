@@ -118,10 +118,7 @@ fn reconcile_delta_filters_and_derived_schema() {
     assert_eq!(status.files, 6);
     let deps = query::dependencies(&reader, &root, "front/view.ts").unwrap();
     assert!(
-        deps.imports[0]
-            .resolved_path
-            .as_deref()
-            .unwrap()
+        std::path::Path::new(deps.imports[0].resolved_path.as_deref().unwrap())
             .ends_with("lib/index.ts")
     );
     assert!(deps.imports[1].resolved_path.is_none());
@@ -158,7 +155,7 @@ fn reconcile_delta_filters_and_derived_schema() {
         )
         .unwrap()
     };
-    assert!(context()[0].path.ends_with("front/view.ts"));
+    assert!(std::path::Path::new(&context()[0].path).ends_with("front/view.ts"));
     assert_eq!(
         context().iter().map(|item| &item.path).collect::<Vec<_>>(),
         context().iter().map(|item| &item.path).collect::<Vec<_>>()

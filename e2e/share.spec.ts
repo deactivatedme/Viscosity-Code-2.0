@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import ink from "../src/design/themes/ink.json" with { type: "json" };
 import { startDaemon, stop } from "./daemon";
-import { workspaceTest } from "./workspace-fixture";
+import { submitFolderPath, workspaceTest } from "./workspace-fixture";
 
 const test = workspaceTest(async (root) => {
   await writeFile(join(root, "README.md"), "Share fixture");
@@ -71,9 +71,7 @@ test("shares, reviews and imports a theme, a three-item pack and an incomplete c
       page.getByRole("heading", { name: "Viscosity Code" }),
     ).toBeVisible();
     await page.keyboard.press("Control+O");
-    const folder = page.getByRole("textbox", { name: "Folder path on host" });
-    await folder.fill(root);
-    await folder.press("Enter");
+    await submitFolderPath(page, root);
     await expect(page.getByRole("tree")).toBeVisible();
 
     await enterCode(page, themeCode);

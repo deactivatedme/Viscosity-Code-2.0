@@ -4,6 +4,7 @@ import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { stripVTControlCharacters } from "node:util";
 
 import { startDaemon, stop } from "./daemon";
 import { unavailableSshFixture } from "./tools";
@@ -12,6 +13,8 @@ import { PrivateSshd } from "./sshdFixture";
 export default async function setup() {
   const tmp = resolve("tmp");
   await mkdir(join(tmp, "shots"), { recursive: true });
+  const setupLog = join(tmp, "m1-e2e-setup.log");
+  await rm(setupLog, { force: true });
   const dir = await mkdtemp(join(tmp, "m1-e2e-"));
   const repo = join(dir, "workspace");
   const children: ChildProcess[] = [];
@@ -63,7 +66,9 @@ export default async function setup() {
         else resolveReady();
       }
       viteLines.on("line", (line) => {
-        if (line.includes("http://localhost:4173/")) done();
+        // CI forces color, including inside the URL that Vite prints.
+        if (stripVTControlCharacters(line).includes("http://localhost:4173/"))
+          done();
       });
       vite.once("error", done);
       vite.once("exit", (code) =>
@@ -94,7 +99,15 @@ export default async function setup() {
     process.env.M1_TOKEN = daemon.token;
     return cleanup;
   } catch (error) {
-    await cleanup();
+    const detail =
+      error instanceof Error ? (error.stack ?? error.message) : String(error);
+    const message = `Playwright globalSetup failed: ${detail}`;
+    console.error(message);
+    try {
+      await writeFile(setupLog, message + "\n");
+    } finally {
+      await cleanup();
+    }
     throw error;
   }
 }

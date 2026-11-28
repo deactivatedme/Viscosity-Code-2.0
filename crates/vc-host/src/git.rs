@@ -6,6 +6,7 @@ use std::{
 };
 use vc_fs::PathPolicy;
 use vc_git::{Repo, path_text};
+use vc_platform::paths_equal;
 use vc_protocol::*;
 
 impl Host {
@@ -169,16 +170,22 @@ impl Host {
             let path = Path::new(&p.path);
             let id = self.git_workspace_id(repo.root())?;
             let parent = self.git_worktree_dir(&id, false).map_err(managed_only)?;
-            if path.parent() != Some(parent.as_path())
-                || policy.resolve(path).map_err(managed_only)? != path
+            let resolved = policy.resolve(path).map_err(managed_only)?;
+            if !path
+                .parent()
+                .is_some_and(|actual| paths_equal(actual, &parent))
+                || path
+                    .symlink_metadata()
+                    .is_ok_and(|metadata| metadata.is_symlink())
             {
                 return Err(managed_only(()));
             }
+            let path = resolved.as_path();
             let mut worktree = repo
                 .worktrees()?
                 .worktrees
                 .into_iter()
-                .find(|tree| Path::new(&tree.path) == path && managed(&parent, tree))
+                .find(|tree| paths_equal(Path::new(&tree.path), path) && managed(&parent, tree))
                 .ok_or_else(|| managed_only(()))?;
             if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
                 let owned = format!("viscosity/{name}");
@@ -216,7 +223,10 @@ impl Host {
             .and_then(|name| name.to_str())
             .ok_or_else(|| managed_only(()))?;
         let parent = self.git_worktree_dir(id, false).map_err(managed_only)?;
-        if root.parent() != Some(parent.as_path()) {
+        if !root
+            .parent()
+            .is_some_and(|actual| paths_equal(actual, &parent))
+        {
             return Err(managed_only(()));
         }
         let owner = lock(&self.store)?
@@ -225,11 +235,13 @@ impl Host {
             .ok_or_else(|| managed_only(()))?;
         self.git_repo(&p.root, |repo, _| {
             let trees = repo.worktrees()?.worktrees;
-            if root != repo.root()
-                || !trees.iter().any(|tree| tree.path == owner)
+            if !paths_equal(&root, repo.root())
                 || !trees
                     .iter()
-                    .any(|tree| Path::new(&tree.path) == root && managed(&parent, tree))
+                    .any(|tree| paths_equal(Path::new(&tree.path), Path::new(&owner)))
+                || !trees
+                    .iter()
+                    .any(|tree| paths_equal(Path::new(&tree.path), &root) && managed(&parent, tree))
             {
                 return Err(managed_only(()));
             }
@@ -240,7 +252,10 @@ impl Host {
 
 fn managed(parent: &Path, tree: &GitWorktree) -> bool {
     let path = Path::new(&tree.path);
-    !tree.is_main && path.parent() == Some(parent)
+    !tree.is_main
+        && path
+            .parent()
+            .is_some_and(|actual| paths_equal(actual, parent))
 }
 
 fn managed_only<T>(_: T) -> RpcError {

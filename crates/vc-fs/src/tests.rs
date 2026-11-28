@@ -13,10 +13,12 @@ fn fixture() -> (tempfile::TempDir, PathPolicy) {
 fn path_scope_and_traversal() {
     let (root, policy) = fixture();
     let outside = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("existing")).unwrap();
     for path in [
         outside.path().to_owned(),
         root.path().join("../outside"),
         root.path().join("missing/../child"),
+        root.path().join("existing/../child"),
         PathBuf::from("relative"),
     ] {
         assert_eq!(
@@ -321,7 +323,16 @@ fn windows_paths_round_trip_and_lock_preserves_the_original_file() {
     let path = root.join("file.txt");
     std::fs::write(&path, "original").unwrap();
     let legacy = std::fs::canonicalize(&path).unwrap();
-    assert_eq!(policy.resolve(&legacy).unwrap(), path);
+    assert_eq!(
+        policy.resolve(&legacy).unwrap_err().code,
+        ErrorCode::PathOutsideWorkspace
+    );
+    assert_eq!(
+        policy
+            .resolve(vc_platform::canonicalize(&legacy).unwrap())
+            .unwrap(),
+        path
+    );
     let current = policy.read_file(&path, None, None).unwrap();
 
     // Share read/write, but prohibit replacement while the file is held open.
@@ -344,4 +355,33 @@ fn windows_paths_round_trip_and_lock_preserves_the_original_file() {
     drop(locked);
     policy.write_file(request).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "replacement");
+}
+
+#[cfg(windows)]
+#[test]
+fn rejects_windows_aliases_before_resolving() {
+    let (dir, mut policy) = fixture();
+    for path in [
+        PathBuf::from(r"\\?\C:\workspace"),
+        PathBuf::from(r"\\.\C:\workspace"),
+        PathBuf::from(r"\\server\share\workspace"),
+        dir.path().join("file.txt:stream"),
+        dir.path().join("missing./child"),
+        dir.path().join("missing /child"),
+        dir.path().join("CoN.txt"),
+        dir.path().join("nUl"),
+        dir.path().join("COM1.txt"),
+        dir.path().join("LPT².txt"),
+    ] {
+        assert_eq!(
+            policy.resolve(&path).unwrap_err().code,
+            ErrorCode::PathOutsideWorkspace,
+            "{path:?}"
+        );
+        assert_eq!(
+            policy.add_root(&path).unwrap_err().code,
+            ErrorCode::PathOutsideWorkspace,
+            "{path:?}"
+        );
+    }
 }

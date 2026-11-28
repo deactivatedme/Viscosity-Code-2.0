@@ -4,7 +4,7 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
-use vc_git::{Repo, path_text};
+use vc_git::Repo;
 use vc_protocol::*;
 
 pub struct Services {
@@ -86,7 +86,7 @@ impl Services {
         let repo = git
             .discover(Path::new(root), &paths)?
             .ok_or_else(|| RpcError::not_found("This folder is not a Git repository"))?;
-        if path_text(repo.root())? != root {
+        if !vc_platform::paths_equal(repo.root(), Path::new(root)) {
             return Err(RpcError::invalid_params(
                 "Open the repository root as the mission workspace",
             ));
@@ -136,7 +136,9 @@ impl Services {
         let root = self.workspace(&mission.workspace_id)?;
         let parent = self.managed(&mission.workspace_id, false)?;
         let path = Path::new(path);
-        if path.parent() != Some(parent.as_path())
+        if !path
+            .parent()
+            .is_some_and(|actual| vc_platform::paths_equal(actual, &parent))
             || path
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -153,13 +155,13 @@ impl Services {
                 .worktrees()?
                 .worktrees
                 .into_iter()
-                .find(|t| Path::new(&t.path) == path && !t.is_main)
+                .find(|t| vc_platform::paths_equal(Path::new(&t.path), path) && !t.is_main)
             {
                 if path.symlink_metadata().is_ok_and(|meta| meta.is_symlink()) {
                     return Err(RpcError::permission_denied("Invalid managed worktree path"));
                 }
                 repo.worktree_remove(&tree, false, force)?;
-                lock(&self.deps.paths)?.remove_root(path);
+                lock(&self.deps.paths)?.remove_root(Path::new(&tree.path));
             }
             if delete {
                 repo.delete_branch(branch)?;

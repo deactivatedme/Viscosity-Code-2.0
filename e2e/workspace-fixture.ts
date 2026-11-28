@@ -1,9 +1,19 @@
 import type { BrowserProfile } from "./daemon";
 import { wsConnection } from "../src/host/wsConnection";
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ideInk, startDaemon, stop } from "./daemon";
+
+export async function submitFolderPath(page: Page, root: string) {
+  const dialog = page.getByRole("dialog", { name: "Folder path on host" });
+  const input = dialog.getByRole("textbox", { name: "Folder path on host" });
+  await input.fill(root);
+  await input.press("Enter");
+  // The new workspace can render before its dialog finishes persisting and
+  // closes. Global shortcuts are suppressed while that dialog is open.
+  await expect(dialog).toBeHidden();
+}
 
 export function workspaceTest(
   populate: (root: string) => Promise<unknown>,
@@ -72,11 +82,7 @@ export function workspaceTest(
           }),
         ).toBeVisible();
         await page.keyboard.press("Control+O");
-        const folder = page.getByRole("textbox", {
-          name: "Folder path on host",
-        });
-        await folder.fill(root);
-        await folder.press("Enter");
+        await submitFolderPath(page, root);
         const ready = chat
           ? page.getByRole("textbox", { name: "How can I help you today?" })
           : page.getByRole("tree");

@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { startDaemon, stop } from "./daemon";
+import { submitFolderPath } from "./workspace-fixture";
 
 const source = `// Inventory stays ordered by SKU.
 type Item = {
@@ -69,9 +70,7 @@ const test = base.extend<{ root: string }>({
         page.getByRole("heading", { name: "Viscosity Code" }),
       ).toBeVisible();
       await page.keyboard.press("Control+O");
-      const folder = page.getByRole("textbox", { name: "Folder path on host" });
-      await folder.fill(root);
-      await folder.press("Enter");
+      await submitFolderPath(page, root);
       await expect(
         page.getByRole("treeitem", { name: "README.md" }),
       ).toBeVisible();

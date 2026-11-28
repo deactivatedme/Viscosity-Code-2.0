@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { constants } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -8,22 +8,48 @@ import { stripVTControlCharacters } from "node:util";
 
 function cargoFailures(lines) {
   const digest = [];
+  const failed = [];
+  let target = { name: "", tests: new Set() };
+  const rerunTargets = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^---- .+ (?:stdout|stderr) ----$/.test(line)) {
-      digest.push(line);
+    const running = line.match(
+      /^\s*Running .*?\(.*[/\\]([\w-]+)-[a-f0-9]+(?:\.exe)?\)/,
+    );
+    const rerun = line.match(/`-p ([^ `]+)[^`]*`/);
+    if (running) {
+      if (target.tests.size) failed.push(target);
+      target = { name: running[1].replaceAll("_", "-"), tests: new Set() };
+    } else if (rerun && /^error: test failed, to rerun pass /.test(line)) {
+      target.name = rerun[1];
+    } else if (rerun && /^\s+`-p /.test(line)) {
+      rerunTargets.push(rerun[1]);
+    }
+    const failedTest = line.match(/^test (.+) \.\.\. FAILED$/);
+    if (failedTest) target.tests.add(failedTest[1]);
+    const heading = line.match(/^---- (.+) (?:stdout|stderr) ----$/);
+    if (heading) {
+      target.tests.add(heading[1]);
       const block = [];
       while (
         i + 1 < lines.length &&
         !/^(?:---- |failures:|test result:)/.test(lines[i + 1])
       ) {
-        i++;
-        if (lines[i].trim()) block.push(lines[i]);
+        const detail = lines[++i];
+        if (/^\s*stack backtrace:/.test(detail)) {
+          while (
+            i + 1 < lines.length &&
+            !/^(?:---- |failures:|test result:)/.test(lines[i + 1])
+          )
+            i++;
+          break;
+        }
+        if (detail.trim()) block.push(detail);
       }
-      const first = block.slice(0, 15);
       const panic = block.findIndex((value) => /panicked at/.test(value));
-      if (panic >= 15) first.push(...block.slice(panic, panic + 2));
-      digest.push(...first);
+      const details = panic < 0 ? [] : block.slice(panic, panic + 6);
+      const output = block.slice(0, panic < 0 ? 15 : Math.min(panic, 15));
+      digest.push(line, ...details, ...output);
     } else if (/^error(?:\[E\d+\])?:/.test(line)) {
       digest.push(line);
       const location = lines
@@ -31,16 +57,27 @@ function cargoFailures(lines) {
         .find((item) => /^\s*--> /.test(item));
       if (location) digest.push(location);
     } else if (line === "failures:") {
-      const names = [];
       for (let j = i + 1; j < lines.length; j++) {
         if (!lines[j].trim()) continue;
         if (!/^ {4}\S/.test(lines[j])) break;
-        names.push(lines[j]);
+        target.tests.add(lines[j].trim());
       }
-      if (names.length) digest.push(line, ...names);
     }
   }
-  return digest;
+  if (target.tests.size) failed.push(target);
+  const grouped = new Map();
+  for (const [index, failure] of failed.entries()) {
+    const name = rerunTargets[index] ?? (failure.name || "Rust tests");
+    const tests = grouped.get(name) ?? new Set();
+    for (const test of failure.tests) tests.add(test);
+    grouped.set(name, tests);
+  }
+  const inventory = [...grouped].map(
+    ([name, tests]) => `${name}: ${[...tests].join(", ")}`,
+  );
+  return inventory.length
+    ? ["Failing tests by crate:", ...inventory, "", ...digest]
+    : digest;
 }
 
 function playwrightFailures(lines) {
@@ -54,7 +91,7 @@ function playwrightFailures(lines) {
     while (
       end < lines.length &&
       !heading.test(lines[end]) &&
-      !/^\s*(?:\d+ failed|\d+ passed|\d+ skipped)/.test(lines[end])
+      !playwrightSummary.test(lines[end])
     )
       end++;
     const body = lines.slice(start + 1, end);
@@ -81,17 +118,43 @@ function playwrightFailures(lines) {
   return digest;
 }
 
+const playwrightSummary =
+  /^\s*\d+ (?:failed|flaky|passed|skipped|did not run)\b/;
+const buildNoise =
+  /^(?:dist\/assets\/|\s*(?:Compiling|Downloading|Downloaded|Finished)\s|npm (?:notice|warn update)\b|::(?:error|warning|notice)[ :])/;
+
 export function failureDigest(output) {
   const lines = stripVTControlCharacters(output)
     .replace(/\r\n/g, "\n")
-    .split("\n");
+    .split("\n")
+    .filter((line) => !buildNoise.test(line));
+  const summary = lines
+    .filter((line) => playwrightSummary.test(line))
+    .map((line) => line.trim());
   const playwright = playwrightFailures(lines);
-  if (playwright.length) return playwright.join("\n");
+  if (playwright.length) return [...playwright, ...summary].join("\n");
+
+  const startup = lines.findIndex(
+    (line) =>
+      /(?:\bglobalSetup\b|global-setup\.[cm]?[jt]s|webServer|web server|Daemon (?:exited|startup|returned)|Vite preview|Private sshd did not listen|Building the isolated SSH test helper failed)/i.test(
+        line,
+      ) && /(?:error|failed|exited|timeout|timed out|at )/i.test(line),
+  );
+  if (startup >= 0) {
+    let first = startup;
+    while (first > 0 && /^\s*at /.test(lines[first])) first--;
+    return [
+      ...lines.slice(first, startup + 20).filter((line) => line.trim()),
+      ...summary,
+    ]
+      .filter((line, index, list) => list.indexOf(line) === index)
+      .join("\n");
+  }
   const cargo = cargoFailures(lines);
   if (cargo.length) return cargo.join("\n");
   return lines
     .filter((line) => line.trim())
-    .slice(-60)
+    .slice(-80)
     .join("\n");
 }
 
@@ -130,6 +193,18 @@ export function annotations(label, output) {
 
 function run() {
   const [label, separator, command, ...params] = process.argv.slice(2);
+  if (label === "--logs" && separator) {
+    for (const path of [separator, command, ...params].filter(Boolean)) {
+      if (!existsSync(path)) continue;
+      const output = readFileSync(path, "utf8");
+      console.log(`::group::${escapeMessage(path)}`);
+      process.stdout.write(output + (output.endsWith("\n") ? "" : "\n"));
+      console.log("::endgroup::");
+      const tail = output.trimEnd().split("\n").slice(-40).join("\n");
+      for (const annotation of annotations(path, tail)) console.log(annotation);
+    }
+    return;
+  }
   if (!label || separator !== "--" || !command) {
     console.error(
       "Usage: node scripts/ci-run.mjs <label> -- <command> [args...]",

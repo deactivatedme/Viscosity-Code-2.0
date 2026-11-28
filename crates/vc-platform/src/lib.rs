@@ -22,6 +22,20 @@ pub fn native_path(path: &Path) -> PathBuf {
     path.to_owned()
 }
 
+/// Compares filesystem identities after resolving aliases such as Windows 8.3 names.
+pub fn paths_equal(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    let normalized = |path: &Path| canonicalize(path).unwrap_or_else(|_| native_path(path));
+    let (left, right) = (normalized(left), normalized(right));
+    #[cfg(windows)]
+    if let (Some(left), Some(right)) = (left.to_str(), right.to_str()) {
+        return left.to_lowercase() == right.to_lowercase();
+    }
+    left == right
+}
+
 pub fn is_executable(path: &Path) -> bool {
     let Ok(metadata) = path.metadata() else {
         return false;
@@ -247,10 +261,10 @@ mod tests {
         fs::write(&shim, "@ECHO off\r\nSET dp0=%~dp0\r\nSET \"_prog=node\"\r\n\"%_prog%\" \"%dp0%\\demo.js\" %*\r\n").unwrap();
 
         let path = env::join_paths([dir.path()]).unwrap();
-        assert_eq!(
-            find_program(Path::new("demo"), dir.path(), Some(&path)),
-            Some(shim.clone())
-        );
+        let found = find_program(Path::new("demo"), dir.path(), Some(&path)).unwrap();
+        // PATHEXT supplies the extension spelling. Windows can open the same shim.
+        assert!(paths_equal(&found, &shim));
+        assert_eq!(fs::read(&found).unwrap(), fs::read(&shim).unwrap());
         let launch = launch(&shim, Some(&path)).unwrap();
         assert_eq!(launch.program, node);
         assert_eq!(launch.prefix, [canonicalize(payload).unwrap().as_os_str()]);

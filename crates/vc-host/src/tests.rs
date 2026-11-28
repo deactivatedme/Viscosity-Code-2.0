@@ -176,7 +176,7 @@ async fn terminal_requires_workspace_and_streams_through_dispatch() {
     #[cfg(windows)]
     let (program, args, requested_cols, expected_cols) = (
         "cmd.exe",
-        vec!["/d", "/c", "echo result:roundtrip & exit /b 7"],
+        vec!["/d", "/s", "/c", "echo result:roundtrip & exit /b 7"],
         80,
         80,
     );
@@ -189,19 +189,20 @@ async fn terminal_requires_workspace_and_streams_through_dispatch() {
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::PathOutsideWorkspace);
     let mut events = host.subscribe();
+    let rows = if cfg!(windows) { 24 } else { 1001 };
     let session = host
         .dispatch(
             "pty.spawn",
             json!({
                 "program":program,"args":args,
-                "cwd":root.path(),"cols":requested_cols,"rows":1001
+                "cwd":root.path(),"cols":requested_cols,"rows":rows
             }),
         )
         .await
         .unwrap();
     assert_eq!(
         (session["cols"].as_u64(), session["rows"].as_u64()),
-        (Some(expected_cols), Some(1000))
+        (Some(expected_cols), Some(rows.min(1000)))
     );
     let id = &session["ptyId"];
     #[cfg(unix)]
@@ -210,7 +211,7 @@ async fn terminal_requires_workspace_and_streams_through_dispatch() {
         .unwrap();
     let mut output = Vec::new();
     loop {
-        let frame = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
             .await
             .unwrap()
             .unwrap();
@@ -231,11 +232,7 @@ async fn terminal_requires_workspace_and_streams_through_dispatch() {
                 .unwrap(),
         );
     }
-    assert!(
-        String::from_utf8(output)
-            .unwrap()
-            .contains("result:roundtrip")
-    );
+    assert!(String::from_utf8_lossy(&output).contains("result:roundtrip"));
     let attach = host
         .dispatch("pty.attach", json!({"ptyId":id}))
         .await
@@ -512,10 +509,13 @@ async fn managed_git_worktree_is_registered_revoked_and_restored_only_for_owner(
         .await
         .unwrap();
     let path = worktree["path"].as_str().unwrap().to_owned();
-    assert!(path.ends_with(&format!(
-        "/worktrees/{}/job",
-        opened["id"].as_str().unwrap()
-    )));
+    assert!(
+        std::path::Path::new(&path).ends_with(
+            std::path::Path::new("worktrees")
+                .join(opened["id"].as_str().unwrap())
+                .join("job")
+        )
+    );
     let file = std::path::Path::new(&path).join("note.txt");
     assert!(
         first

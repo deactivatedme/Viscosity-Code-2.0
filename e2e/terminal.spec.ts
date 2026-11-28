@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { startDaemon, stop } from "./daemon";
 import { wsConnection } from "../src/host/wsConnection";
+import { submitFolderPath } from "./workspace-fixture";
 
 interface Fixture {
   root: string;
@@ -55,9 +56,7 @@ const test = base.extend<{ terminalFixture: Fixture }>({
         page.getByRole("heading", { name: "Viscosity Code" }),
       ).toBeVisible();
       await page.getByRole("button", { name: /^Open Folder/ }).click();
-      const folder = page.getByRole("textbox", { name: "Folder path on host" });
-      await folder.fill(root);
-      await folder.press("Enter");
+      await submitFolderPath(page, root);
       await expect(
         page.getByRole("treeitem", { name: "index.ts" }),
       ).toBeVisible();

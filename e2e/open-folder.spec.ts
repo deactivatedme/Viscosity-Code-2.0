@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { wsConnection } from "../src/host/wsConnection";
+import { submitFolderPath } from "./workspace-fixture";
 
 function env(name: string) {
   const value = process.env[name];
@@ -25,9 +26,7 @@ test("opens a workspace, watches its files and restores the expanded tree", asyn
   await page.screenshot({ path: "tmp/shots/m1-welcome.png" });
 
   await page.keyboard.press("Control+O");
-  const path = page.getByRole("textbox", { name: "Folder path on host" });
-  await path.fill(root);
-  await path.press("Enter");
+  await submitFolderPath(page, root);
   const tree = page.getByRole("tree");
   const src = tree.getByRole("treeitem", { name: "src", exact: true });
   const readme = tree.getByRole("treeitem", { name: "README.md", exact: true });

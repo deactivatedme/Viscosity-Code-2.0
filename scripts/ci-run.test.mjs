@@ -27,7 +27,10 @@ error: test failed, to rerun pass \`-p vc-fs --lib\``;
     digest,
     /---- tests::preserves_name stdout ----\nthread .*panicked at/,
   );
-  assert.match(digest, /failures:\n    tests::preserves_name/);
+  assert.match(
+    digest,
+    /^Failing tests by crate:\nvc-fs: tests::preserves_name/,
+  );
   assert.doesNotMatch(digest, /tests::works/);
 });
 
@@ -74,9 +77,9 @@ test("escapes delimiters and bounds annotation count and encoded length", () => 
   assert.match(messages[7], /Remaining output omitted/);
 });
 
-test("keeps the last 60 nonempty lines for other failures", () => {
-  const lines = Array.from({ length: 70 }, (_, i) => `line ${i}`);
-  assert.equal(failureDigest(lines.join("\n\n")), lines.slice(-60).join("\n"));
+test("keeps the last 80 nonempty lines for other failures", () => {
+  const lines = Array.from({ length: 100 }, (_, i) => `line ${i}`);
+  assert.equal(failureDigest(lines.join("\n\n")), lines.slice(-80).join("\n"));
 });
 
 test("tees the command output and preserves a nonzero exit status", () => {
@@ -96,4 +99,77 @@ test("tees the command output and preserves a nonzero exit status", () => {
   assert.match(result.stdout, /output\n/);
   assert.match(result.stderr, /failure 10%/);
   assert.match(result.stdout, /::error title=Fixture failed::.*failure 10%25/);
+});
+
+test("puts failing tests across crate targets before details and strips backtraces", () => {
+  const output = `     Running unittests src/lib.rs (target/debug/vc_pty-e0123)
+test windows_tests::pty ... FAILED
+---- windows_tests::pty stdout ----
+thread 'windows_tests::pty' panicked at crates/vc-pty/src/lib.rs:400:9:
+assertion failed
+  left: None
+ right: Some(7)
+stack backtrace:
+  0: std::panicking
+  1: irrelevant frames
+failures:
+    windows_tests::pty
+test result: FAILED. 0 passed; 1 failed
+     Running tests/worktrees.rs (target/debug/worktrees-ab123.exe)
+failures:
+    tests::registered
+test result: FAILED. 0 passed; 1 failed
+error: 2 targets failed:
+    \`-p vc-pty --lib\`
+    \`-p vc-git --test worktrees\``;
+  assert.match(
+    failureDigest(output),
+    /^Failing tests by crate:\nvc-pty: windows_tests::pty\nvc-git: tests::registered/,
+  );
+  assert.match(
+    failureDigest(output),
+    /lib.rs:400:9:\nassertion failed\n  left: None\n right: Some\(7\)/,
+  );
+  assert.doesNotMatch(
+    failureDigest(output),
+    /stack backtrace|irrelevant frames/,
+  );
+  assert.match(
+    annotations("Rust tests", output)[0],
+    /vc-pty: windows_tests::pty%0Avc-git: tests::registered/,
+  );
+});
+
+test("retains numbered Chromium failures and summary after Vite build noise", () => {
+  const vite = Array.from(
+    { length: 250 },
+    (_, i) => `dist/assets/chunk-${i}.js 5.00 kB`,
+  ).join("\n");
+  const output = `${vite}
+  1) [chromium] › e2e/search.spec.ts:42:1 › opens a result ───
+    Error: locator did not become visible
+    at /checkout/e2e/search.spec.ts:51:5
+
+  1 failed
+  1 flaky
+  56 passed`;
+  const digest = failureDigest(output);
+  assert.match(digest, /search.spec.ts:42:1 › opens a result/);
+  assert.match(digest, /locator did not become visible/);
+  assert.match(digest, /1 failed\n1 flaky\n56 passed$/);
+  assert.doesNotMatch(digest, /dist\/assets/);
+});
+
+test("retains global setup startup errors and stack after build output", () => {
+  const output = `dist/assets/index.js 60.0 kB
+    Finished release profile
+::error ::Error: Vite preview startup timed out%0A%0Aat setup
+Error: Vite preview startup timed out in globalSetup
+    at setup (/checkout/e2e/global-setup.ts:55:22)
+    at Object.run (/playwright/runner.js:15:3)
+npm notice Update available`;
+  assert.equal(
+    failureDigest(output),
+    output.split("\n").slice(3, -1).join("\n"),
+  );
 });

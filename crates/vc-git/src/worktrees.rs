@@ -21,7 +21,7 @@ impl Repo<'_> {
             for field in record.split_terminator('\0') {
                 let (key, value) = field.split_once(' ').unwrap_or((field, ""));
                 match key {
-                    "worktree" => tree.path = path_text(Path::new(value))?,
+                    "worktree" => tree.path = worktree_path(Path::new(value))?,
                     "HEAD" => tree.head = value.into(),
                     "branch" => tree.branch = value.strip_prefix("refs/heads/").map(str::to_owned),
                     "locked" => tree.locked = true,
@@ -62,7 +62,10 @@ impl Repo<'_> {
         let base = self.resolve_ref(base.unwrap_or("HEAD"))?;
         let path = path_text(path)?;
         self.output(["worktree", "add", "-b", &branch, "--", &path, &base])?;
-        Ok(GitWorktreeAdded { path, branch })
+        Ok(GitWorktreeAdded {
+            path: worktree_path(Path::new(&path))?,
+            branch,
+        })
     }
 
     pub fn validate_worktree_name(&self, name: &str) -> Result<()> {
@@ -200,4 +203,17 @@ impl Repo<'_> {
             sha: Some(self.commit(message, false)?.sha),
         })
     }
+}
+
+fn worktree_path(path: &Path) -> Result<String> {
+    #[cfg(windows)]
+    if path
+        .symlink_metadata()
+        .is_ok_and(|metadata| !metadata.is_symlink())
+        && let Ok(canonical) = vc_platform::canonicalize(path)
+    {
+        return path_text(&canonical);
+    }
+    // Prunable entries can refer to directories that no longer exist.
+    path_text(path)
 }

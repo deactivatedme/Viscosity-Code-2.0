@@ -1,5 +1,5 @@
 use super::{Host, Result, emit, lock, store_error};
-use std::time::Instant;
+use std::{path::Path, time::Instant};
 use vc_protocol::*;
 
 impl Host {
@@ -55,7 +55,7 @@ impl Host {
         }
         let root = self.agents.root(&req.workspace_id)?;
         let base = self.git_repo(&root, |repo, _| {
-            if vc_git::path_text(repo.root())? != root {
+            if !vc_platform::paths_equal(repo.root(), Path::new(&root)) {
                 return Err(RpcError::invalid_params(
                     "Open the Git repository root before starting an arena",
                 ));

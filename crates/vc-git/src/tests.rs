@@ -134,6 +134,8 @@ fn status_and_blob_diffs_handle_stages_renames_binary_and_special_names() {
     fixture.cli(["add", "--", "staged.txt"]);
     fixture.write("staged.txt", "working\n");
     fixture.write("new.txt", "new\n");
+    fs::create_dir(fixture.root.join("nested")).unwrap();
+    fixture.write("nested/change.txt", "nested\n");
     fixture.write("bin.dat", [0, 1, 2]);
     fixture.write("large", vec![b'x'; 5 * 1024 * 1024 + 1]);
     let repo = fixture.repo();
@@ -147,6 +149,7 @@ fn status_and_blob_diffs_handle_stages_renames_binary_and_special_names() {
     assert_eq!(status("-leading").worktree, "M");
     assert_eq!(status("staged.txt").index, "M");
     assert!(status("new.txt").untracked);
+    assert!(status("nested/change.txt").untracked);
     let diff = |path, staged| repo.diff_file(path, staged, &fixture.policy).unwrap();
     assert_eq!(
         diff("staged.txt", true).original.as_deref(),
@@ -338,8 +341,16 @@ fn independent_worktree_merge_check_merge_and_abort() {
     let item = listing
         .worktrees
         .iter()
-        .find(|tree| tree.path == added.path)
+        .find(|tree| vc_platform::paths_equal(tree.path.as_ref(), added.path.as_ref()))
         .unwrap();
+    let canonical = vc_platform::canonicalize(&extra).unwrap();
+    assert_eq!(Path::new(&item.path), canonical.as_path());
+    assert_eq!(Path::new(&added.path), canonical.as_path());
+    #[cfg(windows)]
+    assert!(vc_platform::paths_equal(
+        &canonical,
+        Path::new(&item.path.replace('\\', "/").to_uppercase())
+    ));
     assert_eq!(
         repo.worktree_remove(item, false, false).unwrap_err().code,
         ErrorCode::Conflict

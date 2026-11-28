@@ -54,19 +54,13 @@ impl PathPolicy {
                 path.display()
             ))
         };
-        if !path.is_absolute() || self.roots.is_empty() {
+        if !path.is_absolute() || self.roots.is_empty() || !valid_path_components(path) {
             return Err(outside());
         }
         for ancestor in path.ancestors() {
             match fs::symlink_metadata(ancestor) {
                 Ok(_) => {
                     let remainder = path.strip_prefix(ancestor).map_err(|_| outside())?;
-                    if remainder
-                        .components()
-                        .any(|part| part == Component::ParentDir)
-                    {
-                        return Err(outside());
-                    }
                     let canonical = vc_platform::canonicalize(ancestor).map_err(|error| {
                         if error.kind() == ErrorKind::NotFound {
                             outside()
@@ -418,7 +412,44 @@ impl PathPolicy {
     }
 }
 
+fn valid_path_components(path: &Path) -> bool {
+    path.components().all(|component| match component {
+        Component::ParentDir => false,
+        #[cfg(windows)]
+        Component::Prefix(prefix) => matches!(prefix.kind(), std::path::Prefix::Disk(_)),
+        #[cfg(windows)]
+        Component::Normal(name) => {
+            let name = name.to_string_lossy();
+            let base = name
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(' ');
+            let base = base.to_ascii_uppercase();
+            let device = matches!(
+                base.as_str(),
+                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+            ) || base
+                .strip_prefix("COM")
+                .or_else(|| base.strip_prefix("LPT"))
+                .is_some_and(|digit| {
+                    matches!(
+                        digit,
+                        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                    )
+                });
+            !device && !name.contains(':') && !name.ends_with(['.', ' '])
+        }
+        _ => true,
+    })
+}
+
 pub fn canonical_directory(path: &Path) -> Result<PathBuf, RpcError> {
+    if !valid_path_components(path) {
+        return Err(RpcError::path_outside_workspace(
+            "Invalid workspace path component",
+        ));
+    }
     let path = vc_platform::canonicalize(path)?;
     if !fs::metadata(&path)?.is_dir() {
         return Err(RpcError::invalid_params("Path is not a directory"));
