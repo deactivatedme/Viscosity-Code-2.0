@@ -14,6 +14,8 @@ mod lsp;
 mod lsp_results;
 mod memory;
 mod missions;
+mod ordering;
+pub use ordering::{ConnectionOrder, MAX_IN_FLIGHT};
 mod remote;
 pub use vc_ssh::Configuration as RemoteConfiguration;
 mod review;

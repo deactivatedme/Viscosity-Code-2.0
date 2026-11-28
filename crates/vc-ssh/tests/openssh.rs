@@ -302,6 +302,63 @@ async fn terminal_and_forwarding_use_live_remote_channels() -> Result<()> {
         "{text}"
     );
 
+    let cat = manager
+        .spawn_terminal(RemoteTerminalSpawn {
+            connection_id: connection.clone(),
+            directory: None,
+            cols: 80,
+            rows: 24,
+        })
+        .await?;
+    let write = |data: String| {
+        manager.terminal_write(RemoteTerminalWrite {
+            connection_id: connection.clone(),
+            terminal_id: cat.terminal_id.clone(),
+            data,
+        })
+    };
+    write("stty -echo; printf '\n%s%s\n' 'vc-' 'ready'; cat\n".into()).await?;
+    let expected = (0..2000)
+        .map(|i| b'a' + ((i * i + 19 * i) % 23) as u8)
+        .collect::<Vec<_>>();
+    let mut output = Vec::new();
+    let marker = b"\r\nvc-ready\r\n";
+    let payload_start = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(Event::TerminalData(event)) = events.recv().await
+                && event.terminal_id == cat.terminal_id
+            {
+                output.extend(STANDARD.decode(event.data_base64).unwrap());
+                if let Some(start) = output
+                    .windows(marker.len())
+                    .position(|bytes| bytes == marker)
+                {
+                    break start + marker.len();
+                }
+            }
+        }
+    })
+    .await?;
+    for byte in &expected {
+        write(char::from(*byte).to_string()).await?;
+    }
+    write("\n".into()).await?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while output.len() < payload_start + expected.len() + 2 {
+            if let Some(Event::TerminalData(event)) = events.recv().await
+                && event.terminal_id == cat.terminal_id
+            {
+                output.extend(STANDARD.decode(event.data_base64).unwrap());
+            }
+        }
+    })
+    .await?;
+    assert_eq!(
+        &output[payload_start..],
+        [expected.as_slice(), b"\r\n"].concat()
+    );
+    manager.terminal_close(cat).await?;
+
     let http = TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = http.local_addr()?.port();
     let task = tokio::spawn(async move {

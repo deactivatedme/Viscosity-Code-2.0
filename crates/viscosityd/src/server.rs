@@ -23,13 +23,12 @@ use tokio_tungstenite::{
         protocol::{CloseFrame, WebSocketConfig, frame::coding::CloseCode},
     },
 };
-use vc_host::Host;
+use vc_host::{ConnectionOrder, Host, MAX_IN_FLIGHT};
 use vc_protocol::{Request, Response, RpcError};
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_WS_BYTES: usize = 256 * 1024 * 1024;
-const MAX_IN_FLIGHT: usize = 64;
 
 pub async fn serve(
     listener: TcpListener,
@@ -156,6 +155,7 @@ async fn connection(
     });
 
     let mut requests = JoinSet::new();
+    let order = ConnectionOrder::default();
     let mut watches = HashSet::new();
     let close = loop {
         tokio::select! {
@@ -165,11 +165,8 @@ async fn connection(
                 match frame {
                     Some(Ok(Message::Text(text))) => match serde_json::from_str::<Request>(&text) {
                         Ok(request) => {
-                            let host = host.clone();
-                            requests.spawn(async move {
-                                let outcome = host.dispatch(&request.method, request.params.clone()).await;
-                                (request, outcome)
-                            });
+                            let job = order.dispatch(host.clone(), request.method.clone(), request.params.clone());
+                            requests.spawn(async move { (request, job.await) });
                         }
                         Err(_) => {
                             let id = recover_id(&text);

@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { createServer } from "node:http";
@@ -107,11 +108,16 @@ test("trusts a private SSH host, uses channels and opens the helper workspace", 
       name: "Terminal input",
     });
     await input.focus();
-    await page.keyboard.type("echo remote-$((40+2))");
-    await page.keyboard.press("Enter");
-    await expect(remoteTerminal.locator(".xterm-rows")).toContainText(
-      "remote-42",
+    await page.keyboard.type(
+      `IFS= read -r remote_input; printf '%s' "$remote_input" | sha256sum`,
+      { delay: 0 },
     );
+    await page.keyboard.press("Enter");
+    const payload = randomBytes(100).toString("hex");
+    const expected = createHash("sha256").update(payload).digest("hex");
+    await page.keyboard.type(payload, { delay: 0 });
+    await page.keyboard.press("Enter");
+    await expect(remoteTerminal.locator(".xterm-rows")).toContainText(expected);
     await remoteTerminal
       .getByRole("button", { name: "Close Private Loopback: shell" })
       .click();

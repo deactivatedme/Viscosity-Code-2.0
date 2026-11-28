@@ -1,15 +1,50 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use serde_json::Value;
-use std::sync::Arc;
-use tauri::{Emitter, Manager, State};
-use vc_host::{Host, HostConfig};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+use tauri::{
+    Emitter, Manager,
+    ipc::{Invoke, InvokeBody, InvokeError},
+};
+use vc_host::{ConnectionOrder, Host, HostConfig};
 use vc_protocol::RpcError;
 
-#[tauri::command]
-async fn rpc(host: State<'_, Arc<Host>>, method: String, params: Value) -> Result<Value, RpcError> {
-    host.dispatch(&method, params).await
+#[derive(Default)]
+struct DesktopOrder(Mutex<HashMap<String, ConnectionOrder>>);
+
+fn rpc(invoke: Invoke) -> bool {
+    if invoke.message.command() != "rpc" {
+        return false;
+    }
+    let InvokeBody::Json(payload) = invoke.message.payload() else {
+        invoke
+            .resolver
+            .reject(RpcError::invalid_params("RPC input must be JSON"));
+        return true;
+    };
+    let (Some(method), Some(params)) = (payload["method"].as_str(), payload.get("params")) else {
+        invoke.resolver.reject(RpcError::invalid_params(
+            "RPC method and params are required",
+        ));
+        return true;
+    };
+    let webview = invoke.message.webview_ref();
+    let host = webview.state::<Arc<Host>>();
+    let order = webview.state::<DesktopOrder>();
+    let job = order
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(webview.label().into())
+        .or_default()
+        .dispatch(host.inner().clone(), method.into(), params.clone());
+    invoke
+        .resolver
+        .respond_async(async move { job.await.map_err(InvokeError::from) });
+    true
 }
 
 fn launch_path() -> Option<std::path::PathBuf> {
@@ -104,9 +139,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             });
             app.manage(host);
+            app.manage(DesktopOrder::default());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![rpc])
+        .invoke_handler(rpc)
         .run(tauri::generate_context!())?;
     Ok(())
 }

@@ -1,0 +1,329 @@
+{
+  "maxInFlight": 64,
+  "ordered": [
+    {
+      "prefix": "pty",
+      "fields": [
+        "ptyId"
+      ],
+      "methods": [
+        "pty.write",
+        "pty.resize",
+        "pty.kill",
+        "pty.close",
+        "pty.attach"
+      ]
+    },
+    {
+      "prefix": "remote-pty",
+      "fields": [
+        "connectionId",
+        "terminalId"
+      ],
+      "methods": [
+        "servers.terminal.write",
+        "servers.terminal.resize",
+        "servers.terminal.close",
+        "servers.terminal.attach"
+      ]
+    },
+    {
+      "prefix": "lsp",
+      "fields": [
+        "workspaceId",
+        "path"
+      ],
+      "methods": [
+        "lsp.open",
+        "lsp.change",
+        "lsp.save",
+        "lsp.close"
+      ]
+    },
+    {
+      "prefix": "agent-session",
+      "fields": [
+        "sessionId"
+      ],
+      "methods": [
+        "agents.send",
+        "agents.cancel",
+        "agents.respondPermission",
+        "agents.updateSession",
+        "agents.deleteSession"
+      ]
+    },
+    {
+      "prefix": "task",
+      "fields": [
+        "taskRunId"
+      ],
+      "methods": [
+        "tasks.cancel"
+      ]
+    },
+    {
+      "prefix": "setting",
+      "fields": [
+        "scope",
+        "key"
+      ],
+      "methods": [
+        "settings.set",
+        "settings.remove"
+      ]
+    },
+    {
+      "prefix": "workspace",
+      "fields": [
+        "id"
+      ],
+      "methods": [
+        "workspace.saveState",
+        "workspace.forget"
+      ]
+    },
+    {
+      "prefix": "recovery",
+      "fields": [
+        "workspaceId",
+        "path"
+      ],
+      "methods": [
+        "recovery.put",
+        "recovery.delete",
+        "recovery.get"
+      ]
+    },
+    {
+      "prefix": "file",
+      "fields": [
+        "path"
+      ],
+      "methods": [
+        "fs.writeFile",
+        "fs.writeBinary",
+        "fs.createFile",
+        "fs.createDir",
+        "fs.delete"
+      ]
+    },
+    {
+      "prefix": "repository",
+      "fields": [
+        "root"
+      ],
+      "methods": [
+        "git.stage",
+        "git.unstage",
+        "git.discard",
+        "git.commit",
+        "git.checkout",
+        "git.worktreeAdd",
+        "git.worktreeRemove",
+        "git.merge",
+        "git.commitAll"
+      ]
+    },
+    {
+      "prefix": "mission",
+      "fields": [
+        "missionId"
+      ],
+      "methods": [
+        "missions.updatePlan",
+        "missions.approvePlan",
+        "missions.pause",
+        "missions.resume",
+        "missions.cancel",
+        "missions.approveMerge",
+        "missions.rejectTask",
+        "missions.retryTask",
+        "missions.finish",
+        "missions.delete"
+      ]
+    },
+    {
+      "prefix": "arena",
+      "fields": [
+        "arenaId"
+      ],
+      "methods": [
+        "arena.cancel",
+        "arena.pick",
+        "arena.merge",
+        "arena.cleanup"
+      ]
+    },
+    {
+      "prefix": "routing-policy",
+      "fields": [
+        "scope"
+      ],
+      "methods": [
+        "routing.setPolicy"
+      ]
+    },
+    {
+      "prefix": "server",
+      "fields": [
+        "serverId"
+      ],
+      "methods": [
+        "servers.connect",
+        "servers.update",
+        "servers.delete"
+      ]
+    },
+    {
+      "prefix": "ssh-connection",
+      "fields": [
+        "connectionId"
+      ],
+      "methods": [
+        "servers.disconnect",
+        "servers.helperInstall",
+        "servers.helperUninstall",
+        "servers.attach",
+        "servers.detach"
+      ]
+    },
+    {
+      "prefix": "tunnel",
+      "fields": [
+        "tunnelId"
+      ],
+      "methods": [
+        "tunnels.check",
+        "tunnels.remove"
+      ]
+    }
+  ],
+  "unordered": [
+    "host.hello",
+    "workspace.open",
+    "workspace.recent",
+    "workspace.forgetAll",
+    "settings.getAll",
+    "fs.readDir",
+    "fs.stat",
+    "fs.readFile",
+    "fs.readBinary",
+    "fs.rename",
+    "fs.copy",
+    "fs.watch",
+    "fs.unwatch",
+    "recovery.list",
+    "pty.shells",
+    "pty.spawn",
+    "pty.list",
+    "search.listFiles",
+    "search.start",
+    "search.cancel",
+    "search.replace",
+    "backgrounds.list",
+    "backgrounds.add",
+    "backgrounds.get",
+    "backgrounds.remove",
+    "agents.adapters",
+    "agents.createSession",
+    "agents.listSessions",
+    "agents.getSession",
+    "agents.deleteAllSessions",
+    "agents.exportSession",
+    "agents.searchSessions",
+    "git.info",
+    "git.status",
+    "git.diffFile",
+    "git.branches",
+    "git.log",
+    "git.diffRefs",
+    "git.fileAtRef",
+    "git.worktrees",
+    "git.mergeCheck",
+    "crews.list",
+    "crews.save",
+    "crews.delete",
+    "missions.create",
+    "missions.list",
+    "missions.get",
+    "missions.passport",
+    "accounts.providers",
+    "accounts.secretStore",
+    "accounts.list",
+    "accounts.create",
+    "accounts.update",
+    "accounts.delete",
+    "accounts.check",
+    "accounts.models",
+    "accounts.envVarPresent",
+    "usage.summary",
+    "usage.daily",
+    "usage.activeSessions",
+    "usage.limits",
+    "usage.clear",
+    "routing.getPolicy",
+    "routing.recommend",
+    "agents.handoff",
+    "servers.list",
+    "servers.create",
+    "servers.connections",
+    "servers.probe",
+    "servers.forgetHostKey",
+    "servers.log",
+    "servers.terminal.spawn",
+    "tunnels.add",
+    "tunnels.list",
+    "servers.helperStatus",
+    "checkpoints.create",
+    "checkpoints.list",
+    "checkpoints.rename",
+    "checkpoints.pin",
+    "checkpoints.delete",
+    "checkpoints.diff",
+    "checkpoints.fileContent",
+    "checkpoints.restore",
+    "checkpoints.turns",
+    "health.run",
+    "health.history",
+    "health.latest",
+    "tasks.run",
+    "memory.list",
+    "memory.save",
+    "memory.delete",
+    "memory.clear",
+    "memory.import",
+    "extensions.list",
+    "extensions.inspect",
+    "extensions.install",
+    "extensions.setEnabled",
+    "extensions.uninstall",
+    "extensions.contributions",
+    "index.status",
+    "index.rebuild",
+    "index.symbols",
+    "index.fileSymbols",
+    "index.dependencies",
+    "index.graph",
+    "index.context",
+    "lsp.status",
+    "lsp.stop",
+    "lsp.completion",
+    "lsp.resolveCompletion",
+    "lsp.hover",
+    "lsp.signatureHelp",
+    "lsp.definition",
+    "lsp.references",
+    "lsp.documentSymbols",
+    "lsp.prepareRename",
+    "lsp.rename",
+    "lsp.format",
+    "lsp.restart",
+    "timeline.query",
+    "review.start",
+    "arena.create",
+    "arena.list",
+    "arena.get",
+    "arena.scoreboard"
+  ]
+}

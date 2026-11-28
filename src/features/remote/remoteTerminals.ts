@@ -1,10 +1,15 @@
 import { create } from "zustand";
+import { SingleFlight } from "../../host/singleFlight";
 import type { HostConnection } from "../../host/connection";
 import type { RemoteTerminalId } from "../../protocol/generated/RemoteTerminalId";
 import type { RemoteTerminalData } from "../../protocol/generated/RemoteTerminalData";
 import type { RemoteTerminalExit } from "../../protocol/generated/RemoteTerminalExit";
 import { showError } from "../../shell/toasts";
-import { decodeBytes, dedupeChunk } from "../terminal/output";
+import {
+  decodeBytes,
+  dedupeChunk,
+  mergeTerminalInput,
+} from "../terminal/output";
 
 type Item = RemoteTerminalId & { label: string };
 type View = { focus(): void; write(data: string | Uint8Array): void };
@@ -18,6 +23,8 @@ export class RemoteTerminals {
     { view: View; next: number; queue: RemoteTerminalData[] | null }
   >();
   private readonly exits = new Map<string, RemoteTerminalExit>();
+  private readonly writes = new Map<string, SingleFlight<string>>();
+  private readonly closing = new Set<string>();
   private readonly stops: (() => void)[];
 
   constructor(private readonly host: HostConnection) {
@@ -25,12 +32,16 @@ export class RemoteTerminals {
       host.on("servers.terminal.data", (event) => this.data(event)),
       host.on("servers.terminal.exit", (event) => {
         this.exits.set(event.terminalId, event);
+        void this.writes.get(event.terminalId)?.close("drop");
+        this.writes.delete(event.terminalId);
         this.exit(event.terminalId);
       }),
     ];
   }
   dispose() {
     this.stops.forEach((stop) => stop());
+    for (const writer of this.writes.values()) void writer.close("drop");
+    this.writes.clear();
   }
 
   async open(connectionId: string, label: string, directory?: string) {
@@ -52,12 +63,19 @@ export class RemoteTerminals {
   }
   async close(id: string) {
     const item = this.item(id);
-    if (!item) return;
-    if (!this.exits.has(id))
-      await this.host.call("servers.terminal.close", {
-        connectionId: item.connectionId,
-        terminalId: id,
-      });
+    if (!item || this.closing.has(id)) return;
+    this.closing.add(id);
+    try {
+      await this.writes.get(id)?.close("drop");
+      this.writes.delete(id);
+      if (!this.exits.has(id))
+        await this.host.call("servers.terminal.close", {
+          connectionId: item.connectionId,
+          terminalId: id,
+        });
+    } finally {
+      this.closing.delete(id);
+    }
     remoteTerminalStore.setState(({ tabs, active }) => {
       const next = tabs.filter(({ terminalId }) => terminalId !== id);
       return {
@@ -132,18 +150,28 @@ export class RemoteTerminals {
   }
   write(id: string, data: string) {
     const item = this.item(id);
-    if (item && !this.exits.has(id))
-      void this.host
-        .call("servers.terminal.write", {
-          connectionId: item.connectionId,
-          terminalId: id,
-          data,
-        })
-        .catch(showError);
+    if (!item || this.exits.has(id) || this.closing.has(id)) return;
+    let writer = this.writes.get(id);
+    if (!writer) {
+      writer = new SingleFlight(
+        (input: string) =>
+          this.host.call("servers.terminal.write", {
+            connectionId: item.connectionId,
+            terminalId: id,
+            data: input,
+          }),
+        mergeTerminalInput,
+        (error) => {
+          if (!this.exits.has(id) && !this.closing.has(id)) showError(error);
+        },
+      );
+      this.writes.set(id, writer);
+    }
+    void writer.push(data);
   }
   async resize(id: string, cols: number, rows: number) {
     const item = this.item(id);
-    if (item && !this.exits.has(id))
+    if (item && !this.exits.has(id) && !this.closing.has(id))
       await this.host
         .call("servers.terminal.resize", {
           connectionId: item.connectionId,

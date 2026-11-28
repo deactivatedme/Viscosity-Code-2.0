@@ -1,7 +1,8 @@
 import { expect, test as base } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { cleanupFixture } from "./cleanup";
 import { startDaemon, stop } from "./daemon";
 import { wsConnection } from "../src/host/wsConnection";
 import { submitFolderPath } from "./workspace-fixture";
@@ -81,9 +82,18 @@ const test = base.extend<{
       ).toBeVisible();
       await provide({ root, endpoint: daemon.endpoint, token: daemon.token });
     } finally {
-      await page.close();
-      if (daemon) await stop(daemon.processHandle);
-      await rm(dir, { recursive: true, force: true });
+      const child = daemon?.processHandle;
+      await cleanupFixture(dir, [
+        { label: "close page", run: () => page.close() },
+        ...(child
+          ? [
+              {
+                label: `stop viscosityd (PID ${child.pid})`,
+                run: () => stop(child),
+              },
+            ]
+          : []),
+      ]);
     }
   },
 });

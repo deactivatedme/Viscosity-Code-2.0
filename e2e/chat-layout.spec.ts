@@ -1,14 +1,8 @@
 import { expect, test as base } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { cleanupFixture } from "./cleanup";
 import { startDaemon, stop } from "./daemon";
 import { workspaceTest } from "./workspace-fixture";
 import { wsConnection } from "../src/host/wsConnection";
@@ -93,9 +87,13 @@ base(
       ).toBeVisible();
       await screenshot(page, "clay-femboy-chat.png");
     } finally {
-      await page.close();
-      await stop(daemon.processHandle);
-      await rm(temp, { recursive: true, force: true });
+      await cleanupFixture(temp, [
+        { label: "close page", run: () => page.close() },
+        {
+          label: `stop viscosityd (PID ${daemon.processHandle.pid})`,
+          run: () => stop(daemon.processHandle),
+        },
+      ]);
     }
   },
 );

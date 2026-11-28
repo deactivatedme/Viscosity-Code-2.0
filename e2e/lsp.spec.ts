@@ -58,6 +58,9 @@ test("reports TypeScript diagnostics, jumps to a definition and renames across f
     "aria-selected",
     "true",
   );
+  await expect(
+    page.getByRole("textbox", { name: /Text editor: .*library\.ts/ }),
+  ).toBeFocused();
   await page.keyboard.press("F2");
   const prompt = page.getByRole("dialog", { name: "New symbol name" });
   await prompt.getByRole("textbox", { name: "New name" }).fill("harvest");

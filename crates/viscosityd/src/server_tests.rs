@@ -301,6 +301,88 @@ async fn terminal_data_round_trip_over_websocket() {
     fixture.finish().await;
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pipelined_pty_writes_are_echoed_in_frame_order() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let fixture = Fixture::start().await;
+    let mut client = fixture.connect().await;
+    auth(&mut client, TOKEN).await;
+    assert_eq!(receive_json(&mut client).await["type"], "ready");
+    let workspace = rpc(
+        &mut client,
+        "workspace.open",
+        json!({"path":fixture.workspace.path()}),
+    )
+    .await;
+    send(
+        &mut client,
+        json!({"id":1,"method":"pty.spawn","params":{
+            "program":"/bin/sh","args":["-c","stty -echo; printf ready; exec cat"],
+            "cwd":workspace["result"]["rootPath"],"cols":80,"rows":24
+        }}),
+    )
+    .await;
+    let (mut id, mut output) = (None, Vec::new());
+    let capture = |frame: &Value, output: &mut Vec<u8>| {
+        if frame["event"] == "pty.data" {
+            assert_eq!(frame["payload"]["offset"], output.len());
+            output.extend(
+                STANDARD
+                    .decode(frame["payload"]["dataBase64"].as_str().unwrap())
+                    .unwrap(),
+            );
+        }
+    };
+    while id.is_none() || output.len() < 5 {
+        let frame = receive_json(&mut client).await;
+        if frame["id"] == 1 {
+            assert_eq!(frame["ok"], true, "{frame}");
+            id = frame["result"]["ptyId"].as_str().map(str::to_owned);
+        }
+        capture(&frame, &mut output);
+    }
+    let id = id.unwrap();
+    let expected = (0..2000)
+        .map(|i| b'a' + ((i * i + 19 * i) % 23) as u8)
+        .collect::<Vec<_>>();
+    let bytes = [expected.as_slice(), b"\n"].concat();
+    let mut request_id = 10;
+    for chunk in bytes.chunks(32) {
+        let first = request_id;
+        for byte in chunk {
+            send(
+                &mut client,
+                json!({"id":request_id,"method":"pty.write","params":{
+                    "ptyId":id,"data":char::from(*byte).to_string()
+                }}),
+            )
+            .await;
+            request_id += 1;
+        }
+        let mut ack = HashSet::new();
+        while ack.len() < chunk.len() {
+            let frame = receive_json(&mut client).await;
+            if let Some(id) = frame["id"].as_u64() {
+                assert!((first..request_id).contains(&id));
+                assert_eq!(frame["ok"], true, "{frame}");
+                assert!(ack.insert(id));
+            }
+            capture(&frame, &mut output);
+        }
+    }
+    let expected_output = [b"ready".as_slice(), &expected, b"\r\n"].concat();
+    while output.len() < expected_output.len() {
+        capture(&receive_json(&mut client).await, &mut output);
+    }
+    assert_eq!(output, expected_output);
+    assert_eq!(
+        rpc(&mut client, "pty.close", json!({"ptyId":id})).await["ok"],
+        true
+    );
+    fixture.finish().await;
+}
+
 #[tokio::test]
 async fn search_delivers_a_large_burst_without_dropping_the_rpc_connection() {
     let fixture = Fixture::start().await;

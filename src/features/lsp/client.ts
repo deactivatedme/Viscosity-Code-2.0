@@ -15,6 +15,8 @@ import type {
 import type { LspDiagnostics } from "../../protocol/generated/LspDiagnostics";
 import type { LspPosition } from "../../protocol/generated/LspPosition";
 import type { JsonValue } from "../../protocol/generated/serde_json/JsonValue";
+import { SingleFlight } from "../../host/singleFlight";
+import type { LspDocument } from "../../protocol/generated/LspDocument";
 import { HostError } from "../../host/connection";
 import { pick } from "../../design/primitives/QuickPick";
 import { registerCommand } from "../../shell/commands";
@@ -43,6 +45,10 @@ type Feature =
   | "prepareRename"
   | "rename"
   | "format";
+type Sync = {
+  action: "open" | "change" | "save" | "close";
+  params: LspDocument;
+};
 type Document = {
   doc: ReadyDocument;
   dispose: IDisposable;
@@ -52,7 +58,7 @@ type Document = {
 
 export class LanguageClient {
   private documents = new Map<editor.ITextModel, Document>();
-  private queues = new Map<string, Promise<unknown>>();
+  private queues = new Map<string, SingleFlight<Sync>>();
   private registrations = new Map<string, IDisposable[]>();
   private disabledWorkers = new Map<string, () => void>();
   private disposables: (() => void)[] = [];
@@ -87,7 +93,9 @@ export class LanguageClient {
         this.settings = settings;
         this.reload = this.reload
           .then(async () => {
-            await Promise.allSettled(this.queues.values());
+            await Promise.allSettled(
+              [...this.queues.values()].map((queue) => queue.drained()),
+            );
             await host.call("lsp.stop", { workspaceId: id });
             if (!this.live) return;
             lspStore.setState({ diagnostics: {}, symbols: {} });
@@ -316,18 +324,33 @@ export class LanguageClient {
         ? {}
         : { text: model.getValue() }),
     };
-    const tail = this.queues.get(path) ?? Promise.resolve();
-    const send = tail
-      .then(() =>
-        this.session.connection.call(`lsp.${action}` as const, params),
-      )
-      .catch((error: unknown) => {
-        if (this.live) showError(error);
+    let queue = this.queues.get(path);
+    if (!queue) {
+      queue = new SingleFlight(
+        ({ action, params }: Sync) =>
+          this.session.connection.call(`lsp.${action}`, params),
+        (previous, next) =>
+          previous.action === "change" && next.action === "change"
+            ? next
+            : undefined,
+        (error) => {
+          if (this.live) showError(error);
+        },
+      );
+      this.queues.set(path, queue);
+    }
+    const task = queue.push({ action, params });
+    if (action === "close") {
+      const current = queue;
+      void task.then(() => {
+        if (
+          this.queues.get(path) === current &&
+          current.idle &&
+          ![...this.documents.values()].some(({ doc }) => doc.path === path)
+        )
+          this.queues.delete(path);
       });
-    this.queues.set(path, send);
-    void send.then(() => {
-      if (this.queues.get(path) === send) this.queues.delete(path);
-    });
+    }
   }
 
   private async refresh() {
@@ -427,7 +450,7 @@ export class LanguageClient {
     if (!document || !this.registrations.has(document.doc.languageId))
       return null;
     try {
-      await this.queues.get(document.doc.path);
+      await this.queues.get(document.doc.path)?.drained();
       return (await this.session.connection.call(`lsp.${method}` as const, {
         workspaceId: this.session.workspace.id,
         path: document.doc.path,
@@ -634,7 +657,9 @@ export class LanguageClient {
       document.dispose.dispose();
       this.enqueue("close", document);
     }
-    void Promise.allSettled(this.queues.values())
+    void Promise.allSettled(
+      [...this.queues.values()].map((queue) => queue.drained()),
+    )
       .then(() =>
         this.session.connection.call("lsp.stop", {
           workspaceId: this.session.workspace.id,

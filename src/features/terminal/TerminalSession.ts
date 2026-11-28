@@ -1,3 +1,4 @@
+import { SingleFlight } from "../../host/singleFlight";
 import { activeEnvironment, profileDirectory } from "../environments/settings";
 import { lspStore } from "../lsp/store";
 import { pick } from "../../design/primitives/QuickPick";
@@ -34,7 +35,7 @@ import {
   splitPane,
 } from "./layout";
 import type { TerminalLayout } from "./layout";
-import { decodeBytes, dedupeChunk } from "./output";
+import { decodeBytes, dedupeChunk, mergeTerminalInput } from "./output";
 import { terminalStore } from "./terminalStore";
 
 interface PaneView {
@@ -59,7 +60,7 @@ export class TerminalSession {
   private sessions = new Map<string, PtyInfo>();
   private exitEvents = new Map<string, PtyExit>();
   private streams = new Map<string, Stream>();
-  private writes = new Map<string, Promise<unknown>>();
+  private writes = new Map<string, SingleFlight<string>>();
   private stop: (() => void)[];
   private focusNext: string | undefined;
   private heightTimer: ReturnType<typeof setTimeout> | undefined;
@@ -344,6 +345,8 @@ export class TerminalSession {
     if (this.closing.has(id)) return;
     this.closing.add(id);
     try {
+      await this.writes.get(id)?.close("drop");
+      this.writes.delete(id);
       await this.host.call("pty.close", { ptyId: id });
       if (!this.alive) return;
       this.sessions.delete(id);
@@ -428,6 +431,8 @@ export class TerminalSession {
 
   private exit(event: PtyExit) {
     this.exitEvents.set(event.ptyId, event);
+    void this.writes.get(event.ptyId)?.close("drop");
+    this.writes.delete(event.ptyId);
     if (this.exitEvents.size > 256) {
       const first = this.exitEvents.keys().next().value;
       if (first !== undefined) this.exitEvents.delete(first);
@@ -463,21 +468,30 @@ export class TerminalSession {
       this.closing.has(id)
     )
       return;
-    const last = this.writes.get(id);
-    const send = async () => {
-      const session = this.sessions.get(id);
-      if (this.alive && session && !session.exited && !this.closing.has(id)) {
-        await this.host.call("pty.write", { ptyId: id, data });
-      }
-    };
-    const next = (last ? last.then(send) : send()).catch((error: unknown) => {
-      if (this.alive && !this.sessions.get(id)?.exited && !this.closing.has(id))
-        showError(error);
-    });
-    this.writes.set(id, next);
-    void next.then(() => {
-      if (this.writes.get(id) === next) this.writes.delete(id);
-    });
+    let writer = this.writes.get(id);
+    if (!writer) {
+      writer = new SingleFlight(
+        async (input: string) => {
+          if (
+            this.alive &&
+            this.sessions.has(id) &&
+            !this.sessions.get(id)?.exited
+          )
+            await this.host.call("pty.write", { ptyId: id, data: input });
+        },
+        mergeTerminalInput,
+        (error) => {
+          if (
+            this.alive &&
+            !this.sessions.get(id)?.exited &&
+            !this.closing.has(id)
+          )
+            showError(error);
+        },
+      );
+      this.writes.set(id, writer);
+    }
+    void writer.push(data);
   }
 
   async resize(id: string, cols: number, rows: number) {
@@ -511,6 +525,8 @@ export class TerminalSession {
 
   dispose() {
     this.alive = false;
+    for (const writer of this.writes.values()) void writer.close("drop");
+    this.writes.clear();
     this.flush();
     this.stop.forEach((stop) => stop());
     window.removeEventListener("pagehide", this.flush);

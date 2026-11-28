@@ -1,7 +1,9 @@
+import { createHash, randomBytes } from "node:crypto";
 import { expect, test as base } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { cleanupFixture } from "./cleanup";
 import { startDaemon, stop } from "./daemon";
 import { wsConnection } from "../src/host/wsConnection";
 import { submitFolderPath } from "./workspace-fixture";
@@ -10,6 +12,7 @@ interface Fixture {
   root: string;
   endpoint: string;
   token: string;
+  initiallySized: boolean;
 }
 const test = base.extend<{ terminalFixture: Fixture }>({
   terminalFixture: async ({ page }, provide, info) => {
@@ -51,6 +54,30 @@ const test = base.extend<{ terminalFixture: Fixture }>({
         },
       );
       const { endpoint, token } = daemon;
+      let initiallySized = false;
+      page.on("websocket", (socket) => {
+        if (socket.url() !== endpoint) return;
+        const resizeRequests = new Set<number>();
+        socket.on("framesent", ({ payload }) => {
+          if (initiallySized || typeof payload !== "string") return;
+          const request = JSON.parse(payload) as {
+            method?: string;
+            id?: number;
+          };
+          if (request.method === "pty.resize" && request.id !== undefined)
+            resizeRequests.add(request.id);
+        });
+        socket.on("framereceived", ({ payload }) => {
+          if (initiallySized || typeof payload !== "string") return;
+          const reply = JSON.parse(payload) as { id?: number; ok?: boolean };
+          if (
+            reply.ok &&
+            reply.id !== undefined &&
+            resizeRequests.has(reply.id)
+          )
+            initiallySized = true;
+        });
+      });
       await page.goto(`/#${new URLSearchParams({ host: endpoint, token })}`);
       await expect(
         page.getByRole("heading", { name: "Viscosity Code" }),
@@ -60,11 +87,27 @@ const test = base.extend<{ terminalFixture: Fixture }>({
       await expect(
         page.getByRole("treeitem", { name: "index.ts" }),
       ).toBeVisible();
-      await provide({ root, endpoint, token });
+      await provide({
+        root,
+        endpoint,
+        token,
+        get initiallySized() {
+          return initiallySized;
+        },
+      });
     } finally {
-      await page.close();
-      if (daemon) await stop(daemon.processHandle);
-      await rm(dir, { recursive: true, force: true });
+      const child = daemon?.processHandle;
+      await cleanupFixture(dir, [
+        { label: "close page", run: () => page.close() },
+        ...(child
+          ? [
+              {
+                label: `stop viscosityd (PID ${child.pid})`,
+                run: () => stop(child),
+              },
+            ]
+          : []),
+      ]);
     }
   },
 });
@@ -92,7 +135,7 @@ async function openTerminal(page: Page) {
 
 async function sendLine(page: Page, line: string) {
   // Keyboard events exercise xterm's normal key handler and PTY input path.
-  await page.keyboard.type(line);
+  await page.keyboard.type(line, { delay: 0 });
   await page.keyboard.press("Enter");
 }
 
@@ -119,9 +162,11 @@ test("interactive stdin reaches the running shell command", async ({
 }) => {
   expect(terminalFixture.root).toBeTruthy();
   const terminal = await openTerminal(page);
-  await sendLine(page, "read x; echo got-$x");
-  await sendLine(page, "abc");
-  await expect.poll(() => output(terminal)).toContain("got-abc");
+  await sendLine(page, `IFS= read -r x; printf '%s' "$x" | sha256sum`);
+  const payload = randomBytes(100).toString("hex");
+  const expected = createHash("sha256").update(payload).digest("hex");
+  await sendLine(page, payload);
+  await expect.poll(() => output(terminal)).toContain(expected);
 });
 
 test("Ctrl+C interrupts a foreground process through the PTY", async ({
@@ -146,6 +191,9 @@ test("dragging the panel taller increases the PTY rows", async ({
 }) => {
   expect(terminalFixture.root).toBeTruthy();
   const terminal = await openTerminal(page);
+  // The spawn response has a default 80×24 size. Wait for FitAddon to
+  // measure the rendered terminal and for the host to apply its resize.
+  await expect.poll(() => terminalFixture.initiallySized).toBe(true);
   const size = () =>
     output(terminal).then((text) =>
       [...text.matchAll(/^\s*(\d+)\s+\d+\s*$/gm)].map((match) =>

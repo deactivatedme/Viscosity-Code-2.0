@@ -475,6 +475,9 @@ fn stage<'a>(
         return None;
     }
     let current = docs.get_mut(&uri)?;
+    if matches!(action, SyncAction::Change) && doc.version <= current.version {
+        return None;
+    }
     if doc.version > current.version && !matches!(action, SyncAction::Close) {
         current.version = doc.version;
         if let Some(text) = doc.text {

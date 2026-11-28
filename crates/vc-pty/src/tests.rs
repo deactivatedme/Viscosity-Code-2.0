@@ -115,13 +115,19 @@ fn writes_to_cat() {
         }
     };
     collect(b"ready".len());
-    fixture
-        .manager
-        .write(&session.pty_id, b"line via PTY\n")
-        .unwrap();
-    collect(b"readyline via PTY\r\n".len());
+    let payload = (0..2000)
+        .map(|i| b'a' + ((i * i + 19 * i) % 23) as u8)
+        .collect::<Vec<_>>();
+    for byte in &payload {
+        fixture
+            .manager
+            .write(&session.pty_id, std::slice::from_ref(byte))
+            .unwrap();
+    }
+    fixture.manager.write(&session.pty_id, b"\n").unwrap();
+    collect(b"ready".len() + payload.len() + 2);
     fixture.manager.kill(&session.pty_id).unwrap();
-    assert_eq!(output, b"readyline via PTY\r\n");
+    assert_eq!(output, [b"ready".as_slice(), &payload, b"\r\n"].concat());
 }
 
 #[test]

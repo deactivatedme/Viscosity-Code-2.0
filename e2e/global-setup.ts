@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 
+import { cleanupFixture } from "./cleanup";
 import { startDaemon, stop } from "./daemon";
 import { unavailableSshFixture } from "./tools";
 import { PrivateSshd } from "./sshdFixture";
@@ -17,12 +18,35 @@ export default async function setup() {
   await rm(setupLog, { force: true });
   const dir = await mkdtemp(join(tmp, "m1-e2e-"));
   const repo = join(dir, "workspace");
-  const children: ChildProcess[] = [];
+  let daemonProcess: ChildProcess | undefined;
+  let previewProcess: ChildProcess | undefined;
   let sshd: PrivateSshd | undefined;
-  const cleanup = async () => {
-    await Promise.all(children.map(stop));
-    await sshd?.stop();
-    await rm(dir, { recursive: true, force: true });
+  const cleanup = () => {
+    const daemon = daemonProcess;
+    const preview = previewProcess;
+    return cleanupFixture(
+      dir,
+      [
+        ...(daemon
+          ? [
+              {
+                label: `stop viscosityd (PID ${daemon.pid})`,
+                run: () => stop(daemon),
+              },
+            ]
+          : []),
+        ...(preview
+          ? [
+              {
+                label: `stop Vite preview (PID ${preview.pid})`,
+                run: () => stop(preview),
+              },
+            ]
+          : []),
+        { label: "stop private sshd", run: async () => sshd?.stop() },
+      ],
+      true,
+    );
   };
 
   try {
@@ -34,7 +58,7 @@ export default async function setup() {
       join(dir, "data"),
       join(tmp, "m1-e2e-daemon.log"),
     );
-    children.push(daemon.processHandle);
+    daemonProcess = daemon.processHandle;
 
     const vite = spawn(
       process.execPath,
@@ -49,7 +73,7 @@ export default async function setup() {
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
-    children.push(vite);
+    previewProcess = vite;
     const preview = createWriteStream(join(tmp, "m1-e2e-preview.log"));
     vite.stdout.pipe(preview);
     vite.stderr.pipe(preview);
@@ -103,11 +127,24 @@ export default async function setup() {
       error instanceof Error ? (error.stack ?? error.message) : String(error);
     const message = `Playwright globalSetup failed: ${detail}`;
     console.error(message);
+    const failures = [error];
     try {
       await writeFile(setupLog, message + "\n");
-    } finally {
-      await cleanup();
+    } catch (logFailure) {
+      console.error("[e2e setup] writing the setup log failed", logFailure);
+      failures.push(logFailure);
     }
+    try {
+      await cleanup();
+    } catch (cleanupFailure) {
+      failures.push(cleanupFailure);
+    }
+    if (failures.length > 1)
+      throw new AggregateError(
+        failures,
+        "E2E setup and diagnostics or cleanup failed",
+        { cause: error },
+      );
     throw error;
   }
 }

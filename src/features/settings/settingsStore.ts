@@ -1,5 +1,6 @@
 import type { JsonValue } from "../../protocol/generated/serde_json/JsonValue";
 import { create } from "zustand";
+import { SingleFlight } from "../../host/singleFlight";
 import type { HostConnection } from "../../host/connection";
 import { showError } from "../../shell/toasts";
 import { isSettingKey, registry, validSetting } from "./registry";
@@ -127,6 +128,45 @@ export async function loadWorkspaceSettings(id: string | null) {
   if (scope) await load(scope);
 }
 
+type Mutation = { value: JsonValue } | { remove: true };
+const mutations = new WeakMap<
+  HostConnection,
+  Map<string, SingleFlight<Mutation>>
+>();
+
+function writeSetting(
+  host: HostConnection,
+  scope: Scope,
+  key: SettingKey,
+  mutation: Mutation,
+) {
+  let queues = mutations.get(host);
+  if (!queues) {
+    queues = new Map();
+    mutations.set(host, queues);
+  }
+  const id = JSON.stringify([scope, key]);
+  let queue = queues.get(id);
+  if (!queue) {
+    queue = new SingleFlight<Mutation>(
+      (change) =>
+        "remove" in change
+          ? host.call("settings.remove", { scope, key })
+          : host.call("settings.set", { scope, key, value: change.value }),
+      (previous, next) =>
+        "value" in previous && "value" in next ? next : undefined,
+    );
+    queues.set(id, queue);
+  }
+  const current = queue;
+  const cleanup = () => {
+    if (current.idle && queues.get(id) === current) queues.delete(id);
+  };
+  const done = current.push(mutation);
+  void done.then(cleanup, cleanup);
+  return done;
+}
+
 export async function setSetting<K extends SettingKey>(
   key: K,
   value: SettingValue<K>,
@@ -134,12 +174,12 @@ export async function setSetting<K extends SettingKey>(
 ) {
   if (!validSetting(key, value)) throw new Error(`Invalid value for ${key}`);
   if (!connection) throw new Error("Settings host is unavailable");
-  await connection.call("settings.set", { scope, key, value });
+  await writeSetting(connection, scope, key, { value });
 }
 
 export async function removeSetting(key: SettingKey, scope: Scope) {
   if (!connection) throw new Error("Settings host is unavailable");
-  await connection.call("settings.remove", { scope, key });
+  await writeSetting(connection, scope, key, { remove: true });
 }
 
 export async function readStoredSettings(scope: Scope) {
@@ -153,5 +193,5 @@ export async function restoreStoredSetting(
   scope: Scope,
 ) {
   if (!connection) throw new Error("Settings host is unavailable");
-  await connection.call("settings.set", { scope, key, value });
+  await writeSetting(connection, scope, key, { value });
 }

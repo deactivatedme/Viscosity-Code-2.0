@@ -137,6 +137,8 @@ async fn fake_sync_requests_timeout_cancel_and_restart() {
     let latest = server.ask("fake/document", &path, json!({})).await;
     assert_eq!(latest["version"], 3);
     assert_eq!(latest["text"], "💡final");
+    server.document(SyncAction::Change, &path, "demo", 2, "stale update");
+    assert_eq!(server.ask("fake/document", &path, json!({})).await, latest);
     let first = server
         .manager
         .request("test", "fake/first", &path, json!({}));

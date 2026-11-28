@@ -1,3 +1,4 @@
+import { SingleFlight } from "../../host/singleFlight";
 import type { HostConnection } from "../../host/connection";
 import type { JsonValue } from "../../protocol/generated/serde_json/JsonValue";
 import type { Workspace } from "../../protocol/generated/Workspace";
@@ -12,7 +13,7 @@ export function objectState(value: unknown): Record<string, JsonValue> {
 interface Pending {
   state: Workspace["state"];
   timer?: ReturnType<typeof setTimeout>;
-  write?: Promise<void>;
+  writer: SingleFlight<Workspace["state"]>;
   queued: boolean;
 }
 const sessions = new WeakMap<HostConnection, Map<string, Pending>>();
@@ -30,7 +31,16 @@ export function updateWorkspaceState(
   }
   let pending = workspaces.get(workspace.id);
   if (!pending) {
-    pending = { state: workspace.state, queued: false };
+    pending = {
+      state: workspace.state,
+      queued: false,
+      writer: new SingleFlight(
+        (state) =>
+          host.call("workspace.saveState", { id: workspace.id, state }),
+        (_previous, next) => next,
+        showError,
+      ),
+    };
     workspaces.set(workspace.id, pending);
   }
   pending.state = { ...objectState(pending.state), [key]: value };
@@ -44,14 +54,8 @@ export function updateWorkspaceState(
 
 export async function flushWorkspaceState(host: HostConnection, id: string) {
   const pending = sessions.get(host)?.get(id);
-  if (!pending?.queued) return pending?.write;
+  if (!pending?.queued) return pending?.writer.drained();
   pending.queued = false;
   clearTimeout(pending.timer);
-  const state = pending.state;
-  const write = () =>
-    host.call("workspace.saveState", { id, state }).then(() => {}, showError);
-  const task = pending.write ? pending.write.then(write) : write();
-  pending.write = task;
-  await task;
-  if (pending.write === task) pending.write = undefined;
+  return pending.writer.push(pending.state);
 }

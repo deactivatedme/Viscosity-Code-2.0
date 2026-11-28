@@ -1,8 +1,9 @@
 import type { BrowserProfile } from "./daemon";
 import { wsConnection } from "../src/host/wsConnection";
 import { test as base, expect, type Page } from "@playwright/test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { cleanupFixture } from "./cleanup";
 import { ideInk, startDaemon, stop } from "./daemon";
 
 export async function submitFolderPath(page: Page, root: string) {
@@ -89,9 +90,18 @@ export function workspaceTest(
         await expect(ready).toBeVisible();
         await provide(root);
       } finally {
-        await page.close();
-        if (daemon) await stop(daemon.processHandle);
-        await rm(dir, { recursive: true, force: true });
+        const child = daemon?.processHandle;
+        await cleanupFixture(dir, [
+          { label: "close page", run: () => page.close() },
+          ...(child
+            ? [
+                {
+                  label: `stop viscosityd (PID ${child.pid})`,
+                  run: () => stop(child),
+                },
+              ]
+            : []),
+        ]);
       }
     },
   });

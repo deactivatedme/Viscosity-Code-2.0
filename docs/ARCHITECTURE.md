@@ -89,6 +89,64 @@ JSON messages. The same envelope is used on both transports.
   4401. Browser `Origin` headers are rejected unless allow-listed, which blocks drive-by connections
   from web pages.
 
+### RPC ordering
+
+Each connection admits up to 64 requests. Ordered requests are registered at receipt and
+wait for the preceding request with the same key to finish. Other keys can progress independently.
+Key parts below are the named request parameters. Await the result before a dependent call using
+a different key, an unordered read, or a multi-resource operation.
+
+WebSocket assigns order as frames are read. The desktop assigns order in the native invoke
+handler, before spawning the response task. Tauri's [async IPC resolver](https://docs.rs/tauri/2.12.7/tauri/ipc/struct.InvokeResolver.html#method.respond_async_serialized)
+spawns each invocation independently. The webview therefore sends one invocation at a time per
+key and pauses new invocations at capacity, preserving its intended order before native delivery.
+
+| Ordering key | Methods |
+| --- | --- |
+| `pty:{ptyId}` | `pty.write`, `pty.resize`, `pty.kill`, `pty.close`, `pty.attach` |
+| `remote-pty:{connectionId}:{terminalId}` | `servers.terminal.write`, `servers.terminal.resize`, `servers.terminal.close`, `servers.terminal.attach` |
+| `lsp:{workspaceId}:{path}` | `lsp.open`, `lsp.change`, `lsp.save`, `lsp.close` |
+| `agent-session:{sessionId}` | `agents.send`, `agents.cancel`, `agents.respondPermission`, `agents.updateSession`, `agents.deleteSession` |
+| `task:{taskRunId}` | `tasks.cancel` |
+| `setting:{scope}:{key}` | `settings.set`, `settings.remove` |
+| `workspace:{id}` | `workspace.saveState`, `workspace.forget` |
+| `recovery:{workspaceId}:{path}` | `recovery.put`, `recovery.delete`, `recovery.get` |
+| `file:{path}` | `fs.writeFile`, `fs.writeBinary`, `fs.createFile`, `fs.createDir`, `fs.delete` |
+| `repository:{root}` | `git.stage`, `git.unstage`, `git.discard`, `git.commit`, `git.checkout`, `git.worktreeAdd`, `git.worktreeRemove`, `git.merge`, `git.commitAll` |
+| `mission:{missionId}` | `missions.updatePlan`, `missions.approvePlan`, `missions.pause`, `missions.resume`, `missions.cancel`, `missions.approveMerge`, `missions.rejectTask`, `missions.retryTask`, `missions.finish`, `missions.delete` |
+| `arena:{arenaId}` | `arena.cancel`, `arena.pick`, `arena.merge`, `arena.cleanup` |
+| `routing-policy:{scope}` | `routing.setPolicy` |
+| `server:{serverId}` | `servers.connect`, `servers.update`, `servers.delete` |
+| `ssh-connection:{connectionId}` | `servers.disconnect`, `servers.helperInstall`, `servers.helperUninstall`, `servers.attach`, `servers.detach` |
+| `tunnel:{tunnelId}` | `tunnels.check`, `tunnels.remove` |
+| Unordered (host) | `host.hello` |
+| Unordered (workspace) | `workspace.open`, `workspace.recent`, `workspace.forgetAll` |
+| Unordered (settings) | `settings.getAll` |
+| Unordered (fs) | `fs.readDir`, `fs.stat`, `fs.readFile`, `fs.readBinary`, `fs.rename`, `fs.copy`, `fs.watch`, `fs.unwatch` |
+| Unordered (recovery) | `recovery.list` |
+| Unordered (pty) | `pty.shells`, `pty.spawn`, `pty.list` |
+| Unordered (search) | `search.listFiles`, `search.start`, `search.cancel`, `search.replace` |
+| Unordered (backgrounds) | `backgrounds.list`, `backgrounds.add`, `backgrounds.get`, `backgrounds.remove` |
+| Unordered (agents) | `agents.adapters`, `agents.createSession`, `agents.listSessions`, `agents.getSession`, `agents.deleteAllSessions`, `agents.exportSession`, `agents.searchSessions`, `agents.handoff` |
+| Unordered (git) | `git.info`, `git.status`, `git.diffFile`, `git.branches`, `git.log`, `git.diffRefs`, `git.fileAtRef`, `git.worktrees`, `git.mergeCheck` |
+| Unordered (crews) | `crews.list`, `crews.save`, `crews.delete` |
+| Unordered (missions) | `missions.create`, `missions.list`, `missions.get`, `missions.passport` |
+| Unordered (accounts) | `accounts.providers`, `accounts.secretStore`, `accounts.list`, `accounts.create`, `accounts.update`, `accounts.delete`, `accounts.check`, `accounts.models`, `accounts.envVarPresent` |
+| Unordered (usage) | `usage.summary`, `usage.daily`, `usage.activeSessions`, `usage.limits`, `usage.clear` |
+| Unordered (routing) | `routing.getPolicy`, `routing.recommend` |
+| Unordered (servers) | `servers.list`, `servers.create`, `servers.connections`, `servers.probe`, `servers.forgetHostKey`, `servers.log`, `servers.terminal.spawn`, `servers.helperStatus` |
+| Unordered (tunnels) | `tunnels.add`, `tunnels.list` |
+| Unordered (checkpoints) | `checkpoints.create`, `checkpoints.list`, `checkpoints.rename`, `checkpoints.pin`, `checkpoints.delete`, `checkpoints.diff`, `checkpoints.fileContent`, `checkpoints.restore`, `checkpoints.turns` |
+| Unordered (health) | `health.run`, `health.history`, `health.latest` |
+| Unordered (tasks) | `tasks.run` |
+| Unordered (memory) | `memory.list`, `memory.save`, `memory.delete`, `memory.clear`, `memory.import` |
+| Unordered (extensions) | `extensions.list`, `extensions.inspect`, `extensions.install`, `extensions.setEnabled`, `extensions.uninstall`, `extensions.contributions` |
+| Unordered (index) | `index.status`, `index.rebuild`, `index.symbols`, `index.fileSymbols`, `index.dependencies`, `index.graph`, `index.context` |
+| Unordered (lsp) | `lsp.status`, `lsp.stop`, `lsp.completion`, `lsp.resolveCompletion`, `lsp.hover`, `lsp.signatureHelp`, `lsp.definition`, `lsp.references`, `lsp.documentSymbols`, `lsp.prepareRename`, `lsp.rename`, `lsp.format`, `lsp.restart` |
+| Unordered (timeline) | `timeline.query` |
+| Unordered (review) | `review.start` |
+| Unordered (arena) | `arena.create`, `arena.list`, `arena.get`, `arena.scoreboard` |
+
 ### Method inventory
 
 Implemented methods are listed in `crates/vc-protocol/methods.json`. Namespaces:

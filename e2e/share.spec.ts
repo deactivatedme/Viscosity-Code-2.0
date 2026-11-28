@@ -2,9 +2,10 @@ import { expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import ink from "../src/design/themes/ink.json" with { type: "json" };
+import { cleanupFixture } from "./cleanup";
 import { startDaemon, stop } from "./daemon";
 import { submitFolderPath, workspaceTest } from "./workspace-fixture";
 
@@ -188,8 +189,18 @@ test("shares, reviews and imports a theme, a three-item pack and an incomplete c
       }),
     ).toBeVisible();
   } finally {
-    if (daemon) await stop(daemon.processHandle);
-    await rm(dir, { recursive: true, force: true });
+    const child = daemon?.processHandle;
+    await cleanupFixture(
+      dir,
+      child
+        ? [
+            {
+              label: `stop viscosityd (PID ${child.pid})`,
+              run: () => stop(child),
+            },
+          ]
+        : [],
+    );
   }
 });
 

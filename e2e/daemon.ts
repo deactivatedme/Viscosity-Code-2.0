@@ -7,21 +7,33 @@ import { createWriteStream } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
+import { reportTeardown } from "./cleanup";
 
 export async function stop(child: ChildProcess) {
   if (child.exitCode !== null || child.signalCode !== null || !child.pid)
     return;
   const exited = once(child, "exit");
-  child.kill("SIGTERM");
   const controller = new AbortController();
   try {
-    const ended = await Promise.race([
-      exited.then(() => true),
-      wait(4000, false, { signal: controller.signal }),
-    ]);
-    if (!ended) {
+    child.kill("SIGTERM");
+    if (
+      !(await Promise.race([
+        exited.then(() => true),
+        wait(4000, false, { signal: controller.signal }),
+      ]))
+    ) {
+      reportTeardown(
+        `[e2e teardown] PID ${child.pid} did not exit after SIGTERM, sending SIGKILL`,
+      );
       child.kill("SIGKILL");
-      await exited;
+      if (
+        !(await Promise.race([
+          exited.then(() => true),
+          wait(4000, false, { signal: controller.signal }),
+        ]))
+      ) {
+        throw new Error(`PID ${child.pid} did not exit after SIGKILL`);
+      }
     }
   } finally {
     controller.abort();

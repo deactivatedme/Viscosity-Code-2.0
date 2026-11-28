@@ -15,3 +15,9 @@ export function dedupeChunk(
     bytes: bytes.subarray(start),
   };
 }
+
+// The RPC byte cap is 1 MiB. Counting four bytes per UTF-16 unit bounds UTF-8
+// size without encoding the buffer on every keystroke.
+export function mergeTerminalInput(previous: string, next: string) {
+  if (previous.length + next.length <= 256 * 1024) return previous + next;
+}

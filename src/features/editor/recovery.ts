@@ -1,10 +1,13 @@
+import { SingleFlight } from "../../host/singleFlight";
 import type { HostConnection } from "../../host/connection";
 import { showError } from "../../shell/toasts";
 import type { ReadyDocument } from "./documents";
 
+type Snapshot = { content: string; baseHash: string | null } | null;
+
 export class Recovery {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  private writes = new Map<string, Promise<unknown>>();
+  private writes = new Map<string, SingleFlight<Snapshot>>();
 
   constructor(
     private host: HostConnection,
@@ -26,12 +29,7 @@ export class Recovery {
 
   forget(path: string) {
     this.cancel(path);
-    return this.enqueue(path, () =>
-      this.host.call("recovery.delete", {
-        workspaceId: this.workspaceId,
-        path,
-      }),
-    );
+    return this.enqueue(path, null);
   }
 
   private cancel(path: string) {
@@ -45,23 +43,30 @@ export class Recovery {
     if (!doc?.dirty) return;
     const content = doc.model.getValue();
     const baseHash = doc.diskHash;
-    void this.enqueue(path, () =>
-      this.host.call("recovery.put", {
-        workspaceId: this.workspaceId,
-        path,
-        content,
-        baseHash,
-      }),
-    );
+    void this.enqueue(path, { content, baseHash });
   }
 
-  private enqueue(path: string, write: () => Promise<unknown>) {
-    const last = this.writes.get(path);
-    const next = (last ? last.then(write) : write()).catch(showError);
-    this.writes.set(path, next);
-    void next.then(() => {
-      if (this.writes.get(path) === next) this.writes.delete(path);
+  private enqueue(path: string, snapshot: Snapshot) {
+    let queue = this.writes.get(path);
+    if (!queue) {
+      const key = { workspaceId: this.workspaceId, path };
+      queue = new SingleFlight<Snapshot>(
+        (value) =>
+          value === null
+            ? this.host.call("recovery.delete", key)
+            : this.host.call("recovery.put", { ...key, ...value }),
+        (previous, next) =>
+          previous !== null && next !== null ? next : undefined,
+        showError,
+      );
+      this.writes.set(path, queue);
+    }
+    const current = queue;
+    const done = current.push(snapshot);
+    void done.then(() => {
+      if (current.idle && this.writes.get(path) === current)
+        this.writes.delete(path);
     });
-    return next;
+    return done;
   }
 }
