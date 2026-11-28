@@ -1,0 +1,72 @@
+.view {
+  display: grid;
+  align-content: start;
+  gap: var(--vc-space-4);
+  height: 100%;
+  overflow: auto;
+  padding: var(--vc-space-5);
+}
+.view header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--vc-space-4);
+}
+.view h2,
+.view p {
+  margin: 0;
+}
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--vc-space-2) var(--vc-space-5);
+  margin: 0;
+}
+.facts dd {
+  margin: 0;
+}
+.facts dt {
+  color: var(--vc-fg-2);
+}
+.check {
+  border: var(--vc-border);
+  border-radius: var(--vc-radius-2);
+  background: var(--vc-bg-1);
+  padding: var(--vc-space-4);
+  display: grid;
+  gap: var(--vc-space-3);
+}
+.check header strong {
+  flex: 1;
+}
+.check header [data-status="Passed"] {
+  color: var(--vc-ok);
+}
+.check header [data-status="Failed"] {
+  color: var(--vc-err);
+}
+.check p {
+  font-size: var(--vc-text-sm);
+  color: var(--vc-fg-2);
+}
+.history {
+  display: flex;
+  gap: var(--vc-space-1);
+}
+.history span {
+  width: 12px;
+  height: 12px;
+  background: var(--vc-line-2);
+  border-radius: var(--vc-radius-1);
+}
+.history span[data-status="Passed"] {
+  background: var(--vc-ok);
+}
+.history span[data-status="Failed"] {
+  background: var(--vc-err);
+}
+.view pre {
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow: auto;
+}

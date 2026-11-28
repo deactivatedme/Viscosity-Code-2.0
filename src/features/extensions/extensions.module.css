@@ -1,0 +1,76 @@
+.section,
+.card,
+.form {
+  display: grid;
+  align-content: start;
+  gap: var(--vc-space-3);
+}
+.section > button {
+  justify-self: start;
+}
+.card {
+  border: var(--vc-border);
+  border-radius: var(--vc-radius-2);
+  padding: var(--vc-space-3);
+}
+.card header {
+  display: grid;
+  gap: var(--vc-space-1);
+}
+.card p,
+.form h2,
+.form h3,
+.form h4,
+.form p,
+.form pre {
+  margin: 0;
+}
+.card small,
+.card p,
+.form p {
+  color: var(--vc-fg-2);
+}
+.form {
+  padding: var(--vc-space-5);
+  width: min(620px, 82vw);
+  max-height: 75vh;
+  overflow: auto;
+}
+.form ul {
+  padding-inline-start: var(--vc-space-5);
+  margin-block: var(--vc-space-2);
+}
+.form pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--vc-text-sm) var(--vc-font-mono);
+  padding: var(--vc-space-2);
+  background: var(--vc-bg-2);
+  border-radius: var(--vc-radius-1);
+}
+.row,
+.permission {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-2);
+  flex-wrap: wrap;
+}
+.permission input {
+  accent-color: var(--vc-accent);
+}
+
+dialog:has(> .form) {
+  width: min(650px, 92vw);
+  max-width: 92vw;
+}
+.form {
+  width: 100%;
+  min-width: 0;
+}
+.form .permission {
+  flex-wrap: nowrap;
+  align-items: baseline;
+}
+.form .permission span {
+  overflow-wrap: anywhere;
+}

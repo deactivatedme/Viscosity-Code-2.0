@@ -1,0 +1,347 @@
+# Viscosity Code 2.0 — Architecture
+
+Status: living document. Sections marked **(planned)** describe interfaces that are designed but not yet
+implemented; `docs/ROADMAP.md` records what actually exists and what has been verified.
+
+## 0. Audit of the starting point
+
+Viscosity Code 2.0 is a greenfield codebase by owner decision (2026-11-28). Nothing from the earlier
+2.0.x application or the engine it was derived from is reused: no source, assets, schemas, protocol,
+or visual design. There is therefore no inherited technical debt, and no inherited functionality.
+Everything listed as working in the roadmap was written and tested in this repository.
+
+## 1. Shape of the system
+
+```
+┌────────────────────────── Desktop app (Tauri 2) ──────────────────────────┐
+│  WebView: React + TypeScript UI (src/)                                     │
+│     └─ HostConnection (typed RPC + events)                                 │
+│            │ tauri invoke("rpc") / "host-event"                            │
+│  src-tauri (thin shell): window, native dialogs, forwards RPC ─────────┐   │
+└────────────────────────────────────────────────────────────────────────┼───┘
+                                                                         ▼
+                                   ┌───────────── vc-host::Host ─────────────┐
+   viscosityd (same Host, exposed  │ dispatcher (method → typed handler)      │
+   on a localhost WebSocket; used  │ event bus (broadcast)                    │
+   for remote machines and for     │ services: store · fs · search · pty ·    │
+   browser-driven end-to-end tests)│ git · secrets · providers · agents ·     │
+            ▲                      │ ssh · index · checkpoints …              │
+            └──────────────────────┴──────────────────────────────────────────┘
+```
+
+One rule shapes everything: **every backend capability is a method on `vc-host::Host`, addressed by a
+versioned, transport-independent RPC protocol.** The desktop shell and the `viscosityd` daemon are two
+transports over the same dispatcher. Consequences:
+
+- Local and remote workspaces expose the same capabilities by construction (directive §16): a remote
+  workspace is a `HostConnection` whose transport is a WebSocket tunnelled through SSH to a
+  `viscosityd` running on the server.
+- The UI never talks to a provider, process, file, or socket directly. It only issues RPC calls.
+- End-to-end tests drive the real UI in a browser against a real `viscosityd`. No mocked backend.
+
+### Repository layout
+
+| Path | Role |
+| --- | --- |
+| `src/` | React + TypeScript UI. `host/` (connection), `protocol/` (generated types + method map), `design/` (tokens, themes, primitives), `shell/` (layout, rail, status bar, palette, keybindings), `features/*` (explorer, editor, terminal, search, settings, …) |
+| `src-tauri/` | Tauri 2 shell. Owns the window, native dialogs, and one `rpc` command. No business logic. |
+| `crates/vc-protocol` | Wire types, error contract, protocol version. Source of truth for generated TypeScript. |
+| `crates/vc-store` | SQLite persistence and migrations. |
+| `crates/vc-fs` | Path policy, atomic writes, encodings, directory listing, watching, text/file search. |
+| `crates/vc-pty` | Real PTY sessions (ConPTY on Windows, openpty on Unix). |
+| `crates/vc-host` | The `Host`: service composition, dispatcher, event bus. |
+| `crates/viscosityd` | Daemon binary: `Host` over an authenticated localhost WebSocket. |
+| `crates/vc-git`, `vc-secrets`, `vc-providers`, `vc-agents`, `vc-ssh`, `vc-index` | Implemented services. See §6–§10. |
+| `extensions/template` | Declarative extension API v1 example. See §11. |
+| `e2e/` | Playwright tests (browser UI ↔ `viscosityd`). |
+| `docs/` | Architecture, integrations, roadmap. |
+
+## 2. RPC protocol (v1)
+
+JSON messages. The same envelope is used on both transports.
+
+```jsonc
+// request (client → host)
+{ "id": 7, "method": "fs.readFile", "params": { "path": "/w/src/main.rs" } }
+// success / failure (host → client)
+{ "id": 7, "ok": true,  "result": { /* method-specific */ } }
+{ "id": 7, "ok": false, "error": { "code": "not_found", "message": "…", "details": { } } }
+// event (host → client, unsolicited)
+{ "event": "fs.changed", "payload": { /* event-specific */ } }
+```
+
+- `host.hello` returns `{ protocolVersion, hostVersion, os, arch, hostname, capabilities: string[] }`.
+  A client refuses to continue when `protocolVersion` differs from the one it was built for and shows
+  the mismatch (directive §8 "compatible version checking").
+- **Error contract.** `error.code` is a closed enum; the UI branches on the code, never on message text:
+  `invalid_request`, `method_not_found`, `invalid_params`, `not_found`, `already_exists`,
+  `permission_denied`, `path_outside_workspace`, `conflict`, `too_large`, `binary_file`, `io`,
+  `unsupported`, `unavailable`, `cancelled`, `timeout`, `internal`.
+- **Types.** Every params/result/event payload is a Rust struct in `vc-protocol` deriving
+  `serde` + `ts_rs::TS`. `cargo test -p vc-protocol` regenerates `src/protocol/generated/`. The method
+  and event maps live in `src/protocol/methods.ts`; a test on each side compares its method list
+  with `crates/vc-protocol/methods.json`, so the two cannot drift silently.
+- **Streaming** results (search hits, PTY output, agent output) are events correlated by an id that
+  the initiating call returns. Cancellation is an explicit method (`search.cancel`, `pty.kill`, …).
+- **WebSocket transport** (`viscosityd`): binds `127.0.0.1` only; the first client frame must be
+  `{ "type": "auth", "token": "…" }` (token generated per daemon start, written to a `0600` file or
+  to stdout for the parent process); the daemon answers `{ "type": "ready" }` or closes with code
+  4401. Browser `Origin` headers are rejected unless allow-listed, which blocks drive-by connections
+  from web pages.
+
+### Method inventory
+
+Implemented methods are listed in `crates/vc-protocol/methods.json`. Namespaces:
+
+| Namespace | Purpose | Phase |
+| --- | --- | --- |
+| `host.*` | hello, version, capabilities | 1 |
+| `workspace.*` | open/close/recent, per-workspace UI state | 1 |
+| `settings.*` | scoped key/value settings | 1 |
+| `fs.*` | list, read, write (atomic, conflict-checked), create, rename, delete (to trash), watch | 1 |
+| `recovery.*` | unsaved-buffer recovery store | 1 |
+| `search.*` | file-name and text search, replace | 1 |
+| `pty.*` | shells, spawn, write, resize, kill, attach (scrollback) | 1 |
+| `git.*` | status, diff, branches, stage/commit, worktrees | 1–5 |
+| `lsp.*` | language-server lifecycle and requests | 1+ |
+| `providers.*`, `accounts.*`, `routing.*`, `usage.*` | Subscription Stack | 2–3 |
+| `agents.*`, `sessions.*` | agent runtime | 2 |
+| `ssh.*`, `servers.*`, `tunnels.*` | Remote Development Hub | 4 |
+| `tasks.*`, `handoff.*`, `review.*` | Agent Swarm, Context Passport | 5 |
+| `checkpoints.*`, `index.*`, `memory.*`, `timeline.*`, `health.*`, `workflows.*`, `arena.*` | differentiators | 6 |
+
+## 3. Security model
+
+- **Tauri surface.** The WebView gets the event plugin, window controls, the folder-picker dialog, and
+  one custom command (`rpc`). No `fs`, `shell`, or `http` plugins. CSP forbids remote scripts.
+  Because one command fronts all methods, authorization lives in the dispatcher, not in Tauri ACLs.
+- **Path policy.** File methods accept absolute paths and resolve them through `PathPolicy`: the
+  deepest existing ancestor is canonicalised (symlinks resolved) and the result must lie inside a
+  registered workspace root, otherwise `path_outside_workspace`. Roots are registered only by
+  `workspace.open`, which the desktop UI calls after a native folder dialog or from the recent list.
+- **Processes.** Commands are spawned from argument vectors. No string is ever passed through a shell
+  for interpolation. Only the host spawns processes; the UI cannot.
+- **Secrets.** API keys live in the OS credential store (`keyring`: Windows Credential Manager,
+  macOS Keychain, Secret Service). SQLite stores only an opaque reference. If no credential store is
+  available the feature reports `unavailable`; there is no plaintext fallback. Log output passes
+  through a redactor.
+- **Destructive operations.** Deletes go to the OS trash. Writes are atomic (temp file + fsync +
+  rename) and refuse to overwrite a file that changed on disk since it was read (`conflict`) unless
+  the caller explicitly forces it after showing the user the conflict.
+- **Remote.** SSH host keys are verified against `known_hosts`; unknown keys require explicit user
+  acceptance, changed keys are refused. Provider credentials are never copied to remote machines.
+- **Providers.** See `docs/INTEGRATIONS.md` for the authentication boundary of each provider.
+
+## 4. Persistence
+
+SQLite (`rusqlite`, bundled), one database per user profile in the platform data directory
+(`viscosity-code/state.db`), WAL mode, `foreign_keys=ON`. Migrations are embedded, numbered SQL files
+applied in a transaction and recorded in `schema_migrations`; a database newer than the binary is
+refused rather than modified.
+
+Migration 0001 (Phase 1):
+
+```sql
+CREATE TABLE settings (
+  scope TEXT NOT NULL,              -- 'user' | 'workspace:<id>'
+  key TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (scope, key)
+);
+CREATE TABLE workspaces (
+  id TEXT PRIMARY KEY,              -- uuid
+  root_path TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  last_opened_at TEXT NOT NULL,
+  state_json TEXT NOT NULL DEFAULT '{}'   -- open tabs, splits, panel sizes, expanded folders
+);
+CREATE TABLE recovery_buffers (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  content TEXT NOT NULL,
+  base_hash TEXT,                   -- hash of the on-disk file the buffer was edited from
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, path)
+);
+```
+
+Planned tables, by phase **(planned)**:
+
+| Phase | Tables |
+| --- | --- |
+| 2 | `agent_sessions`, `agent_messages`, `agent_events` (also the Agent Timeline source) |
+| 3 | `provider_accounts` (alias, provider, auth method, secret ref, priority, status), `provider_models`, `routing_policies`, `usage_records` (each row tagged `observed` / `reported` / `estimated`) |
+| 4 | `servers`, `tunnels`, `known_remote_workspaces`, `connection_log` |
+| 5 | `tasks`, `task_edges`, `task_runs`, `worktrees`, `handoffs`, `approvals` |
+| 6 | `checkpoints`, `project_memory`, `health_runs`, `environment_profiles`, `workflows`, `index_*` |
+
+## 5. UI architecture
+
+- React 19 + TypeScript + Vite. State in small `zustand` stores, one per feature; components
+  subscribe to slices. Long lists are virtualised. Heavy panels (Monaco, xterm) are lazy-loaded.
+- **Design tokens** are CSS custom properties (`src/design/tokens.css`): colour, type scale, spacing,
+  radii, borders, elevation, motion, density. Components use tokens only; no literal colours.
+  Themes are JSON documents mapping token names to values (plus editor and terminal palettes);
+  built-in themes and user themes go through the same loader and validator.
+- **Commands** are the unit of behaviour: every action is a registered command with an id, title,
+  optional default keybinding, and a `when` predicate. Menus, buttons, the command palette, and
+  keybindings all invoke commands, so every visible control maps to real behaviour and is reachable
+  from the keyboard.
+- The activity rail shows only views that are implemented. Views arrive with their phase.
+
+## 6. Agent runtime **(implemented — Phase 2)**
+
+`vc-providers` defines one adapter trait; `vc-agents` owns sessions and persistence.
+
+```rust
+trait AgentAdapter {
+    fn descriptor(&self) -> AdapterDescriptor;      // id, display name, integration kind, auth methods,
+                                                    // capability flags (streaming, resume, permissions,
+                                                    // model switch, file edits, terminal)
+    async fn probe(&self) -> ProbeResult;           // installed? version? authenticated? (never reads tokens)
+    async fn list_models(&self) -> Result<ModelList, AdapterError>;   // Unavailable when not exposed
+    async fn start(&self, req: StartRequest, sink: EventSink) -> Result<SessionHandle, AdapterError>;
+}
+trait SessionHandle {
+    async fn send(&self, input: UserInput) -> Result<(), AdapterError>;
+    async fn respond_permission(&self, id: PermissionId, decision: Decision) -> Result<(), AdapterError>;
+    async fn cancel(&self) -> Result<(), AdapterError>;
+    async fn close(self) -> Result<(), AdapterError>;
+}
+```
+
+Adapters normalise vendor output into one event stream (`AgentEvent`: message delta, message
+complete, tool call started/updated/finished, permission request, plan update, usage, error, turn
+end). Integration kinds are stated honestly in the UI: `acp` (Agent Client Protocol over stdio),
+`native-cli` (the vendor's own CLI in its documented machine-readable mode), `http-api` (documented
+REST API with the user's API key), `terminal` (an interactive CLI in a PTY, not an embedded
+integration).
+
+## 7. Subscription Stack **(implemented — Phase 3)**
+
+Accounts are profiles: provider, alias, auth method, secret reference, priority, last-checked status,
+and discovered models. The routing engine is a pure function `(task, policy, accounts, availability)
+→ ranked candidates with reasons`; it recommends and never switches silently. Fallback after an
+explicit provider error is offered to the user, and moving to a metered API always requires
+confirmation. Usage rows carry their provenance (`observed`, `reported`, `estimated`); a metric a
+provider does not expose is shown as "Unavailable".
+
+## 8. Remote Development Hub **(implemented)**
+
+`vc-ssh` (pure-Rust SSH client) provides connect with host-key verification, exec, PTY shells, SFTP,
+and port forwarding, plus a diagnostics classifier that maps failures to specific causes
+(authentication, host key mismatch, refused, timeout, port in use, …). Two tiers:
+
+1. **Agentless**: diagnostics, remote terminal, and forwarding. SFTP is reserved for helper deployment.
+2. **Helper**: the user explicitly installs `viscosityd` on the server; the app tunnels its
+   WebSocket through SSH and the full method set works remotely, including remote agents that use
+   the tools and credentials already present on that machine. A tunnel is reported connected only
+   after `host.hello` succeeds through it.
+
+## 9. Orchestrator, Context Passport, checkpoints **(implemented — Phases 5–6)**
+
+### 9.1 Orchestrator ("missions")
+
+A mission turns one goal into a reviewed set of changes produced by several agents. The engine
+(`vc-orchestrator`) is a deterministic state machine in the host; agents only ever receive a prompt
+and return text and file changes through the normal adapter interface. There is no hidden channel
+between agents: everything that crosses from one agent to another is a Context Passport the user
+can read.
+
+**Crew.** `{ planner, implementers[1..4], reviewer? }`, each `{ adapterId, model?, permissionMode,
+instructions? }`. Saved crews are reusable and (later) shareable.
+
+**Mission options.** `maxParallel` (1–4, default 2), `approvePlan` (default true), `approveMerges`
+(default true), `validation` (optional argument vector, e.g. `["npm","test"]`, plus timeout),
+`maxReviewRounds` (0–2, default 1).
+
+**Branches and worktrees.** Nothing runs in the user's working tree. A mission creates an
+integration branch `viscosity/m-<id>` from the chosen base ref, checked out in a managed
+integration worktree. Each task gets a managed worktree on branch `viscosity/m-<id>-<key>` created
+from the integration branch head at the moment the task starts, so it already contains the merged
+work of its dependencies.
+
+**States.**
+
+```
+mission: planning → awaiting_plan_approval → running → (paused) → completed | failed | cancelled
+task:    pending → ready → implementing → validating → reviewing → awaiting_merge_approval
+                 → merging → merged | conflict | failed | cancelled
+                              ↑ changes_requested loops back to implementing (≤ maxReviewRounds)
+```
+
+**Contracts.** Planner and reviewer must answer with one fenced `json` block; the host validates it
+and, on failure, retries once with the validation error, then fails the step and shows the raw
+answer.
+
+```jsonc
+// planner
+{ "tasks": [ { "key": "t1", "title": "…", "description": "…", "dependsOn": [], "files": ["src/…"] } ] }
+// rules: 1–12 tasks; keys match [a-z0-9-]{1,24} and are unique; dependsOn refers to existing keys;
+// the graph is acyclic
+// reviewer
+{ "verdict": "approve" | "request_changes",
+  "findings": [ { "severity": "blocker"|"major"|"minor", "file": "…", "line": 12, "message": "…" } ] }
+```
+
+**Task pipeline.** implement (agent turn in the task worktree, prompt = rendered passport) →
+`git.commitAll` (no changes → task fails with "the agent made no changes") → validation command in
+the worktree if configured (exit code and output tail recorded; a failing validation is sent back to
+the implementer as one more turn, counted against `maxReviewRounds`) → reviewer turn in read-only
+mode with the diff → `git.mergeCheck` against the integration branch → approval gate if configured
+(the user sees diff, validation output, findings) → merge with `--no-ff` in the integration
+worktree. A conflict stops that task in `conflict`; other tasks continue.
+
+**Finishing.** A completed mission offers: merge the integration branch into the base branch (only
+when the user's working tree is clean, through the same `git.merge` path, never forced), or keep the
+branch. Worktrees are removed after merge or on explicit clean-up; failed tasks keep theirs until
+the user discards them, so unfinished work is never lost.
+
+**Recovery.** Mission and task state is persisted on every transition. After a restart, steps that
+were mid-flight are marked `interrupted` and can be retried; their worktrees and commits remain.
+
+### 9.2 Context Passport
+
+A provider-independent JSON document, version-tagged, generated by the host and rendered to
+Markdown as the prompt body:
+
+```jsonc
+{ "version": 1, "objective": "…", "task": { "key": "t2", "title": "…", "description": "…" },
+  "repository": { "baseRef": "main", "branch": "viscosity/m-ab12-t2", "head": "<sha>" },
+  "relevantFiles": ["src/…"],
+  "completedWork": [ { "task": "t1", "summary": "…", "commit": "<sha>", "filesChanged": ["…"] } ],
+  "changes": { "stat": "…", "patch": "…capped…" },
+  "decisions": ["…"], "outstandingProblems": ["…"],
+  "testResults": { "command": ["npm","test"], "exitCode": 1, "outputTail": "…" } ,
+  "reviewFindings": [ … ], "constraints": ["…"], "nextAction": "…" }
+```
+
+It contains only what the host observed (git state, diffs, command output) and what agents wrote in
+their visible answers. It never claims to carry another provider's hidden reasoning or session.
+
+### 9.3 Checkpoints
+
+Checkpoints snapshot regular tracked and untracked files in a separate bare repository at
+`<data_dir>/checkpoints/<workspace id>.git`. Its private index and refs are independent of the
+user's index, branch, refs, and stash. Restore creates a safety checkpoint first, then writes
+the selected working-tree files. The working-tree status can therefore change after a restore.
+Ignored paths and host data nested in the workspace are outside the snapshot.
+
+
+## 10. Project Intelligence
+
+`vc-index` keeps a derived SQLite database under `<data_dir>/index/<workspace id>.db`. A schema
+version change rebuilds it. Worker threads share the search walker's ignore rules. Reconciliation
+compares file size and modification time, then hashes candidates before replacing their symbol
+and import rows. Tree-sitter provides source ranges and declaration structure. The architecture map
+aggregates recorded static imports and retains source locations. Relevant-context queries return
+paths and ranking reasons. Project memory lives in the main store. Its prompt representation is
+explicit, removable, and capped at 16 KiB.
+
+## 11. Extensions
+
+The host validates snapshots before installing them under `<data_dir>/extensions/<id>/` and
+records granted permissions and enabled state in the settings store. The UI consumes enabled
+contributions through the same theme, voice, workflow, task, ACP and command mechanisms as local
+configuration. Extensions are declarative in API v1. See [Extension API v1](EXTENSIONS.md).

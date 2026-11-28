@@ -1,0 +1,54 @@
+# Build Viscosity Code
+
+Run `npm ci` at the repository root with Node 26. Use the Rust toolchain pinned in
+[`rust-toolchain.toml`](../rust-toolchain.toml). The [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+document native build tools.
+
+| Platform | Prerequisites and artifacts |
+| --- | --- |
+| Linux | Rust, a C compiler, pkg-config, WebKitGTK 4.1, libxdo, OpenSSL, D-Bus, Ayatana AppIndicator, and librsvg development headers. For Debian/Ubuntu install `build-essential pkg-config libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev`. AppImage assembly also uses `patchelf` and may need the FUSE 2 runtime (`libfuse2` on Ubuntu 22.04, `libfuse2t64` on Ubuntu 24.04). |
+| Windows | Rust MSVC toolchain, Visual Studio Build Tools with Desktop development with C++, Node 26, and the WebView2 runtime. Enable the Windows VBSCRIPT feature if the WiX MSI build requires it. The NSIS installer is configured for per-user installation and a Start Menu shortcut. The installers are unsigned and may trigger SmartScreen. |
+| macOS | Xcode Command Line Tools (`xcode-select --install`), Rust, and Node 26. The workflow is configured for an unsigned DMG. |
+
+Run `npm run dist` to build the frontend and the Tauri release bundles for the current OS.
+Look in `target/release/bundle/deb` and `appimage` on Linux, `nsis` and `msi` on Windows, or `dmg`
+on macOS. The build downloads platform packaging tools when needed.
+`npm run dist -- --bundles deb` builds only the Debian package on Linux.
+
+The Windows build and Windows-specific behavior (ConPTY terminal, shell detection, Credential
+Manager, notifications) have not been run or tested by this project yet. The macOS build and
+behavior have not been tested either. The installer workflow uploads unsigned workflow artifacts.
+It does not create or publish a GitHub Release. If signing is added later, configure it in a
+protected GitHub Actions environment and map the secret values to the signing steps in
+[`.github/workflows/release.yml`](../.github/workflows/release.yml). See
+[Tauri signing for Windows](https://v2.tauri.app/distribute/sign/windows/) and
+[Tauri signing for macOS](https://v2.tauri.app/distribute/sign/macos/).
+
+Release builds exclude personal wallpapers by default. To make a separate Linux Debian build
+with them, run `VITE_BUNDLE_PERSONAL_WALLPAPERS=1 npm run dist -- --bundles deb`. Tauri writes
+to the same Debian output directory. Keep the personal artifact separately, then run the standard
+build again without the flag. These are third-party images. Distribute the personal build only
+when you have the rights to distribute the artwork.
+
+## Test without installing
+
+On Linux, install `tauri-driver`, WebKitWebDriver (Ubuntu package `webkit2gtk-driver`), Xvfb,
+and D-Bus session tools. Run `npm run e2e:desktop` for a debug build, or:
+
+```sh
+dpkg-deb --info "target/release/bundle/deb/Viscosity Code_2.0.0-alpha.1_amd64.deb"
+dpkg-deb --contents "target/release/bundle/deb/Viscosity Code_2.0.0-alpha.1_amd64.deb"
+scratch=$(mktemp -d)
+dpkg-deb -x "target/release/bundle/deb/Viscosity Code_2.0.0-alpha.1_amd64.deb" "$scratch"
+VISCOSITY_DESKTOP_BINARY="$scratch/usr/bin/viscosity-code" bash e2e-desktop/run.sh
+bash scripts/desktop-smoke.sh "$scratch/usr/bin/viscosity-code"
+rm -r -- "$scratch"
+```
+
+For a separate loopback host, run `cargo build --release -p viscosityd`. The executable is
+`target/release/viscosityd` (add `.exe` on Windows). Linux x86-64 distribution builds also include
+it as a helper resource. The desktop app uploads it only after the user confirms **Install Helper**.
+
+The Linux SSH integration tests and browser suite require OpenSSH server and client tools
+(`openssh-server`, `openssh-client`) and an existing `/run/sshd` directory. Fixtures start their own
+unprivileged listener on a high IPv4 loopback port with temporary keys, config and home.

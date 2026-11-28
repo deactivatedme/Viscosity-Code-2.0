@@ -1,0 +1,161 @@
+# Viscosity Code 2.0 — Roadmap and status
+
+This file is the record of what exists. A feature is listed as **Done** only after its checks ran and
+passed in this repository; the "Verified by" column says how. Anything else is **In progress**,
+**Planned**, or **Blocked** with the reason. Target platform order: Windows first, then macOS and
+Linux. Development and automated verification currently happen on Linux; Windows-specific behaviour
+that has not been run on Windows is called out as unverified.
+
+## Milestones
+
+### Phase 0 — Audit and foundations
+
+| Item | State | Verified by |
+| --- | --- | --- |
+| Audit of starting point (greenfield by owner decision) | Done | `docs/ARCHITECTURE.md` §0 |
+| Integration research and boundaries | Done for CLI surfaces present on the dev machine and for the Anthropic policy text; HTTP APIs and tools not installed locally are marked "to verify at implementation time" | `docs/INTEGRATIONS.md` |
+| Architecture, protocol, persistence schema, security model | Done (design) | `docs/ARCHITECTURE.md` |
+| Design tokens and two built-in themes | Done (design) | `src/design/` |
+
+### Phase 1 — IDE foundation
+
+Acceptance: open a repository, modify files, save, run terminal commands, restart without losing
+workspace configuration.
+
+| Milestone | Scope | State | Verified by |
+| --- | --- | --- | --- |
+| M1 | Workspace scaffold; `vc-protocol`, `vc-store`, `vc-fs`, `vc-host`; `viscosityd` (token auth, origin check, localhost only); Tauri shell; UI shell, open folder, live explorer tree, settings persistence, e2e harness | Done | Rust unit/integration tests, Vitest, Playwright `open-folder.spec.ts` |
+| M2a | Monaco editor: tabs, split groups, dirty tracking, atomic save with on-disk conflict handling (compare / overwrite / reload), external-change detection, encodings and line endings, unsaved-change recovery, auto save, command palette, typed settings registry | Done | Playwright `editor.spec.ts` (save, external change, conflict, split, recovery, binary) |
+| M3 | `vc-pty` (real PTY) and terminal panel: shell detection, tabs, splits, resize, exit status, interrupt, reattach with scrollback after UI reload, key routing between app and shell | Done on Linux | `vc-pty` tests against `/bin/sh`, Playwright `terminal.spec.ts`. Windows shell detection and ConPTY path are written but have not been run |
+| M4a | Explorer create / rename / move / copy / delete-to-trash, context menu, drag and drop; breadcrumbs; Markdown preview; image preview; launch-folder argument | Done | Playwright `explorer-ops.spec.ts`, `preview.spec.ts` |
+| Phase 1 acceptance | Open a repository, edit, save, run a terminal command, restart without losing the workspace | Done on Linux desktop | `npm run e2e:desktop`: WebDriver against the real Tauri binary (tauri-driver + WebKitWebDriver) |
+| M4b | Quick open, project search and replace (encoding-preserving), settings UI with user/workspace scopes, live appearance settings, custom JSON themes (import/export), customisable keybindings | Done | Rust search/replace tests, Playwright `search.spec.ts`, `settings.spec.ts`; measured: literal search over this repo, 248 files, 57 matches, 20 ms on the host |
+| M4c | Animated backgrounds (petals, stars), wallpapers and slideshow, translucent surfaces, UI voice packs, Femboy Mode preset (pink themes, petals, owner wallpapers, cute wording, default chat persona) | Done | Playwright `femboy.spec.ts`, `background.spec.ts` (also on a checkout without `personal-assets/`); measured petals at 140 particles: mean 0.25 ms, p95 0.30 ms per frame |
+| M5 | Git basics (branch, status, diff view, stage/commit), Problems and Output panels, language-server client | Done | Delivered later as P5a (Git) and Phase 6 (language servers, Problems, Output); see those rows |
+
+### Phase 2 — Agent runtime
+
+Acceptance: one real agent runs a task, streams activity, produces a verifiable change.
+
+| Milestone | Scope | State | Verified by |
+| --- | --- | --- | --- |
+| P2a | `vc-agents`: normalised event model, adapter trait, durable sessions and event log (migration 0003), cancellation, crash recovery; Claude Code adapter with the documented permission-prompt MCP bridge; Codex adapter; agent sidebar, conversation panel, tool cards with diffs, permission cards, usage and rate-limit lines with provenance, export, search; persona instructions | Done | Parser tests on captured real streams; process-lifecycle tests with a stand-in executable; real-CLI tests (`VISCOSITY_REAL_AGENTS=1`): Claude Code (Haiku) file creation, resume, permission allow and deny; real browser run creating a file through the UI |
+| Phase 2 acceptance | A real agent executes a task, streams activity, produces a verifiable change | Done with Claude Code | as above |
+| Codex file edits | `codex exec -s workspace-write` | Blocked on this host | Codex reports "The sandbox failed to start on both attempts" here; text turns pass; file creation verified only with full access. Needs a host where the Codex sandbox works |
+| P2b | ACP v1 client (direct stdio JSON-RPC): Cursor, Antigravity, Devin, Claude Code (ACP adapter), Codex (ACP adapter), user-defined ACP agents; plans, permission options, session modes, model selector, `session/load` resume; ACP variants preferred for new chats when installed (setting) | Done. Live: Claude Code (ACP 0.113.0) and Codex (ACP 2.12.1) completed text, file-creation and resume turns. Cursor, Antigravity, Devin: handshake verified, turns blocked by vendor account state (payment method / not signed in) | Scripted ACP agent tests cover negotiation, replay, tool diffs, permissions, cancel, crash. Real Cursor 2026.11.22 completed `initialize` and `session/new` (advertised modes and 49 models) but answered the prompt with "Add a payment method to continue". Real Antigravity 1.5.18 answered `-32000` (not signed in). A full live ACP turn is therefore unverified |
+
+### Phase 3 — Subscription Stack
+
+Acceptance: multiple provider connections can be managed and selected without mixing credentials or
+misrepresenting subscription capabilities.
+
+| Milestone | Scope | State | Verified by |
+| --- | --- | --- | --- |
+| P3a | `vc-secrets` (OS credential store, no plaintext fallback, self-redacting secret type); account profiles for OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, OpenAI-compatible endpoints (API key in the OS store or the name of an environment variable); connection check and model discovery; streaming chat adapters; API accounts as chat-only agents with explicit metered consent; Subscription Stack view | Done against local conformance servers. **Not verified against any live provider** (no API keys were available). OS keyring path not exercised: the dev machine has no Secret Service session | Rust tests on request shape, streaming, error mapping, redaction; Playwright `stack.spec.ts` (asserts the key never appears in the page or in any RPC frame) |
+| P3b | Usage ledger with provenance (reported / estimated, null kept distinct from zero), usage dashboard and 30-day history, reported limits, routing policy (manual, ordered, cost, local first; per-task overrides; user and workspace scope) with explained recommendations, fallback as an explicit offer with a Context Passport handoff, spending limits for metered accounts with explicit override | Done (hermetic) | 307 Rust tests, Playwright `routing.spec.ts` (429 → offer → handoff; spending dialog with real numbers). Live provider behaviour unverified for the same reason as P3a |
+| Phase 3 acceptance | Manage and select multiple provider connections without mixing credentials or misrepresenting capabilities | Met for CLI agents (Claude Code, Codex live) and for API accounts against local conformance servers | as above |
+
+### Phase 4 — Remote Development Hub
+
+Acceptance: connect to a real Linux server, open a remote workspace, edit a file, run a terminal
+command, disconnect safely.
+
+| Item | State | Verified by |
+| --- | --- | --- |
+| `vc-ssh` (pure Rust, russh): profiles, key and agent authentication, one jump host, host-key verification (unknown key needs explicit acceptance of the shown fingerprint; changed key is refused with no override), typed diagnostics, keepalive and reconnect, safely quoted remote exec, server facts, remote PTY terminals, local port forwarding that is reported active only after a probe channel to the destination opens | Done on Linux | Integration tests against a private OpenSSH server started for the tests (key rotation, wrong key, refused, timeout, DNS, jump host, quoting, forwarding to open and closed ports) |
+| Helper tier: explicit install of `viscosityd` to `~/.viscosity-code/bin` (hash verified), started over SSH bound to the server's loopback with a per-attach token on stdin, tunnelled and verified with `host.hello`, lifetime tied to the SSH channel, clean uninstall; UI switches its active host so explorer, editor, search, git, terminal, agents run on the server | Done on Linux x86_64 | Tests: install → attach → edit and terminal through the tunnel → detach kills the helper → uninstall; version-mismatch refusal; reconnect after the SSH server restarts. Playwright `remote.spec.ts` |
+| Phase 4 acceptance | | Done against an OpenSSH server on the same machine (loopback). Not yet run against a separate remote machine. Attaching from the desktop shell (WebKit) is unverified; the browser path passed |
+| Untested | Password authentication, the Windows SSH agent pipe, servers other than Linux x86_64 | |
+
+### Phase 5 — Agent Swarm and Orchestrator
+
+Acceptance: two supported agents work on isolated tasks, and their changes are reviewed and
+integrated without corrupting the original workspace.
+
+| Milestone | Scope | State | Verified by |
+| --- | --- | --- | --- |
+| P5a | `vc-git` (local Git through the user's `git`, argument vectors only, no network protocols): info, status, per-file diffs, stage/unstage/discard, commit, branches, log, ref diffs, managed worktrees, conflict check without touching the tree (`merge-tree`), merge with automatic abort on conflict; Source Control view, diff tabs with a live editable side, branch switcher, explorer decorations | Done | 202 Rust tests including real temporary repositories (main worktree and index proven untouched by worktree operations), Playwright `git.spec.ts` |
+| P5b | Orchestrator: crews, missions, planner/reviewer JSON contracts with validation and one retry, parallel implementers in managed worktrees, validation command, review rounds, merge approvals, Context Passport, restart recovery; mission board (graph, task detail, diffs, passport viewer) | Done | 247 Rust tests (scheduling, gates, review rounds, conflicts, recovery, main worktree untouched), Playwright `missions.spec.ts` |
+| Phase 5 acceptance | Two agents on isolated tasks, reviewed and integrated without touching the original workspace | Done | Live run (`VISCOSITY_REAL_AGENTS=1`): Claude Code planned; Claude Code implemented a function and test while Codex documented it in a second worktree; Claude Code reviewed both; both merged; `node --test` passed on the integration branch; main worktree byte-identical; 50 s. Codex ran with full access inside the disposable test repository because its sandbox does not start on this host |
+
+### Phase 6 — Differentiators
+
+| Item | State | Verified by |
+| --- | --- | --- |
+| Checkpoint Engine: private shadow repository per workspace (the user's repository, index, refs, and stash are never touched), manual and automatic (before agent turns) checkpoints, compare, full and selective restore with a safety checkpoint first, removed files go to the trash, unsaved-buffer protection, size guards, clean-up policy | Done | Rust tests asserting the user's repo is byte-identical after every operation; Playwright `checkpoints.spec.ts`. Symbolic links and nested Git repositories are not captured |
+| Agent Timeline (searchable, filterable, built only from stored events) | Done | Query tests; Playwright |
+| Shadow Review (a different agent reviews a turn's diff; unparsable reviews are reported, never treated as approval) | Done (hermetic) | Stand-in tests; Playwright |
+| Model Arena (2–4 agents, one worktree each, measured duration, diff stats, validation, reported usage; user picks; counts-only scoreboard) | Done (hermetic); live run partial | Stand-in tests; Playwright. Live: Codex completed and passed validation; the Claude contestant has not yet completed a live arena turn (test-harness fault, fixed, re-run pending) |
+| Smart Task Router | Done | see P3b |
+| Session Recovery | Done for editor buffers, agent sessions (interrupted turns are marked and resumable where the vendor supports resume), missions | see earlier phases |
+| Language servers (`vc-lsp`: diagnostics, completion, hover, signature help, definition, references, rename with confirmation and hash-guarded writes, formatting, document symbols), Problems and Output panels | Done | Fake-server protocol tests; real servers: rust-analyzer 1.100.1 and TypeScript Language Server 6.1.0 (diagnostics, completion, definition, references, cross-file rename, formatting); Playwright `lsp.spec.ts` with the real TypeScript server. Other servers (pyright, gopls, clangd) are registered but were not installed to test |
+| Environment Profiles and tasks | Done | Validation tests; Playwright (terminal inherits profile env and cwd; task output and exit code) |
+| Project Health Monitor (results of the user's own checks with history; facts only) | Done | Rust run/history tests; Playwright |
+| Workflows (saved mission presets with variables, shareable) | Done | Substitution and share-code tests; Playwright with stand-in agents |
+| Project Intelligence: `vc-index` (tree-sitter symbols for Rust, TypeScript/TSX, JavaScript, Python, Go; statically resolved imports; incremental updates; ignore-aware), symbol search, file dependencies, architecture map from real import edges, relevant-file retrieval as explicit attachments, project memory (user-controlled, opt-in for prompts) | Done | 470 Rust tests incl. per-language extraction and resolution; Playwright `intelligence.spec.ts`; measured on this repository: 886 files, 3,726 symbols, 3,021 imports (2,008 resolved), cold index 728 ms, one-file update 48 ms |
+| Extension system, API v1: declarative data-only extensions (themes, voices, keybindings, workflows, environment templates, ACP agents, commands) with explicit `process` / `network` permissions, validation, review before install, template and docs | Done | Validation matrix tests (traversal, symlink escape, limits, permission mismatch); Playwright `extensions.spec.ts`. Code-running extensions are intentionally not supported |
+| Inline Ask, debugger, Spectate | Planned, not started | |
+
+### Orchestrator and custom features (owner request, 2026-11-28)
+
+These extend Phases 5 and 6. All work locally with no cloud service. None is done until listed in the
+Phase tables with its verification.
+
+| Feature | What it is | Builds on |
+| --- | --- | --- |
+| **Orchestrator** | Conductor mode: one goal in; a lead agent returns a task graph (validated JSON); worker agents on any connected provider run tasks in parallel, each in its own Git worktree; a reviewer agent inspects each diff; the user approves merges. A mission board shows the live graph, per-task agent, status, diff, and test results. The lead only plans and reviews through the same adapters; it gets no hidden channel. | Agent runtime, worktrees, Context Passport |
+| **Crews** | Named teams: role → adapter, model, instructions, permission policy. Reusable by the Orchestrator and Arena. | Agent runtime |
+| **Share codes** | Any theme, crew, workflow, keybinding set, or environment profile can be exported as a compact text code (versioned, compressed JSON, no secrets, size-capped) that a friend pastes to import after reviewing a summary of what it contains. Packs bundle several items into one code or file. | Settings, themes, crews, workflows |
+| **Theme Studio** | Live theme editor: edit every token with colour inputs, see the editor/terminal/UI update immediately, contrast warnings, save as custom theme, share code. | Themes |
+| **Session Replay** | Export an agent session as one self-contained HTML file with a timeline scrubber (messages, tool calls, diffs). Built only from the recorded event log; secrets redacted. | Agent event log |
+| **Arena scoreboard** | Per-project and global tallies of Arena outcomes: tests passed, time, cost where known, and the user's own picks. Shows counts and evidence, never an invented ranking. | Model Arena |
+| **Stats card** | A shareable image/summary of the user's real usage: sessions, tasks completed, files changed, tokens by provenance. Unknown values are omitted, not guessed. | Usage records |
+| **Inline Ask** | Select code, press a key, ask the chosen agent; the proposed edit appears as an inline diff to accept or reject. | Agent runtime, diff view |
+| **Notifications** | Desktop notification and optional sound when an agent finishes, fails, or needs approval. | Agent runtime |
+| **Femboy Mode** | One opt-in switch: pink themes (light and night), falling-petals background, the owner's wallpapers, a cute UI voice pack, and the femboy persona as default agent instructions (a session's own instructions or a project's agent file take precedence). Wallpaper artwork lives in the git-ignored `personal-assets/` folder and is only bundled into builds made from a checkout that has it; it is third-party artwork, so sharing builds that contain it is the owner's call. | Themes, backgrounds, voices, personas |
+| **Voice packs** | Alternate wording for UI chrome (welcome, empty states, toasts, dialogs). Never applied to commands, code, file names, or errors from the host. Shareable later through share codes. | Voice registry |
+| **Spectate** (later, needs a security review) | Let a friend watch a session read-only through a scoped token over an SSH tunnel. | `viscosityd`, Remote Hub |
+
+Status of this set:
+
+| Feature | State | Verified by |
+| --- | --- | --- |
+| Orchestrator, Crews | Done | see Phase 5 |
+| Femboy Mode, voice packs, animated backgrounds | Done | see M4c |
+| Share codes (theme, voice, crew, keybindings, pack), custom voices | Done | Vitest round-trip/tamper/size tests; Playwright `share.spec.ts` (export on one profile, import on a fresh one). Femboy theme code: 844 characters |
+| Theme Studio | Done | Playwright: draft applies only inside the preview until Apply; contrast warnings |
+| Session Replay (single offline HTML) | Done | Generator tests with hostile input; Playwright opens the file from disk and asserts zero network requests |
+| Stats card | Done | Metric-selection tests (absent metrics omitted); PNG written through the host |
+| Notifications | Done in the browser path; native click-through on the desktop shell not exercised | Decision-function tests; Playwright with a recorded Notification constructor |
+| Arena and counts-only scoreboard | Done | see Phase 6 |
+| Chat-first look (owner request, 2026-11-28): Clay and Clay Dark themes with an automatic light/dark default, serif display and reply text (Source Serif 4, OFL), rounded shapes, chat-first layout (sidebar navigation and chats, centred conversation with a large composer, editor and terminal as a side workbench); the earlier IDE layout and Ink/Paper themes remain selectable. Inspired by current AI chat apps; no third-party logos, names, or proprietary fonts are used | Done | Playwright `chat-layout.spec.ts` on a fresh profile (theme follows the OS scheme live, greeting by clock, workbench behaviour); desktop acceptance test runs in this default configuration |
+| Inline Ask, Spectate | Planned | |
+
+### Phase 7 — Hardening and release
+
+| Item | State | Verified by |
+| --- | --- | --- |
+| Linux packages | Done: `.deb` (15.1 MB) and AppImage (93.4 MB) built by `npm run dist` | `dpkg-deb` inspection; desktop acceptance test and smoke test run against the binary extracted from the `.deb` |
+| Windows (NSIS, MSI) and macOS (DMG) installers | Configured, **not built or run** | `.github/workflows/release.yml` parses and passes `actionlint`; it has never executed. Windows-specific code (ConPTY, shell detection, Credential Manager, notifications) is untested |
+| CI workflow | Configured, not run | as above |
+| Migrations | Done | A pre-upgrade test per schema step (v1→v7 as they were added); a database newer than the binary is refused |
+| Crash/restart recovery | Done for editor buffers, agent sessions, missions | Recovery tests; restart race fixed (30/30 loop) |
+| Dependency audit | Done 2026-11-28 | `npm audit`: 0 vulnerabilities. `cargo audit`: 0 vulnerabilities; 9 warnings (unmaintained/unsound crates pulled in by the GTK stack and others), no compatible fix available |
+| Security review | Written against the code | `docs/SECURITY.md` (model, known gaps) |
+| Performance measurements | Done on the dev machine | `docs/PERFORMANCE.md`: release build, median of 5: 872 ms to `host.hello`, 1,030 ms to welcome screen; process-tree RSS 585 MB at welcome, 689 MB with one editor tab |
+| Documentation | Done | README, BUILDING, SECURITY, PERFORMANCE, RELEASE_CHECKLIST, THEMES |
+| Code signing, auto-update | Not started | |
+
+## Known limitations and open decisions
+
+- **Windows builds are not produced on the Linux dev machine.** The code is written to be portable
+  (ConPTY via the PTY crate, Windows shells, credential manager), but installer creation and
+  Windows behaviour need a Windows runner or CI. Until that runs, Windows support is unverified.
+- **Licence.** No licence has been chosen for this repository; that is the owner's decision.
+- **Anthropic subscription use through the CLI.** See the open question in `docs/INTEGRATIONS.md`.
+- **Credential store on headless Linux.** The dev machine has no Secret Service session; credential
+  features are tested there against an in-memory store and must be exercised on a desktop session.
+
+## Change log
+
+Entries are added per milestone: what changed, checks run, what is unsupported or blocked, next task.

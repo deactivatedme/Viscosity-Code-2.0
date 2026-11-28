@@ -1,0 +1,11 @@
+/target/
+/node_modules/
+/dist/
+/tmp/
+/test-results/
+/playwright-report/
+/src-tauri/gen/
+*.tsbuildinfo
+
+# Owner-supplied artwork for personal builds; never committed
+personal-assets/

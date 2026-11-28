@@ -1,0 +1,9 @@
+{
+  "schema": "viscosity-voice/1",
+  "id": "workbench-voice",
+  "name": "Workbench Voice",
+  "strings": {
+    "chat.greeting.morning": "Ready to work",
+    "chat.greeting.afternoon": "Ready for the next task"
+  }
+}

@@ -1,0 +1,125 @@
+.layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.wallpaper,
+.canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.wallpaper {
+  opacity: var(--wallpaper-opacity, 1);
+}
+.fadeIn {
+  animation: wallpaper-in calc(var(--vc-motion-base) * 4) ease both;
+}
+.fadeOut {
+  animation: wallpaper-out calc(var(--vc-motion-base) * 4) ease both;
+}
+@keyframes wallpaper-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: var(--wallpaper-opacity, 1);
+  }
+}
+@keyframes wallpaper-out {
+  from {
+    opacity: var(--wallpaper-opacity, 1);
+  }
+  to {
+    opacity: 0;
+  }
+}
+.settings {
+  display: grid;
+  gap: var(--vc-space-6);
+}
+.controls {
+  display: grid;
+  gap: var(--vc-space-4);
+  padding: var(--vc-space-5);
+  border: var(--vc-border);
+  background: var(--vc-bg-1);
+}
+.controls > label:not(:has(input[type="range"])),
+.slideshow label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(90px, 2fr);
+  align-items: center;
+  gap: var(--vc-space-4);
+}
+.galleryHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.galleryHeader h2 {
+  font-size: var(--vc-text-lg);
+  font-weight: var(--vc-weight-semibold);
+}
+.slideshow {
+  display: grid;
+  gap: var(--vc-space-4);
+}
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 160px);
+  gap: var(--vc-space-5);
+}
+.tileWrap {
+  position: relative;
+  min-width: 0;
+}
+.tile {
+  display: grid;
+  gap: var(--vc-space-2);
+  align-content: start;
+  width: 160px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vc-fg-1);
+  text-align: start;
+  cursor: pointer;
+}
+.tile > span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.thumbnail {
+  display: block;
+  width: 160px;
+  height: 90px;
+  border: var(--vc-border);
+  background: var(--vc-bg-2);
+  overflow: hidden;
+}
+.thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.tile[aria-pressed="true"] .thumbnail,
+.tile[data-selected="true"] .thumbnail {
+  border-color: var(--vc-accent);
+}
+.delete {
+  position: absolute;
+  inset-block-start: var(--vc-space-2);
+  inset-inline-end: var(--vc-space-2);
+  background: var(--vc-bg-1-solid, var(--vc-bg-1));
+  border: var(--vc-border);
+}
+.error {
+  color: var(--vc-err);
+  font-size: var(--vc-text-xs);
+}

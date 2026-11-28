@@ -1,0 +1,91 @@
+.explorer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+.header {
+  display: flex;
+  height: var(--vc-header-h);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--vc-space-3);
+  padding-inline: var(--vc-space-5) var(--vc-space-2);
+  flex: none;
+}
+.header h2 {
+  color: var(--vc-fg-2);
+  text-transform: uppercase;
+  letter-spacing: var(--vc-label-tracking);
+  font-size: var(--vc-text-xs);
+  font-weight: var(--vc-weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.actions {
+  display: flex;
+}
+.tree {
+  overflow: auto;
+  flex: 1;
+}
+.row {
+  height: var(--vc-row-h);
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-3);
+  padding-inline: calc(var(--vc-space-3) + var(--depth) * var(--vc-space-5))
+    var(--vc-space-3);
+  color: var(--vc-fg-1);
+  cursor: default;
+}
+.row:hover {
+  background: var(--vc-bg-3);
+}
+.row[aria-selected="true"] {
+  background: var(--vc-bg-4);
+  color: var(--vc-fg-0);
+}
+.row:focus-visible {
+  outline: var(--vc-border-width) solid var(--vc-focus);
+  outline-offset: calc(-1 * var(--vc-border-width));
+  box-shadow: none;
+}
+.chevron,
+.icon {
+  display: grid;
+  place-items: center;
+  color: var(--vc-fg-2);
+  width: calc(var(--vc-icon) - var(--vc-space-1));
+  flex: none;
+}
+.name {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.row[data-cut="true"] {
+  opacity: 0.5;
+}
+.row[data-drop="true"],
+.tree[data-drop="true"] {
+  outline: var(--vc-border-width) solid var(--vc-accent);
+  outline-offset: calc(-1 * var(--vc-border-width));
+}
+.inline {
+  padding: var(--vc-space-1) var(--vc-space-3) var(--vc-space-1)
+    calc(var(--vc-space-7) + var(--depth) * var(--vc-space-5));
+}
+.inlineError {
+  display: block;
+  padding-top: var(--vc-space-1);
+  color: var(--vc-err);
+  font-size: var(--vc-text-xs);
+}
+
+.gitDecoration {
+  margin-inline-start: auto;
+  padding-inline-end: var(--vc-space-3);
+  font: var(--vc-text-xs) var(--vc-font-mono);
+}

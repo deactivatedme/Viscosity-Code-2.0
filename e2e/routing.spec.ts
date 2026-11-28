@@ -1,0 +1,296 @@
+import { expect } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { createServer } from "node:http";
+import { chmod, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { workspaceTest } from "./workspace-fixture";
+import { wsConnection } from "../src/host/wsConnection";
+
+const key = "loopback-routing-fixture";
+const test = workspaceTest(
+  async (root) => {
+    await writeFile(join(root, "README.md"), "Routing fixture workspace.");
+    const mock = join(root, "claude-fixture");
+    await writeFile(
+      mock,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then printf '2.1.0 (fixture)\\n'; exit 0; fi
+if [ "$1" = "auth" ]; then printf '{"loggedIn":true,"authMethod":"fixture"}\\n'; exit 0; fi
+cat >> prompts.log
+printf '\\n' >> prompts.log
+printf '%s\\n' '{"type":"system","subtype":"init","session_id":"fixture"}' '{"type":"assistant","message":{"id":"fixture","content":[{"type":"text","text":"Fixture Claude reply."}]}}' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.004,"usage":{"input_tokens":7,"output_tokens":5,"cache_read_input_tokens":2}}'
+`,
+    );
+    await chmod(mock, 0o755);
+  },
+  async ({ root, token, endpoint }) => {
+    const host = wsConnection(endpoint, token);
+    try {
+      await host.call("settings.set", {
+        scope: "user",
+        key: "agents.claude.executable",
+        value: join(root, "claude-fixture"),
+      });
+    } finally {
+      host.close();
+    }
+  },
+  false,
+  { flags: ["--insecure-memory-secrets"], env: { PATH: "/usr/bin:/bin" } },
+);
+
+async function provider() {
+  let fail = true;
+  const server = createServer(async (req, res) => {
+    if (req.headers.authorization !== `Bearer ${key}`) {
+      res.writeHead(401);
+      res.end();
+      return;
+    }
+    if (req.url === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          data: [
+            {
+              id: "fixture-model",
+              pricing: { prompt: "0.000002", completion: "0.000003" },
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    if (req.url !== "/v1/chat/completions") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const body: Buffer[] = [];
+    for await (const chunk of req) body.push(Buffer.from(chunk));
+    const submitted = JSON.parse(Buffer.concat(body).toString()) as {
+      model?: string;
+    };
+    if (submitted.model !== "fixture-model") {
+      res.writeHead(400);
+      res.end("Wrong fixture model");
+      return;
+    }
+    if (fail) {
+      res.writeHead(429, {
+        "content-type": "application/json",
+        "retry-after": "9",
+      });
+      res.end('{"error":{"message":"Fixture rate limit"}}');
+    } else {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(
+        'data: {"choices":[{"delta":{"content":"Priced API reply."},"finish_reason":"stop"}]}\n\n' +
+          'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":4}}\n\n' +
+          "data: [DONE]\n\n",
+      );
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const a = server.address();
+  if (!a || typeof a === "string") throw Error("Fixture server did not bind");
+  return {
+    url: `http://127.0.0.1:${a.port}/v1`,
+    succeed: () => {
+      fail = false;
+    },
+    stop: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+const rail = (page: Page, name: string) =>
+  page
+    .getByRole("navigation", { name: "Activity" })
+    .getByRole("button", { name, exact: true });
+const agent = (page: Page) => page.getByRole("region", { name: "Agent panel" });
+const composer = (page: Page) =>
+  agent(page).getByRole("textbox", { name: "Message the agent" });
+async function send(page: Page, text: string) {
+  const input = composer(page);
+  await input.fill(text);
+  await input.press("Enter");
+}
+async function openAgent(page: Page) {
+  const button = rail(page, "Agents");
+  if ((await button.getAttribute("aria-pressed")) !== "true")
+    await button.click();
+}
+async function newChat(page: Page, account?: string) {
+  await openAgent(page);
+  await page
+    .getByRole("region", { name: "Agents view" })
+    .getByRole("button", { name: "New Chat", exact: true })
+    .click();
+  if (account)
+    await page.getByRole("option", { name: new RegExp(account) }).click();
+}
+async function stack(page: Page) {
+  await rail(page, "Subscription Stack").click();
+}
+const usage = (page: Page) =>
+  page.getByRole("region", { name: "Usage", exact: true });
+const routing = (page: Page) =>
+  page.getByRole("region", { name: "Routing", exact: true });
+async function mode(page: Page, label: string) {
+  await routing(page)
+    .getByRole("button", { name: "Routing mode", exact: true })
+    .click();
+  await routing(page).getByRole("option", { name: label, exact: true }).click();
+}
+async function save(page: Page) {
+  await routing(page)
+    .getByRole("button", { name: "Save Routing Policy" })
+    .click();
+  await expect(
+    routing(page).getByText("Routing policy saved.", { exact: true }),
+  ).toBeVisible();
+}
+async function add(page: Page, url: string) {
+  await page
+    .getByRole("region", { name: "API accounts" })
+    .getByRole("button", { name: "Add Account" })
+    .click();
+  const form = page.getByRole("dialog", { name: "Add Account" });
+  await form.getByRole("button", { name: "Provider", exact: true }).click();
+  await form
+    .getByRole("option", { name: "OpenAI-compatible", exact: true })
+    .click();
+  await form.getByRole("textbox", { name: "Alias" }).fill("Priced Fixture API");
+  await form.getByRole("textbox", { name: "Base URL" }).fill(url);
+  await form.getByLabel("API key", { exact: true }).fill(key);
+  await form.getByRole("button", { name: "Add Account", exact: true }).click();
+  await expect(
+    page
+      .getByRole("region", { name: "API accounts" })
+      .getByRole("row", { name: /Priced Fixture API/ }),
+  ).toContainText("1 models");
+}
+
+test("records usage, recommends agents, offers handoff, and enforces explicit spending limits", async ({
+  page,
+  workspace,
+}) => {
+  test.setTimeout(65_000);
+  const fixture = await provider();
+  try {
+    await newChat(page);
+    await send(page, "Record the fixture usage.");
+    await expect(agent(page)).toContainText("Fixture Claude reply.");
+    await stack(page);
+    await page.keyboard.press("Control+Alt+B");
+    await expect(agent(page)).toHaveCount(0);
+
+    const row = usage(page).getByRole("row", { name: /Claude Code/ });
+    await expect(row).toContainText("reported");
+    await expect(row).toContainText("$0.004");
+    await expect(row).toContainText("7");
+    const bar = usage(page).getByRole("img", {
+      name: /Claude Code 14 tokens, 1 turns/,
+    });
+    await expect(bar).toBeVisible();
+    await bar.focus();
+    await expect(usage(page).getByRole("tooltip")).toContainText("14 tokens");
+    await usage(page)
+      .getByRole("heading", { name: "Usage", exact: true })
+      .scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "tmp/shots/p3b-usage.png" });
+
+    await add(page, fixture.url);
+    await mode(page, "Cost");
+    await save(page);
+    await routing(page)
+      .getByRole("heading", { name: "Routing", exact: true })
+      .scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "tmp/shots/p3b-routing.png" });
+    await newChat(page, "Priced Fixture API");
+    await page
+      .getByRole("dialog", { name: "Use metered API?" })
+      .getByRole("button", { name: "Use metered API" })
+      .click();
+    await expect(
+      agent(page).getByRole("button", {
+        name: "Recommended: Claude Code (CLI)",
+      }),
+    ).toBeVisible();
+    await agent(page).getByText("Why?", { exact: true }).click();
+    await expect(
+      agent(page).getByText("not metered", { exact: true }),
+    ).toBeVisible();
+    await page.screenshot({ path: "tmp/shots/p3b-recommend.png" });
+    await agent(page).getByText("Why?", { exact: true }).click();
+
+    await send(page, "Preserve this handoff objective.");
+    await expect(agent(page)).toContainText(
+      "Fixture rate limit (retryAfter: 9s)",
+    );
+    await agent(page).getByRole("button", { name: "Switch Agent…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Switch Agent" });
+    await expect(dialog).toContainText("not metered");
+    await dialog.getByRole("radio", { name: /Claude Code/ }).check();
+    await dialog.getByRole("button", { name: "Hand Off", exact: true }).click();
+    const handoff = agent(page).getByRole("region", {
+      name: "Handoff",
+      exact: true,
+    });
+    await expect(handoff).toContainText("Priced Fixture API → Claude Code");
+    await expect(composer(page)).toHaveValue(
+      "Continue from the handoff above.",
+    );
+    await handoff.getByText("Context Passport", { exact: true }).click();
+    await expect(handoff).toContainText("Preserve this handoff objective.");
+    await page.screenshot({ path: "tmp/shots/p3b-handoff.png" });
+    await composer(page).press("Enter");
+    await expect(agent(page)).toContainText("Fixture Claude reply.");
+    expect(await readFile(join(workspace, "prompts.log"), "utf8")).toContain(
+      "## Objective\nPreserve this handoff objective.",
+    );
+
+    await stack(page);
+    await routing(page)
+      .getByRole("button", { name: "Workspace", exact: true })
+      .click();
+    const modeButton = routing(page).getByRole("button", {
+      name: "Routing mode",
+      exact: true,
+    });
+    await expect(modeButton).toHaveText("Cost");
+    await mode(page, "Ordered");
+    await routing(page)
+      .getByRole("spinbutton", { name: "Daily limit (USD)" })
+      .fill("0.000001");
+    await save(page);
+    await routing(page)
+      .getByRole("button", { name: "User", exact: true })
+      .click();
+    await expect(modeButton).toHaveText("Cost");
+    await expect(
+      routing(page).getByRole("spinbutton", { name: "Daily limit (USD)" }),
+    ).toHaveValue("");
+
+    fixture.succeed();
+    await newChat(page, "Priced Fixture API");
+    await expect(agent(page)).toContainText("API chat:");
+    await send(page, "First priced turn.");
+    await expect(agent(page)).toContainText("Priced API reply.");
+    await send(page, "Second priced turn.");
+    const spending = page.getByRole("dialog", {
+      name: "Spending limit reached",
+    });
+    await expect(spending).toContainText("$0.000001");
+    await expect(spending).toContainText("$0.000036");
+    await spending.getByRole("button", { name: "Send Anyway" }).click();
+    await expect(
+      agent(page).getByText("Priced API reply.", { exact: true }),
+    ).toHaveCount(2);
+  } finally {
+    fixture.stop();
+  }
+});

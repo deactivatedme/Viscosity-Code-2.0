@@ -1,0 +1,8 @@
+{
+  "tool_name": "Bash",
+  "input": {
+    "command": "echo vc-perm",
+    "description": "Echo vc-perm marker string"
+  },
+  "tool_use_id": "tool-use-0001"
+}

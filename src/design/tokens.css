@@ -1,0 +1,132 @@
+/*
+ * Viscosity UI design tokens.
+ *
+ * Structural tokens (type, space, radii, motion, density, layout) are defined here.
+ * Colour tokens are owned by themes (src/design/themes/*.json) and applied at runtime as
+ * --vc-<key> custom properties on <html>. The colour values below are the "ink" theme and
+ * exist only so the first paint before JavaScript runs is correct.
+ *
+ * Components must use tokens. No literal colours, font sizes, or durations in component CSS.
+ */
+
+:root {
+  /* ── Typography ─────────────────────────────────────────────── */
+  --vc-font-display: var(--vc-font-ui);
+  --vc-font-prose: var(--vc-font-ui);
+  --vc-text-prose: 16px;
+  --vc-leading-prose: 1.65;
+  --vc-font-ui: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --vc-font-mono: "JetBrains Mono Variable", "Cascadia Mono", Consolas, "SF Mono", monospace;
+
+  --vc-text-xs: 11px;
+  --vc-text-sm: 12px;
+  --vc-text-md: 13px;
+  --vc-text-lg: 15px;
+  --vc-text-xl: 20px;
+
+  --vc-leading-tight: 1.25;
+  --vc-leading-normal: 1.45;
+
+  --vc-weight-regular: 400;
+  --vc-weight-medium: 500;
+  --vc-weight-semibold: 600;
+
+  /* Micro-labels (section headers, column heads): xs, medium, uppercase, tracked. */
+  --vc-label-tracking: 0.06em;
+
+  /* ── Spacing (2px base) ─────────────────────────────────────── */
+  --vc-space-1: 2px;
+  --vc-space-2: 4px;
+  --vc-space-3: 6px;
+  --vc-space-4: 8px;
+  --vc-space-5: 12px;
+  --vc-space-6: 16px;
+  --vc-space-7: 24px;
+  --vc-space-8: 32px;
+
+  /* ── Shape ──────────────────────────────────────────────────── */
+  --vc-radius-0: 0;
+  --vc-radius-1: 2px;
+  --vc-radius-2: 4px;
+  --vc-radius-3: 16px;
+  --vc-border-width: 1px;
+
+  /* ── Layout ─────────────────────────────────────────────────── */
+  --vc-rail-w: 44px;
+  --vc-statusbar-h: 22px;
+  --vc-tab-h: 32px;
+  --vc-header-h: 32px;
+  --vc-row-h: 24px;
+  --vc-control-h: 26px;
+  --vc-icon: 16px;
+
+  /* ── Motion ─────────────────────────────────────────────────── */
+  --vc-motion-fast: 80ms;
+  --vc-motion-base: 140ms;
+  --vc-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* ── Layers ─────────────────────────────────────────────────── */
+  --vc-z-panel: 10;
+  --vc-z-sticky: 20;
+  --vc-z-popover: 100;
+  --vc-z-modal: 200;
+  --vc-z-toast: 300;
+
+  /* ── Colour (ink theme fallback; themes override at runtime) ── */
+  --vc-bg-0: #0a0a0b;
+  --vc-bg-1: #101012;
+  --vc-bg-2: #16161a;
+  --vc-bg-3: #1d1d22;
+  --vc-bg-4: #26262c;
+  --vc-line-1: #1f1f24;
+  --vc-line-2: #2e2e35;
+  --vc-fg-0: #f2f2f3;
+  --vc-fg-1: #b4b4bb;
+  --vc-fg-2: #7c7c85;
+  --vc-fg-3: #55555d;
+  --vc-accent: #e8e8ea;
+  --vc-accent-fg: #0a0a0b;
+  --vc-focus: #9a9aa6;
+  --vc-ok: #6fbf8b;
+  --vc-warn: #d7a84a;
+  --vc-err: #e06c6c;
+  --vc-info: #7aa7e0;
+  --vc-selection: #3a3a44;
+  --vc-overlay: rgba(0, 0, 0, 0.55);
+  --vc-shadow: rgba(0, 0, 0, 0.5);
+
+  /* Derived */
+  --vc-border: var(--vc-border-width) solid var(--vc-line-1);
+  --vc-border-strong: var(--vc-border-width) solid var(--vc-line-2);
+  --vc-elev-soft: 0 1px 2px var(--vc-shadow), 0 4px 16px var(--vc-shadow);
+  --vc-elev-pop: 0 0 0 1px var(--vc-line-2), 0 8px 24px var(--vc-shadow);
+  --vc-focus-ring: 0 0 0 1px var(--vc-focus);
+}
+
+/* Density: set data-density on <html>. Default is "comfortable". */
+:root[data-density="compact"] {
+  --vc-row-h: 22px;
+  --vc-control-h: 24px;
+  --vc-tab-h: 28px;
+  --vc-header-h: 28px;
+}
+
+:root[data-density="spacious"] {
+  --vc-row-h: 28px;
+  --vc-control-h: 30px;
+  --vc-tab-h: 36px;
+  --vc-header-h: 36px;
+}
+
+/* Motion off: user setting or OS preference. */
+:root[data-motion="off"] {
+  --vc-motion-fast: 0ms;
+  --vc-motion-base: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="on"]) {
+    --vc-motion-fast: 0ms;
+    --vc-motion-base: 0ms;
+  }
+}

@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import type { MissionDetails } from "../../protocol/generated/MissionDetails";
+import type { MissionTask } from "../../protocol/generated/MissionTask";
+import { graph, logEvent, taskEvent, words } from "./model";
+
+describe("mission view model", () => {
+  it("places tasks at longest-path depths with stable plan order", () => {
+    const view = graph([
+      { key: "b", dependsOn: [] },
+      { key: "d", dependsOn: ["a", "c"] },
+      { key: "a", dependsOn: [] },
+      { key: "c", dependsOn: ["b"] },
+    ]);
+    expect(view.columns).toEqual([["b", "a"], ["c"], ["d"]]);
+    expect(view.edges).toEqual([
+      { from: "a", to: "d" },
+      { from: "c", to: "d" },
+      { from: "b", to: "c" },
+    ]);
+  });
+  it("replaces task snapshots and deduplicates persisted log events", () => {
+    const first = { key: "a", position: 0, status: "pending" } as MissionTask;
+    const data = { tasks: [first], log: [] } as unknown as MissionDetails;
+    const updated = taskEvent(data, {
+      missionId: "m",
+      task: { ...first, status: "merged" },
+    });
+    const event = {
+      missionId: "m",
+      entry: {
+        seq: 4,
+        ts: "now",
+        taskKey: "a",
+        kind: "merged",
+        message: "done",
+      },
+    };
+    const next = logEvent(logEvent(updated, event), event);
+    expect(next.tasks.map(({ status }) => status)).toEqual(["merged"]);
+    expect(next.log).toEqual([event.entry]);
+  });
+  it("splits quoted words without expanding substitutions", () => {
+    expect(
+      words(`node --test 'one two' "three four" a\\ b "" '$HOME' $(pwd)`),
+    ).toEqual([
+      "node",
+      "--test",
+      "one two",
+      "three four",
+      "a b",
+      "",
+      "$HOME",
+      "$(pwd)",
+    ]);
+    expect(words('run "a\\q"')).toEqual(["run", "a\\q"]);
+    expect(() => words("cli 'unfinished")).toThrow("Unbalanced quotes");
+    expect(() => words("cli \\")).toThrow("Trailing backslash");
+  });
+});

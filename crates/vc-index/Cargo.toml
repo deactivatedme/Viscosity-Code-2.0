@@ -1,0 +1,25 @@
+[package]
+name = "vc-index"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+rayon = "1"
+ignore = "0.4"
+rusqlite = { version = "0.43", features = ["bundled"] }
+tree-sitter = "0.26"
+tree-sitter-rust = "0.24"
+tree-sitter-typescript = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-python = "0.25"
+tree-sitter-go = "0.25"
+vc-fs.workspace = true
+vc-protocol.workspace = true
+vc-search.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

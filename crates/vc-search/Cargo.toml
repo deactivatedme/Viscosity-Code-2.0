@@ -1,0 +1,17 @@
+[package]
+name = "vc-search"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+vc-protocol.workspace = true
+vc-fs.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+ignore = "0.4.35"
+regex = "1.13.2"
+globset = "0.4.22"
+
+[dev-dependencies]
+tempfile.workspace = true

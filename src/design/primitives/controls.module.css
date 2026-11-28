@@ -1,0 +1,64 @@
+.button,
+.icon,
+.input {
+  border-radius: var(--vc-radius-1);
+  border: var(--vc-border-strong);
+  min-height: var(--vc-control-h);
+  color: var(--vc-fg-0);
+  background: var(--vc-bg-2);
+}
+
+.button,
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--vc-space-3);
+  padding: 0 var(--vc-space-5);
+  font-weight: var(--vc-weight-medium);
+  white-space: nowrap;
+}
+
+.button:hover:not(:disabled),
+.icon:hover:not(:disabled) {
+  background: var(--vc-bg-3);
+  color: var(--vc-fg-0);
+}
+.button:disabled,
+.icon:disabled {
+  color: var(--vc-fg-3);
+}
+.button.primary {
+  color: var(--vc-accent-fg);
+  background: var(--vc-accent);
+  border-color: var(--vc-accent);
+}
+.button.primary:hover:not(:disabled) {
+  color: var(--vc-accent-fg);
+  background: var(--vc-fg-0);
+}
+.button.ghost,
+.icon {
+  background: transparent;
+  border-color: transparent;
+}
+.icon {
+  width: var(--vc-control-h);
+  padding: 0;
+  color: var(--vc-fg-2);
+  flex: none;
+}
+.sm {
+  min-height: calc(var(--vc-control-h) - var(--vc-space-2));
+  font-size: var(--vc-text-sm);
+}
+.icon.sm {
+  width: calc(var(--vc-control-h) - var(--vc-space-2));
+}
+.input {
+  width: 100%;
+  padding: var(--vc-space-2) var(--vc-space-4);
+}
+.input::placeholder {
+  color: var(--vc-fg-2);
+}

@@ -1,0 +1,155 @@
+.side,
+.page,
+.form {
+  display: grid;
+  align-content: start;
+  gap: var(--vc-space-3);
+  overflow: auto;
+}
+.side {
+  padding: var(--vc-space-3);
+}
+.page,
+.form {
+  padding: var(--vc-space-5);
+}
+.page {
+  height: 100%;
+}
+.form {
+  min-width: min(520px, 78vw);
+  max-height: 75vh;
+}
+.side h2 {
+  font-size: var(--vc-text-sm);
+  margin: 0;
+}
+.side p,
+.page h2,
+.page h3,
+.page p,
+.form h2,
+.form h3,
+.details h4,
+.form p {
+  margin: 0;
+}
+.side p,
+.page footer,
+.details p,
+.details h4 {
+  font-size: var(--vc-text-xs);
+  color: var(--vc-fg-2);
+}
+.side progress {
+  width: 100%;
+  accent-color: var(--vc-accent);
+}
+.row {
+  display: flex;
+  gap: var(--vc-space-3);
+  flex-wrap: wrap;
+  align-items: center;
+}
+.row label,
+.symbol,
+.relevant {
+  display: flex;
+  gap: var(--vc-space-2);
+  align-items: center;
+}
+.row input[type="number"] {
+  width: 70px;
+}
+.symbol {
+  text-align: start;
+  background: var(--vc-bg-1);
+  border: var(--vc-border);
+  border-radius: var(--vc-radius-1);
+  color: var(--vc-fg-0);
+  padding: var(--vc-space-2);
+}
+.symbol:hover {
+  background: var(--vc-bg-3);
+}
+.symbol small,
+.relevant small {
+  display: block;
+  color: var(--vc-fg-2);
+}
+.map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(165px, 270px);
+  gap: var(--vc-space-3);
+  min-height: 275px;
+}
+.canvas,
+.details {
+  overflow: auto;
+  border: var(--vc-border);
+  border-radius: var(--vc-radius-2);
+  background: var(--vc-bg-1);
+}
+.details {
+  padding: var(--vc-space-3);
+}
+.details button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.details h4 {
+  padding-block: var(--vc-space-2);
+}
+.edge {
+  stroke: var(--vc-fg-3);
+}
+.edge[data-active="true"] {
+  stroke: var(--vc-accent);
+}
+.node {
+  cursor: pointer;
+}
+.node rect {
+  fill: var(--vc-bg-2);
+  stroke: var(--vc-line-2);
+}
+.node:focus rect,
+.node[data-active="true"] rect {
+  stroke: var(--vc-accent);
+}
+.node text {
+  font: var(--vc-text-sm) var(--vc-font-ui);
+  fill: var(--vc-fg-0);
+}
+.node .count {
+  font-size: var(--vc-text-xs);
+  fill: var(--vc-fg-2);
+}
+.memory {
+  padding: var(--vc-space-3);
+  border: var(--vc-border);
+  border-radius: var(--vc-radius-2);
+  margin-block: var(--vc-space-2);
+  background: var(--vc-bg-1);
+}
+.memory header strong {
+  flex: 1;
+}
+.memory p,
+.form pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.memory small {
+  color: var(--vc-fg-2);
+}
+.form textarea {
+  padding: var(--vc-space-2);
+  font: inherit;
+  background: var(--vc-bg-2);
+  color: var(--vc-fg-0);
+  border: var(--vc-border);
+  border-radius: var(--vc-radius-1);
+  resize: vertical;
+}

@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "src-tauri"]
+
+[workspace.package]
+version = "2.0.0-alpha.1"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+vc-protocol = { path = "crates/vc-protocol" }
+vc-store = { path = "crates/vc-store" }
+vc-checkpoints = { path = "crates/vc-checkpoints" }
+vc-ssh = { path = "crates/vc-ssh" }
+vc-secrets = { path = "crates/vc-secrets" }
+vc-providers = { path = "crates/vc-providers" }
+vc-routing = { path = "crates/vc-routing" }
+vc-fs = { path = "crates/vc-fs" }
+vc-git = { path = "crates/vc-git" }
+vc-lsp = { path = "crates/vc-lsp" }
+vc-host = { path = "crates/vc-host" }
+vc-pty = { path = "crates/vc-pty" }
+vc-search = { path = "crates/vc-search" }
+vc-index = { path = "crates/vc-index" }
+vc-agents = { path = "crates/vc-agents" }
+vc-orchestrator = { path = "crates/vc-orchestrator" }
+hex = "0.4.3"
+tempfile = "3.27.0"
+anyhow = "1.0.105"
+tokio = { version = "1.54.1", features = ["full"] }
+tracing = "0.1.44"
+serde_json = "1.0.154"
+serde = { version = "1.0.229", features = ["derive"] }
+uuid = { version = "1.29.3", features = ["v4"] }
+sha2 = "0.11.2"
+chrono = "0.4.45"
+base64 = "0.23.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+strip = "symbols"
+panic = "unwind"

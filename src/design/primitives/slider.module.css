@@ -1,0 +1,16 @@
+.slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(80px, 2fr) 5ch;
+  gap: var(--vc-space-4);
+  align-items: center;
+}
+.slider input {
+  width: 100%;
+  accent-color: var(--vc-accent);
+  cursor: pointer;
+}
+.slider output {
+  font: var(--vc-text-xs) var(--vc-font-mono);
+  color: var(--vc-fg-2);
+  text-align: end;
+}

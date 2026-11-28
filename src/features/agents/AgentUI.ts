@@ -1,0 +1,571 @@
+import { activeEnvironment } from "../environments/settings";
+import { defaultAdapter } from "./defaultAdapter";
+import type { RoutingPolicy } from "../../protocol/generated/RoutingPolicy";
+import type { TaskKind } from "../../protocol/generated/TaskKind";
+import { usd } from "../stack/usageModel";
+import { create } from "zustand";
+import { pick } from "../../design/primitives/QuickPick";
+import { confirmMetered, meteredRequest } from "../stack/metered";
+import { stackStore } from "../stack/StackUI";
+import { confirm } from "../../design/primitives/Dialog";
+import { HostError } from "../../host/connection";
+import type { HostConnection } from "../../host/connection";
+import type { AgentAdapterInfo } from "../../protocol/generated/AgentAdapterInfo";
+import type { AgentEventEnvelope } from "../../protocol/generated/AgentEventEnvelope";
+import type { AgentSessionOptions } from "../../protocol/generated/AgentSessionOptions";
+import type { AgentSession } from "../../protocol/generated/AgentSession";
+import type { AgentUpdateParams } from "../../protocol/generated/AgentUpdateParams";
+import type { ContextItem } from "../../protocol/generated/ContextItem";
+import type { Decision } from "../../protocol/generated/Decision";
+import type { ExportFormat } from "../../protocol/generated/ExportFormat";
+import { showError } from "../../shell/toasts";
+import type { EditorSession } from "../editor/EditorSession";
+import { builtinPersonas } from "../personas/personas";
+import { getSetting, setSetting } from "../settings/settingsStore";
+import type { TerminalSession } from "../terminal/TerminalSession";
+import { objectState, updateWorkspaceState } from "../workspace/workspaceState";
+import { wrapPersona } from "./conversation";
+
+type State = {
+  adapters: AgentAdapterInfo[];
+  policy?: RoutingPolicy;
+  sessions: AgentSession[];
+  selected?: AgentSession;
+  events: AgentEventEnvelope[];
+  focusSeq?: number;
+  preparedDraft?: { text: string };
+  sessionOptions?: AgentSessionOptions;
+  probing: boolean;
+  fetching: boolean;
+  error?: string;
+  query: string;
+};
+const empty: State = {
+  adapters: [],
+  policy: undefined,
+  preparedDraft: undefined,
+  sessions: [],
+  events: [],
+  focusSeq: undefined,
+  probing: false,
+  fetching: false,
+  query: "",
+  selected: undefined,
+  sessionOptions: undefined,
+  error: undefined,
+};
+export const agentStore = create<State>(() => empty);
+
+export class AgentUI {
+  private alive = true;
+  private stops: (() => void)[];
+  private selection = 0;
+  private listed = 0;
+  private probed = 0;
+  private displayed: string | undefined;
+  private creating?: Promise<void>;
+  constructor(
+    public host: HostConnection,
+    public editor: EditorSession,
+    private terminal: () => TerminalSession | undefined,
+  ) {
+    agentStore.setState(empty);
+    this.stops = [
+      host.on("extensions.changed", () => void this.refresh().catch(showError)),
+      host.on("accounts.changed", () => {
+        void this.refresh().catch(showError);
+      }),
+      host.on("settings.changed", ({ scope, key }) => {
+        if (
+          scope === "user" &&
+          ["agents.acp.custom", "agents.acp.overrides"].includes(key)
+        )
+          void this.refresh().catch(showError);
+        if (
+          key === "routing.policy" &&
+          (scope === "user" || scope === `workspace:${editor.workspace.id}`)
+        )
+          void this.refreshPolicy().catch(showError);
+      }),
+      host.on("agents.event", (entry) => {
+        if (!this.alive || entry.sessionId !== this.displayed) return;
+        agentStore.setState(({ events }) => ({
+          events: [...events, entry],
+          ...(entry.event.type === "sessionOptions"
+            ? { sessionOptions: entry.event.options }
+            : {}),
+        }));
+      }),
+      host.on("agents.sessionsCleared", ({ workspaceId }) => {
+        if (!this.alive || (workspaceId && workspaceId !== editor.workspace.id))
+          return;
+        this.displayed = undefined;
+        this.selection++;
+        agentStore.setState({ selected: undefined, events: [] });
+        updateWorkspaceState(host, editor.workspace, "agents", {});
+        void this.list(agentStore.getState().query).catch(showError);
+      }),
+      host.on("agents.sessionChanged", ({ session }) => {
+        if (!this.alive || session.workspaceId !== this.editor.workspace.id)
+          return;
+        agentStore.setState((state) => ({
+          sessions: [
+            ...(state.query ? [] : [session]),
+            ...state.sessions.flatMap((item) =>
+              item.id === session.id ? (state.query ? [session] : []) : [item],
+            ),
+          ],
+          ...(session.id === this.displayed ? { selected: session } : {}),
+        }));
+      }),
+    ];
+    void this.refresh().catch(showError);
+    void this.list("").catch(showError);
+    void this.refreshPolicy().catch(showError);
+    const selected = objectState(
+      objectState(editor.workspace.state).agents,
+    ).selected;
+    if (typeof selected === "string")
+      void this.select(selected, false).catch((error: unknown) => {
+        if (HostError.from(error).code !== "not_found") showError(error);
+      });
+  }
+
+  dispose() {
+    this.alive = false;
+    for (const stop of this.stops) stop();
+  }
+
+  async refresh() {
+    const request = ++this.probed;
+    agentStore.setState({ probing: true });
+    try {
+      const { adapters } = await this.host.call("agents.adapters", {});
+      if (this.alive && request === this.probed)
+        agentStore.setState({ adapters });
+    } finally {
+      if (this.alive && request === this.probed)
+        agentStore.setState({ probing: false });
+    }
+  }
+
+  async list(query: string) {
+    const request = ++this.listed;
+    agentStore.setState({ query });
+    const workspaceId = this.editor.workspace.id;
+    const { sessions } = query
+      ? await this.host.call("agents.searchSessions", { workspaceId, query })
+      : await this.host.call("agents.listSessions", { workspaceId });
+    if (this.alive && this.listed === request)
+      agentStore.setState({ sessions });
+  }
+
+  async select(sessionId: string, open = true, limit = 700) {
+    const request = ++this.selection;
+    const old = agentStore.getState();
+    if (sessionId !== this.displayed)
+      agentStore.setState({
+        selected: old.sessions.find((item) => item.id === sessionId),
+        events: [],
+        focusSeq: undefined,
+        sessionOptions: undefined,
+        error: undefined,
+      });
+    this.displayed = sessionId;
+    agentStore.setState({ fetching: true });
+    try {
+      const { session, events, options } = await this.host.call(
+        "agents.getSession",
+        {
+          sessionId,
+          limit,
+        },
+      );
+      if (!this.alive || this.selection !== request) return;
+      const seq = events.at(-1)?.seq ?? 0;
+      agentStore.setState((state) => ({
+        selected:
+          (state.selected?.lastSeq ?? 0) > session.lastSeq
+            ? state.selected
+            : session,
+        sessionOptions: state.events.some(
+          (event) =>
+            event.event.type === "sessionOptions" && (event.seq ?? 0) > seq,
+        )
+          ? state.sessionOptions
+          : (options ?? undefined),
+        events: [
+          ...events.map((event) => ({ ...event, sessionId })),
+          ...state.events.filter(
+            (event) => event.seq === null || event.seq > seq,
+          ),
+        ],
+      }));
+      updateWorkspaceState(this.host, this.editor.workspace, "agents", {
+        selected: sessionId,
+      });
+      if (open) await setSetting("layout.agentPanelVisible", true);
+    } finally {
+      if (this.alive && this.selection === request)
+        agentStore.setState({ fetching: false });
+    }
+  }
+
+  async focusTimeline(sessionId: string, sequence: number) {
+    await this.select(sessionId, true, 20_000);
+    const events = agentStore.getState().events;
+    const target = events.find((entry) => entry.seq === sequence)?.event;
+    const resolved =
+      target?.type === "permissionResolved"
+        ? events.find(
+            (entry) =>
+              entry.event.type === "permissionRequested" &&
+              entry.event.requestId === target.requestId,
+          )?.seq
+        : undefined;
+    agentStore.setState({ focusSeq: undefined });
+    requestAnimationFrame(() =>
+      agentStore.setState({ focusSeq: resolved ?? sequence }),
+    );
+  }
+
+  create() {
+    if (this.creating) return this.creating;
+    this.creating = this.createSession().finally(() => {
+      this.creating = undefined;
+    });
+    return this.creating;
+  }
+
+  private async createSession() {
+    if (!agentStore.getState().adapters.length) await this.refresh();
+    const { adapters } = agentStore.getState();
+    const preferred = getSetting("agents.defaultAdapter");
+    const api = adapters.filter(
+      (item) => item.descriptor.kind === "http-api" && item.status.installed,
+    );
+    const profile = activeEnvironment()?.preferredAgent;
+    let adapter = adapters.find(
+      ({ descriptor, status }) => descriptor.id === profile && status.installed,
+    );
+    if (!adapter && api.length) {
+      adapter = await pick({
+        placeholder: "Choose an agent",
+        items: adapters
+          .filter(({ status }) => status.installed)
+          .map((item) => {
+            const account = stackStore
+              .getState()
+              .accounts.find((a) => "api:" + a.id === item.descriptor.id);
+            return {
+              id: item.descriptor.id,
+              label: item.descriptor.name,
+              description:
+                item.descriptor.kind === "http-api"
+                  ? account?.metered === false
+                    ? "API chat · Local or non-metered"
+                    : "API chat · Metered"
+                  : item.descriptor.kind,
+              value: item,
+            };
+          }),
+      });
+      if (!adapter) return;
+    } else if (!adapter) {
+      adapter = defaultAdapter(
+        adapters,
+        preferred,
+        getSetting("agents.preferAcp"),
+      );
+    }
+    if (!adapter) throw new Error("No agent adapters are available");
+    const persona = builtinPersonas.find(
+      ({ id }) => id === getSetting("agents.defaultPersona"),
+    );
+    const params = {
+      workspaceId: this.editor.workspace.id,
+      adapterId: adapter.descriptor.id,
+      model:
+        adapter.descriptor.kind === "acp"
+          ? undefined
+          : getSetting("agents.defaultModel") || undefined,
+      personaId: persona?.id,
+      instructions: persona ? wrapPersona(persona.instructions) : undefined,
+    };
+    let session;
+    try {
+      session = await this.host.call("agents.createSession", params);
+    } catch (error) {
+      const request = meteredRequest(error);
+      if (!request) throw error;
+      if (!(await confirmMetered(request.message))) return;
+      session = await this.host.call("agents.createSession", {
+        ...params,
+        confirmMetered: true,
+      });
+    }
+    if (this.alive) await this.select(session.id);
+  }
+
+  async update(params: AgentUpdateParams) {
+    try {
+      await this.host.call("agents.updateSession", params);
+    } catch (error) {
+      const request = meteredRequest(error);
+      if (!request) throw error;
+      if (await confirmMetered(request.message))
+        await this.host.call("agents.updateSession", {
+          ...params,
+          confirmMetered: true,
+        });
+    }
+  }
+
+  async refreshPolicy() {
+    const policy = await this.host.call("routing.getPolicy", {
+      scope: `workspace:${this.editor.workspace.id}`,
+    });
+    if (this.alive) agentStore.setState({ policy });
+  }
+
+  recommend(kind: TaskKind, workspaceId = this.editor.workspace.id) {
+    return this.host.call("routing.recommend", {
+      workspaceId,
+      task: { kind, needsFileAccess: kind === "edit" },
+    });
+  }
+
+  async switchOffer(source: AgentSession, manual: boolean) {
+    const policy = agentStore.getState().policy;
+    const result = await this.recommend(
+      source.taskKind ?? "edit",
+      source.workspaceId,
+    );
+    const visible = (row: { adapterId: string; metered: boolean }) =>
+      row.adapterId !== source.adapterId &&
+      (!row.metered || manual || !!policy?.fallback.allowMetered);
+    return {
+      ranked: result.ranked.filter(visible),
+      excluded: result.excluded.filter(visible),
+    };
+  }
+
+  async handoff(sessionId: string, toAdapterId: string) {
+    const params = { sessionId, toAdapterId };
+    let session;
+    try {
+      session = await this.host.call("agents.handoff", params);
+    } catch (error) {
+      const request = meteredRequest(error);
+      if (!request) throw error;
+      if (!(await confirmMetered(request.message))) return false;
+      session = await this.host.call("agents.handoff", {
+        ...params,
+        confirmMetered: true,
+      });
+    }
+    if (this.alive) await this.select(session.id);
+    return true;
+  }
+
+  async send(text: string, context: ContextItem[]) {
+    const { selected, adapters } = agentStore.getState();
+    if (!selected || !text.trim()) return false;
+    const adapter = adapters.find(
+      ({ descriptor }) => descriptor.id === selected.adapterId,
+    );
+    if (
+      !adapter?.status.installed ||
+      (adapter.status.auth.state !== "authenticated" &&
+        (adapter.descriptor.kind !== "acp" ||
+          adapter.status.auth.state !== "unknown"))
+    ) {
+      agentStore.setState({
+        error: !adapter?.status.installed
+          ? selected.adapterId.startsWith("api:")
+            ? "API account unavailable."
+            : "This adapter is not installed."
+          : "Sign in through the vendor CLI before sending.",
+      });
+      return false;
+    }
+    agentStore.setState({ error: undefined });
+    const params = { sessionId: selected.id, text, context };
+    try {
+      await this.host.call("agents.send", params);
+      return true;
+    } catch (error) {
+      const fault = HostError.from(error);
+      const details = fault.details;
+      if (
+        fault.code === "conflict" &&
+        details &&
+        typeof details === "object" &&
+        "limit" in details &&
+        "limitUsd" in details &&
+        "spentUsd" in details &&
+        (details.limit === "daily" || details.limit === "monthly") &&
+        typeof details.limitUsd === "number" &&
+        typeof details.spentUsd === "number"
+      ) {
+        const answer = await confirm({
+          title: "Spending limit reached",
+          body: `Your ${details.limit} limit is ${usd(details.limitUsd)}. Metered API spending is ${usd(details.spentUsd)}.`,
+          actions: [
+            { id: "send", label: "Send Anyway", variant: "primary" },
+            { id: "cancel", label: "Cancel" },
+          ],
+          cancelId: "cancel",
+        });
+        if (answer !== "send") return false;
+        try {
+          await this.host.call("agents.send", {
+            ...params,
+            overrideSpendingLimit: true,
+          });
+          return true;
+        } catch (error) {
+          agentStore.setState({ error: HostError.from(error).message });
+          return false;
+        }
+      }
+      agentStore.setState({ error: fault.message });
+      return false;
+    }
+  }
+
+  async cancel() {
+    const sessionId = this.displayed;
+    if (sessionId) await this.host.call("agents.cancel", { sessionId });
+  }
+
+  async respond(requestId: string, decision: Decision, optionId?: string) {
+    const sessionId = this.displayed;
+    if (sessionId)
+      await this.host.call("agents.respondPermission", {
+        sessionId,
+        requestId,
+        decision,
+        optionId,
+      });
+  }
+
+  async respondActive(decision: Decision) {
+    const events = agentStore.getState().events;
+    const resolved = new Set(
+      events.flatMap(({ event }) =>
+        event.type === "permissionResolved" ? [event.requestId] : [],
+      ),
+    );
+    const request = [...events]
+      .reverse()
+      .find(
+        ({ event }) =>
+          event.type === "permissionRequested" &&
+          !resolved.has(event.requestId),
+      )?.event;
+    if (request?.type === "permissionRequested")
+      await this.respond(request.requestId, decision);
+  }
+
+  async remove(session: AgentSession) {
+    const answer = await confirm({
+      title: `Delete “${session.title}”?`,
+      body: "This permanently removes the stored conversation.",
+      cancelId: "cancel",
+      actions: [
+        { id: "delete", label: "Delete", variant: "primary" },
+        { id: "cancel", label: "Cancel" },
+      ],
+    });
+    if (answer !== "delete") return;
+    await this.host.call("agents.deleteSession", { sessionId: session.id });
+    if (this.displayed === session.id) {
+      this.displayed = undefined;
+      this.selection++;
+      agentStore.setState({ selected: undefined, events: [] });
+      updateWorkspaceState(this.host, this.editor.workspace, "agents", {});
+    }
+    await this.list(agentStore.getState().query);
+  }
+
+  async export(session: AgentSession, format: ExportFormat) {
+    const name = `agent-session-${session.id.slice(0, 8)}.${format === "markdown" ? "md" : "json"}`;
+    const root = this.editor.workspace.rootPath;
+    const sep = root.startsWith("/") ? "/" : "\\";
+    const path = root + (root.endsWith(sep) ? "" : sep) + name;
+    const { content } = await this.host.call("agents.exportSession", {
+      sessionId: session.id,
+      format,
+    });
+    let old;
+    try {
+      old = await this.host.call("fs.readFile", { path });
+    } catch (error) {
+      if (HostError.from(error).code !== "not_found") throw error;
+    }
+    if (old) {
+      if (
+        (await confirm({
+          title: `Overwrite ${name}?`,
+          body: null,
+          cancelId: "cancel",
+          actions: [
+            { id: "overwrite", label: "Overwrite", variant: "primary" },
+            { id: "cancel", label: "Cancel" },
+          ],
+        })) !== "overwrite"
+      )
+        return;
+    } else {
+      await this.host.call("fs.createFile", { path });
+      old = await this.host.call("fs.readFile", { path });
+    }
+    await this.host.call("fs.writeFile", {
+      path,
+      content,
+      expectedHash: old.hash,
+    });
+    this.editor.open(path);
+  }
+
+  async installAdapter(adapter: AgentAdapterInfo) {
+    const terminal = this.terminal();
+    const packageName = adapter.descriptor.npmPackage;
+    if (!terminal || !packageName)
+      throw new Error("Open a workspace terminal to install this adapter.");
+    try {
+      await terminal.spawnProgram(
+        "npm",
+        ["install", "-g", packageName],
+        `npm install -g ${packageName}`,
+      );
+    } catch (error) {
+      if (HostError.from(error).code === "not_found")
+        throw new Error("npm is not available on the host PATH.", {
+          cause: error,
+        });
+      throw error;
+    }
+  }
+
+  async signIn(adapter: AgentAdapterInfo) {
+    const terminal = this.terminal();
+    if (!terminal || !adapter.status.installed)
+      throw new Error("Install the vendor CLI before signing in.");
+    const commands: Record<string, { name: string; args: string[] }> = {
+      "claude-code": { name: "claude", args: ["auth", "login"] },
+      codex: { name: "codex", args: ["login"] },
+      "devin-acp": { name: "devin", args: ["auth", "login"] },
+      "cursor-acp": { name: "cursor-agent", args: ["login"] },
+      "antigravity-acp": { name: "agy", args: ["acp", "--login"] },
+    };
+    const command = commands[adapter.descriptor.id];
+    if (!command) throw new Error("This tool handles sign-in in its own CLI.");
+    await terminal.spawnProgram(
+      adapter.status.executablePath ?? command.name,
+      command.args,
+      `${adapter.descriptor.name} Sign In`,
+    );
+  }
+}

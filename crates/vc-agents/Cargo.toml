@@ -1,0 +1,29 @@
+[package]
+name = "vc-agents"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+vc-protocol.workspace = true
+vc-providers.workspace = true
+vc-routing.workspace = true
+futures-util = "0.3"
+vc-store.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+hex.workspace = true
+async-trait = "0.1"
+subtle = "2.6.1"
+rand = "0.10.4"
+regex = "1.13.2"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["process"] }
+
+[dev-dependencies]
+tempfile.workspace = true

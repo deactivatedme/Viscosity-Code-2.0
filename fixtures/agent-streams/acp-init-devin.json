@@ -1,0 +1,97 @@
+{
+  "initialize": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+      "loadSession": true,
+      "promptCapabilities": {
+        "image": true,
+        "audio": false,
+        "embeddedContext": true
+      },
+      "mcpCapabilities": {
+        "http": true,
+        "sse": true
+      },
+      "sessionCapabilities": {
+        "list": {}
+      }
+    },
+    "authMethods": [
+      {
+        "id": "devin-browser",
+        "name": "Log in with browser"
+      }
+    ],
+    "agentInfo": {
+      "name": "affogato",
+      "title": "Devin Agent",
+      "version": "3000.15.14"
+    }
+  },
+  "sessionNew": {
+    "modes": {
+      "currentModeId": "accept-edits",
+      "availableModes": [
+        {
+          "id": "accept-edits",
+          "name": "Code"
+        },
+        {
+          "id": "smart",
+          "name": "Smart"
+        },
+        {
+          "id": "ask",
+          "name": "Ask"
+        },
+        {
+          "id": "plan",
+          "name": "Plan"
+        },
+        {
+          "id": "bypass",
+          "name": "Bypass Permissions"
+        }
+      ]
+    },
+    "configOptions": [
+      {
+        "id": "mode",
+        "name": "Session Mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "accept-edits",
+        "options": [
+          {
+            "value": "accept-edits",
+            "name": "Code"
+          },
+          {
+            "value": "smart",
+            "name": "Smart"
+          },
+          {
+            "value": "ask",
+            "name": "Ask"
+          },
+          {
+            "value": "plan",
+            "name": "Plan"
+          },
+          {
+            "value": "bypass",
+            "name": "Bypass Permissions"
+          }
+        ]
+      },
+      {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "swe-1-6-fast",
+        "options": []
+      }
+    ]
+  }
+}

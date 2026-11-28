@@ -1,0 +1,40 @@
+[package]
+name = "vc-host"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+vc-agents.workspace = true
+vc-orchestrator.workspace = true
+tempfile.workspace = true
+vc-search.workspace = true
+vc-index.workspace = true
+vc-pty.workspace = true
+base64.workspace = true
+vc-protocol.workspace = true
+vc-providers.workspace = true
+vc-routing.workspace = true
+vc-secrets.workspace = true
+vc-store.workspace = true
+vc-checkpoints.workspace = true
+vc-ssh.workspace = true
+vc-fs.workspace = true
+vc-git.workspace = true
+vc-lsp.workspace = true
+serde.workspace = true
+sha2.workspace = true
+hex.workspace = true
+semver = "1"
+url = "2"
+serde_json.workspace = true
+uuid.workspace = true
+anyhow.workspace = true
+hostname = "0.4.2"
+chrono.workspace = true
+dirs = "7"
+tokio.workspace = true
+tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["process", "signal"] }

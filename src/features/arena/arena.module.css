@@ -1,0 +1,95 @@
+.view {
+  height: 100%;
+  overflow: auto;
+  padding: var(--vc-space-5);
+}
+.view h2,
+.view h3,
+.view h4,
+.view p {
+  margin-block: var(--vc-space-2);
+}
+.view p,
+.view small {
+  color: var(--vc-fg-2);
+  overflow-wrap: anywhere;
+}
+.form {
+  display: grid;
+  gap: var(--vc-space-4);
+  max-width: 64rem;
+  padding: var(--vc-space-4);
+}
+.form label,
+.compare label {
+  display: grid;
+  gap: var(--vc-space-2);
+}
+.form select,
+.form textarea,
+.compare select {
+  font: inherit;
+  color: var(--vc-fg-0);
+  background: var(--vc-bg-1);
+  border: var(--vc-border);
+  padding: var(--vc-space-3);
+}
+.form textarea {
+  min-height: 6rem;
+}
+.form fieldset {
+  border: var(--vc-border);
+  display: grid;
+  gap: var(--vc-space-4);
+}
+.candidate {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: var(--vc-space-3);
+  align-items: end;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vc-space-3);
+}
+.columns {
+  display: grid;
+  align-items: start;
+  gap: var(--vc-space-4);
+  overflow: auto;
+  margin-block: var(--vc-space-4);
+}
+.contestant {
+  border: var(--vc-border);
+  background: var(--vc-bg-1);
+  padding: var(--vc-space-4);
+  display: grid;
+  gap: var(--vc-space-2);
+}
+.contestant pre {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.view [role="alert"],
+.form [role="alert"] {
+  color: var(--vc-err);
+}
+.compare {
+  display: grid;
+  gap: var(--vc-space-3);
+  margin-bottom: var(--vc-space-4);
+}
+.view table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+.view td,
+.view th {
+  text-align: start;
+  border-bottom: var(--vc-border);
+  padding: var(--vc-space-3);
+}

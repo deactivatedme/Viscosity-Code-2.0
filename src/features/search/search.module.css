@@ -1,0 +1,131 @@
+.view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: var(--vc-space-5) var(--vc-space-2);
+  height: var(--vc-header-h);
+  flex: none;
+}
+.header h2 {
+  font-size: var(--vc-text-xs);
+  font-weight: var(--vc-weight-medium);
+  text-transform: uppercase;
+  letter-spacing: var(--vc-label-tracking);
+  color: var(--vc-fg-2);
+}
+.form {
+  display: grid;
+  gap: var(--vc-space-3);
+  padding: var(--vc-space-2) var(--vc-space-4) var(--vc-space-4);
+}
+.queryLine,
+.replace {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-2);
+}
+.queryWrap {
+  min-width: 0;
+  flex: 1;
+  position: relative;
+}
+.queryWrap input {
+  padding-inline-end: calc(var(--vc-control-h) * 3);
+}
+.toggles {
+  position: absolute;
+  inset-inline-end: var(--vc-space-2);
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+}
+.toggles button[aria-pressed="true"],
+.header button[aria-pressed="true"] {
+  color: var(--vc-fg-0);
+  background: var(--vc-bg-4);
+}
+.filters {
+  display: grid;
+  gap: var(--vc-space-2);
+}
+.error {
+  color: var(--vc-err);
+  font: var(--vc-text-xs) var(--vc-font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.summary {
+  padding: var(--vc-space-3) var(--vc-space-5);
+  color: var(--vc-fg-2);
+  font-size: var(--vc-text-xs);
+}
+.results {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.results > div {
+  min-width: 0;
+}
+.file,
+.match {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  gap: var(--vc-space-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.file {
+  padding-inline: var(--vc-space-4);
+  color: var(--vc-fg-1);
+}
+.file svg {
+  flex: none;
+  color: var(--vc-fg-2);
+}
+.match {
+  padding-inline: var(--vc-space-7) var(--vc-space-4);
+  font: var(--vc-text-sm) var(--vc-font-mono);
+  color: var(--vc-fg-2);
+}
+.file:hover,
+.match:hover {
+  background: var(--vc-bg-3);
+}
+.file[aria-selected="true"],
+.match[aria-selected="true"] {
+  background: var(--vc-bg-4);
+  color: var(--vc-fg-0);
+}
+.directory,
+.preview {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.directory,
+.line {
+  color: var(--vc-fg-3);
+}
+.count,
+.line {
+  margin-inline-start: auto;
+  font: var(--vc-text-xs) var(--vc-font-mono);
+}
+.count {
+  color: var(--vc-fg-2);
+}
+.preview {
+  white-space: pre;
+}
+.preview mark {
+  background: var(--vc-bg-4);
+  color: var(--vc-fg-0);
+  font-weight: var(--vc-weight-semibold);
+}

@@ -1,0 +1,330 @@
+use crate::{Result, Store};
+use chrono::{Datelike, Days, Local, Utc};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{BTreeMap, BTreeSet};
+use vc_protocol::*;
+
+fn provenance(value: Provenance) -> &'static str {
+    match value {
+        Provenance::Observed => "observed",
+        Provenance::Reported => "reported",
+        Provenance::Estimated => "estimated",
+    }
+}
+
+pub(crate) fn record(
+    db: &Connection,
+    session: &AgentSession,
+    event: &AgentEvent,
+    ts: &str,
+) -> Result<()> {
+    match event {
+        AgentEvent::Usage {
+            provenance: p,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            cost_usd,
+            cost_provenance,
+            account_attribution,
+            input_tokens_include_cache,
+            ..
+        } => {
+            let account = session.adapter_id.strip_prefix("api:");
+            let (name, metered) = if let Some(attribution) = account_attribution {
+                (Some(attribution.alias.clone()), attribution.metered)
+            } else if let Some(account) = account {
+                db.query_row(
+                    "SELECT alias,metered FROM provider_accounts WHERE id=?1",
+                    [account],
+                    |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(1)?)),
+                )
+                .optional()?
+                .unwrap_or_default()
+            } else {
+                (None, false)
+            };
+            let cost = cost_usd.filter(|cost| cost.is_finite() && *cost >= 0.0);
+            let cost_kind = cost.map(|_| match cost_provenance.unwrap_or(*p) {
+                Provenance::Estimated => "estimated",
+                _ => "reported",
+            });
+            let sql_token =
+                |token: Option<u64>| token.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
+            db.execute("INSERT INTO usage_records(ts,workspace_id,session_id,adapter_id,account_id,model,provenance,
+                input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,cost_provenance,adapter_name,metered,input_includes_cache)
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+                params![ts,session.workspace_id,session.id,session.adapter_id,account,session.model,provenance(*p),
+                    sql_token(*input_tokens),sql_token(*output_tokens),sql_token(*cache_read_tokens),sql_token(*cache_write_tokens),
+                    cost,cost_kind,name,metered,input_tokens_include_cache.unwrap_or(false)])?;
+        }
+        AgentEvent::RateLimit {
+            window,
+            status,
+            resets_at,
+            utilization,
+            ..
+        } => {
+            db.execute("INSERT INTO rate_limit_snapshots VALUES(?1,?2,?3,?4,?5,?6)
+                ON CONFLICT(adapter_id,window) DO UPDATE SET status=excluded.status,resets_at=excluded.resets_at,
+                utilization=excluded.utilization,observed_at=excluded.observed_at",
+                params![session.adapter_id,window.as_deref().unwrap_or("Unavailable"),status,resets_at.map(|value|value as i64),utilization,ts])?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Totals {
+    sessions: BTreeSet<String>,
+    turns: u32,
+    tokens: [Option<u64>; 4],
+    provenance: BTreeSet<String>,
+    reported: Option<f64>,
+    estimated: Option<f64>,
+    without_cost: u32,
+}
+struct Record {
+    session: Option<String>,
+    tokens: [Option<u64>; 4],
+    kind: String,
+    cost: Option<f64>,
+    cost_kind: Option<String>,
+}
+impl Totals {
+    fn append(&mut self, row: &Record) {
+        if let Some(id) = &row.session {
+            self.sessions.insert(id.clone());
+        }
+        self.turns += 1;
+        for (total, value) in self.tokens.iter_mut().zip(row.tokens) {
+            if let Some(value) = value {
+                *total = Some(total.unwrap_or_default().saturating_add(value));
+            }
+        }
+        if row.tokens.iter().any(Option::is_some) {
+            self.provenance.insert(row.kind.clone());
+        }
+        if let Some(cost) = row.cost {
+            let total = if row.cost_kind.as_deref() == Some("estimated") {
+                &mut self.estimated
+            } else {
+                &mut self.reported
+            };
+            *total = Some(total.unwrap_or_default() + cost);
+        } else {
+            self.without_cost += 1;
+        }
+    }
+    fn row(self, adapter_id: String, adapter_name: String, account_id: Option<String>) -> UsageRow {
+        UsageRow {
+            adapter_id,
+            adapter_name,
+            account_id,
+            sessions: self.sessions.len() as u32,
+            turns: self.turns,
+            input_tokens: self.tokens[0],
+            output_tokens: self.tokens[1],
+            cache_read_tokens: self.tokens[2],
+            cache_write_tokens: self.tokens[3],
+            token_provenance: self.provenance.into_iter().collect(),
+            cost_reported_usd: self.reported,
+            cost_estimated_usd: self.estimated,
+            turns_without_cost: self.without_cost,
+        }
+    }
+}
+fn builtin(id: &str) -> &str {
+    match id {
+        "claude-code" => "Claude Code",
+        "codex" => "Codex",
+        "cursor-acp" => "Cursor",
+        "antigravity-acp" => "Antigravity",
+        _ => id,
+    }
+}
+impl Store {
+    pub fn prune_usage(&self) -> Result<()> {
+        let days = self
+            .get_all("user")?
+            .get("privacy.usageRetentionDays")
+            .and_then(serde_json::Value::as_i64)
+            .filter(|n| (1..=3650).contains(n))
+            .unwrap_or(365);
+        let cutoff = (Utc::now() - chrono::Duration::days(days)).to_rfc3339();
+        self.connection.execute(
+            "DELETE FROM usage_records WHERE julianday(ts)<julianday(?1)",
+            [cutoff],
+        )?;
+        Ok(())
+    }
+
+    pub fn usage_summary(&self, params: UsageSummaryParams) -> Result<UsageSummary> {
+        let hours = match params.range {
+            UsageRange::Hours24 => Some(24),
+            UsageRange::Days7 => Some(168),
+            UsageRange::Days30 => Some(720),
+            UsageRange::All => None,
+        };
+        let cutoff = hours.map(|hours| (Utc::now() - chrono::Duration::hours(hours)).to_rfc3339());
+        let first_recorded_at = self
+            .connection
+            .query_row(
+                "SELECT ts FROM usage_records
+            WHERE (?1 IS NULL OR julianday(ts)>=julianday(?1)) AND (?2 IS NULL OR workspace_id=?2)
+            ORDER BY julianday(ts) LIMIT 1",
+                params![cutoff, params.workspace_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        let mut statement=self.connection.prepare("SELECT u.session_id,u.adapter_id,u.account_id,coalesce(a.alias,u.adapter_name),
+            u.input_tokens,u.output_tokens,u.cache_read_tokens,u.cache_write_tokens,u.provenance,u.cost_usd,u.cost_provenance,u.input_includes_cache
+            FROM usage_records u LEFT JOIN provider_accounts a ON a.id=u.account_id
+            WHERE (?1 IS NULL OR julianday(u.ts)>=julianday(?1)) AND (?2 IS NULL OR u.workspace_id=?2) ORDER BY u.id")?;
+        let mut rows = statement.query(params![cutoff, params.workspace_id])?;
+        let mut groups = BTreeMap::<(String, Option<String>), (String, Totals)>::new();
+        let mut totals = Totals::default();
+        let mut total_tokens: Option<u64> = None;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(1)?;
+            let account: Option<String> = row.get(2)?;
+            let name = row
+                .get::<_, Option<String>>(3)?
+                .unwrap_or_else(|| builtin(&id).into());
+            let token = |index: usize| {
+                row.get::<_, Option<i64>>(index)
+                    .map(|n| n.map(|n| n.max(0) as u64))
+            };
+            let record = Record {
+                session: row.get(0)?,
+                tokens: [token(4)?, token(5)?, token(6)?, token(7)?],
+                kind: row.get(8)?,
+                cost: row.get(9)?,
+                cost_kind: row.get(10)?,
+            };
+            groups
+                .entry((id, account))
+                .or_insert_with(|| (name, Totals::default()))
+                .1
+                .append(&record);
+            let includes_cache: bool = row.get(11)?;
+            let counted = if includes_cache {
+                &record.tokens[..2]
+            } else {
+                &record.tokens[..]
+            };
+            for count in counted.iter().flatten() {
+                total_tokens = Some(total_tokens.unwrap_or_default().saturating_add(*count));
+            }
+            totals.append(&record);
+        }
+        Ok(UsageSummary {
+            first_recorded_at,
+            total_tokens,
+            rows: groups
+                .into_iter()
+                .map(|((id, account), (name, total))| total.row(id, name, account))
+                .collect(),
+            totals: totals.row(String::new(), "Total".into(), None),
+        })
+    }
+
+    pub fn usage_daily(&self, days: u32) -> Result<UsageDaily> {
+        let today = Local::now().date_naive();
+        let first = today
+            .checked_sub_days(Days::new(days.saturating_sub(1) as u64))
+            .unwrap_or(today);
+        let mut statement=self.connection.prepare("SELECT date(ts,'localtime'),adapter_id,
+            total(coalesce(input_tokens,0)+coalesce(output_tokens,0)+CASE WHEN input_includes_cache THEN 0 ELSE coalesce(cache_read_tokens,0)+coalesce(cache_write_tokens,0) END),
+            count(*) FROM usage_records WHERE date(ts,'localtime') BETWEEN ?1 AND ?2 GROUP BY 1,2 ORDER BY 1,2")?;
+        let mut grouped = BTreeMap::<String, Vec<UsageDailyAdapter>>::new();
+        let mut rows = statement.query(params![first.to_string(), today.to_string()])?;
+        while let Some(row) = rows.next()? {
+            grouped
+                .entry(row.get(0)?)
+                .or_default()
+                .push(UsageDailyAdapter {
+                    adapter_id: row.get(1)?,
+                    tokens: row.get::<_, f64>(2)? as u64,
+                    turns: row.get(3)?,
+                });
+        }
+        let days = (0..days)
+            .filter_map(|offset| first.checked_add_days(Days::new(offset as u64)))
+            .map(|date| {
+                let date = date.to_string();
+                let per_adapter = grouped.remove(&date).unwrap_or_default();
+                UsageDay { date, per_adapter }
+            })
+            .collect();
+        Ok(UsageDaily { days })
+    }
+
+    pub fn active_usage_sessions(&self) -> Result<UsageActive> {
+        let mut statement=self.connection.prepare("SELECT s.id,s.title,s.adapter_id,a.alias,s.model,s.workspace_id,w.name,
+            coalesce((SELECT ts FROM agent_events e WHERE e.session_id=s.id AND e.kind='userMessage' ORDER BY seq DESC LIMIT 1),s.updated_at),
+            s.status FROM agent_sessions s JOIN workspaces w ON s.workspace_id=w.id
+            LEFT JOIN provider_accounts a ON s.adapter_id=('api:'||a.id) WHERE s.status IN ('running','awaiting_permission') ORDER BY 8")?;
+        let sessions = statement
+            .query_map([], |row| {
+                let adapter_id: String = row.get(2)?;
+                Ok(UsageActiveSession {
+                    session_id: row.get(0)?,
+                    title: row.get(1)?,
+                    adapter_name: row
+                        .get::<_, Option<String>>(3)?
+                        .unwrap_or_else(|| builtin(&adapter_id).into()),
+                    adapter_id,
+                    model: row.get(4)?,
+                    workspace_id: row.get(5)?,
+                    workspace_name: row.get(6)?,
+                    started_at: row.get(7)?,
+                    status: if row.get::<_, String>(8)? == "running" {
+                        AgentStatus::Running
+                    } else {
+                        AgentStatus::AwaitingPermission
+                    },
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(UsageActive { sessions })
+    }
+
+    pub fn usage_limits(&self) -> Result<UsageLimits> {
+        let mut statement=self.connection.prepare("SELECT adapter_id,window,status,resets_at,utilization,observed_at FROM rate_limit_snapshots ORDER BY observed_at DESC,adapter_id,window")?;
+        let limits = statement
+            .query_map([], |r| {
+                Ok(UsageLimit {
+                    adapter_id: r.get(0)?,
+                    window: r.get(1)?,
+                    status: r.get(2)?,
+                    resets_at: r.get::<_, Option<i64>>(3)?.map(|n| n as f64),
+                    utilization: r.get(4)?,
+                    observed_at: r.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(UsageLimits { limits })
+    }
+
+    pub fn clear_usage(&mut self) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        tx.execute("DELETE FROM usage_records", [])?;
+        tx.execute("DELETE FROM rate_limit_snapshots", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn metered_spend(&self) -> Result<(f64, f64)> {
+        let today = Local::now().date_naive();
+        let month = today.with_day(1).unwrap_or(today);
+        Ok(self.connection.query_row(
+            "SELECT total(CASE WHEN date(ts,'localtime')=?1 THEN cost_usd END), total(cost_usd)
+            FROM usage_records WHERE metered=1 AND date(ts,'localtime') BETWEEN ?2 AND ?1",
+            params![today.to_string(), month.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+}

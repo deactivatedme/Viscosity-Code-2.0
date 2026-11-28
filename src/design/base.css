@@ -1,0 +1,55 @@
+@import "@fontsource-variable/source-serif-4";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+@import "./tokens.css";
+
+:root {
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vc-line-2) transparent;
+}
+
+:root[data-theme-type="light"] {
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--vc-bg-0-solid, var(--vc-bg-0));
+  color: var(--vc-fg-0);
+  font: var(--vc-weight-regular) var(--vc-text-md) / var(--vc-leading-normal)
+    var(--vc-font-ui);
+}
+
+button,
+input {
+  font: inherit;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--vc-focus-ring);
+}
+
+::selection {
+  color: var(--vc-fg-0);
+  background: var(--vc-selection);
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}

@@ -1,0 +1,92 @@
+import type { BrowserProfile } from "./daemon";
+import { wsConnection } from "../src/host/wsConnection";
+import { test as base, expect } from "@playwright/test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { ideInk, startDaemon, stop } from "./daemon";
+
+export function workspaceTest(
+  populate: (root: string) => Promise<unknown>,
+  configure?: (connection: {
+    endpoint: string;
+    token: string;
+    root: string;
+  }) => Promise<void>,
+  realCli = false,
+  extras: {
+    env?: NodeJS.ProcessEnv;
+    flags?: string[];
+    profile?: BrowserProfile | null;
+  } = {},
+) {
+  return base.extend<{ workspace: string }>({
+    workspace: async ({ page }, provide, info) => {
+      const profile = extras.profile === undefined ? ideInk : extras.profile;
+      const chat = profile?.layout !== "ide";
+      const tmp = resolve("tmp");
+      const dir = await mkdtemp(join(tmp, "m4a-e2e-"));
+      const root = join(dir, "workspace");
+      let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+      try {
+        await mkdir(root);
+        await mkdir(join(dir, "xdg-data"));
+        await populate(root);
+        daemon = await startDaemon(
+          root,
+          join(dir, "data"),
+          join(tmp, `m4a-daemon-${info.testId}.log`),
+          {
+            ...(realCli ? {} : { HOME: dir }),
+            XDG_DATA_HOME: join(dir, "xdg-data"),
+            SHELL: "/bin/sh",
+            ...extras.env,
+          },
+          extras.flags,
+          profile,
+        );
+        const { endpoint, token } = daemon;
+        const settings = wsConnection(endpoint, token);
+        try {
+          await settings.call("settings.set", {
+            scope: "user",
+            key: "agents.acp.overrides",
+            value: {
+              "claude-acp": join(dir, "absent-claude-acp"),
+              "codex-acp": join(dir, "absent-codex-acp"),
+              "devin-acp": join(dir, "absent-devin"),
+            },
+          });
+          await settings.call("settings.set", {
+            scope: "user",
+            key: "agents.preferAcp",
+            value: false,
+          });
+        } finally {
+          settings.close();
+        }
+        await configure?.({ endpoint, token, root });
+        await page.goto(`/#${new URLSearchParams({ host: endpoint, token })}`);
+        await expect(
+          page.getByRole("heading", {
+            name: chat ? /Good (morning|afternoon|evening)/ : "Viscosity Code",
+          }),
+        ).toBeVisible();
+        await page.keyboard.press("Control+O");
+        const folder = page.getByRole("textbox", {
+          name: "Folder path on host",
+        });
+        await folder.fill(root);
+        await folder.press("Enter");
+        const ready = chat
+          ? page.getByRole("textbox", { name: "How can I help you today?" })
+          : page.getByRole("tree");
+        await expect(ready).toBeVisible();
+        await provide(root);
+      } finally {
+        await page.close();
+        if (daemon) await stop(daemon.processHandle);
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  });
+}

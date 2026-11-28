@@ -1,0 +1,248 @@
+use super::{Host, Result, lock, store_error};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
+use vc_fs::PathPolicy;
+use vc_git::{Repo, path_text};
+use vc_protocol::*;
+
+impl Host {
+    pub(super) fn git_repo<T>(
+        &self,
+        root: &str,
+        call: impl FnOnce(&Repo<'_>, &PathPolicy) -> Result<T>,
+    ) -> Result<T> {
+        let git = lock(&self.git)?;
+        let paths = lock(&self.paths)?.clone();
+        let repo = git
+            .discover(Path::new(root), &paths)?
+            .ok_or_else(|| RpcError::not_found("This folder is not a Git repository."))?;
+        call(&repo, &paths)
+    }
+
+    pub(super) fn git_info(&self, params: GitRoot) -> Result<GitInfo> {
+        let git = lock(&self.git)?;
+        let paths = lock(&self.paths)?.clone();
+        let root = paths.resolve(&params.root)?;
+        let version = git.version(&root)?;
+        match git.discover(&root, &paths)? {
+            Some(repo) => repo.info(version),
+            None => Ok(GitInfo {
+                is_repo: false,
+                git_version: version,
+                top_level: None,
+                branch: None,
+                detached_head: None,
+                upstream: None,
+                ahead: None,
+                behind: None,
+                has_commits: false,
+                identity_configured: false,
+            }),
+        }
+    }
+
+    pub(super) fn git_status(&self, p: GitRoot) -> Result<GitStatus> {
+        self.git_repo(&p.root, |repo, _| repo.status())
+    }
+    pub(super) fn git_diff_file(&self, p: GitDiffFileParams) -> Result<GitDiffFile> {
+        self.git_repo(&p.root, |repo, policy| {
+            repo.diff_file(&p.path, p.staged, policy)
+        })
+    }
+    pub(super) fn git_stage(&self, p: GitPaths) -> Result<Empty> {
+        self.git_repo(&p.root, |repo, policy| repo.stage(&p.paths, policy))?;
+        Ok(Empty {})
+    }
+    pub(super) fn git_unstage(&self, p: GitPaths) -> Result<Empty> {
+        self.git_repo(&p.root, |repo, policy| repo.unstage(&p.paths, policy))?;
+        Ok(Empty {})
+    }
+    pub(super) fn git_discard(&self, p: GitPaths) -> Result<Empty> {
+        self.git_repo(&p.root, |repo, policy| repo.discard(&p.paths, policy))?;
+        Ok(Empty {})
+    }
+    pub(super) fn git_commit(&self, p: GitCommitParams) -> Result<GitSha> {
+        self.git_repo(&p.root, |repo, _| {
+            repo.commit(&p.message, p.amend.unwrap_or(false))
+        })
+    }
+    pub(super) fn git_branches(&self, p: GitRoot) -> Result<GitBranches> {
+        self.git_repo(&p.root, |repo, _| repo.branches())
+    }
+    pub(super) fn git_checkout(&self, p: GitCheckoutParams) -> Result<Empty> {
+        self.git_repo(&p.root, |repo, _| {
+            repo.checkout(
+                &p.branch,
+                p.create.unwrap_or(false),
+                p.start_point.as_deref(),
+            )
+        })?;
+        Ok(Empty {})
+    }
+    pub(super) fn git_log(&self, p: GitLogParams) -> Result<GitLog> {
+        self.git_repo(&p.root, |repo, policy| repo.log(&p, policy))
+    }
+    pub(super) fn git_diff_refs(&self, p: GitDiffRefsParams) -> Result<GitDiffRefs> {
+        self.git_repo(&p.root, |repo, _| repo.diff_refs(&p.base, &p.head))
+    }
+    pub(super) fn git_file_at_ref(&self, p: GitFileAtRefParams) -> Result<GitFileAtRef> {
+        self.git_repo(&p.root, |repo, policy| {
+            repo.file_at_ref(&p.r#ref, &p.path, policy)
+        })
+    }
+    pub(super) fn git_worktrees(&self, p: GitRoot) -> Result<GitWorktrees> {
+        self.git_repo(&p.root, |repo, _| repo.worktrees())
+    }
+
+    fn git_workspace_id(&self, root: &Path) -> Result<String> {
+        let store = lock(&self.store)?;
+        store
+            .workspace_id_at_root(&path_text(root)?)
+            .map_err(store_error)?
+            .ok_or_else(|| {
+                RpcError::permission_denied(
+                    "Open the repository workspace before managing worktrees",
+                )
+            })
+    }
+
+    fn git_worktree_dir(&self, id: &str, create: bool) -> Result<PathBuf> {
+        if uuid::Uuid::parse_str(id).is_err() {
+            return Err(RpcError::permission_denied("Invalid worktree workspace"));
+        }
+        let mut dir = self.data_dir.canonicalize()?;
+        for part in ["worktrees", id] {
+            dir.push(part);
+            match dir.symlink_metadata() {
+                Ok(metadata) if metadata.is_dir() && !metadata.is_symlink() => {}
+                Ok(_) => {
+                    return Err(RpcError::permission_denied(
+                        "Managed worktree parent must be a directory",
+                    ));
+                }
+                Err(error) if create && error.kind() == ErrorKind::NotFound => {
+                    fs::create_dir(&dir)?
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(dir)
+    }
+
+    pub(super) fn register_git_worktrees(&self, workspace: &Workspace) -> Result<()> {
+        let dir = match self.git_worktree_dir(&workspace.id, false) {
+            Ok(dir) => dir,
+            Err(error) if error.code == ErrorCode::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        self.git_repo(&workspace.root_path, |repo, _| {
+            for worktree in repo.worktrees()?.worktrees {
+                let path = Path::new(&worktree.path);
+                if managed(&dir, &worktree)
+                    && path
+                        .symlink_metadata()
+                        .is_ok_and(|meta| meta.is_dir() && !meta.is_symlink())
+                {
+                    lock(&self.paths)?.add_root(path)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub(super) fn git_worktree_add(&self, p: GitWorktreeAddParams) -> Result<GitWorktreeAdded> {
+        self.git_repo(&p.root, |repo, _| {
+            repo.validate_worktree_name(&p.name)?;
+            let id = self.git_workspace_id(repo.root())?;
+            let path = self.git_worktree_dir(&id, true)?.join(&p.name);
+            let added = repo.worktree_add(&path, &p.name, p.base_ref.as_deref())?;
+            lock(&self.paths)?.add_root(&path)?;
+            Ok(added)
+        })
+    }
+
+    pub(super) fn git_worktree_remove(&self, p: GitWorktreeRemoveParams) -> Result<Empty> {
+        self.git_repo(&p.root, |repo, policy| {
+            let path = Path::new(&p.path);
+            let id = self.git_workspace_id(repo.root())?;
+            let parent = self.git_worktree_dir(&id, false).map_err(managed_only)?;
+            if path.parent() != Some(parent.as_path())
+                || policy.resolve(path).map_err(managed_only)? != path
+            {
+                return Err(managed_only(()));
+            }
+            let mut worktree = repo
+                .worktrees()?
+                .worktrees
+                .into_iter()
+                .find(|tree| Path::new(&tree.path) == path && managed(&parent, tree))
+                .ok_or_else(|| managed_only(()))?;
+            if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                let owned = format!("viscosity/{name}");
+                if worktree.branch.as_deref() != Some(&owned) {
+                    worktree.branch = None;
+                }
+            }
+            let result = repo.worktree_remove(
+                &worktree,
+                p.delete_branch.unwrap_or(false),
+                p.force.unwrap_or(false),
+            );
+            if !path.exists() {
+                lock(&self.paths)?.remove_root(path);
+            }
+            result?;
+            Ok(Empty {})
+        })
+    }
+
+    pub(super) fn git_merge_check(&self, p: GitMergeCheckParams) -> Result<GitMergeCheck> {
+        self.git_repo(&p.root, |repo, _| repo.merge_check(&p.ours, &p.theirs))
+    }
+    pub(super) fn git_merge(&self, p: GitMergeParams) -> Result<GitSha> {
+        self.git_repo(&p.root, |repo, _| {
+            repo.merge(&p.branch, p.no_ff.unwrap_or(true), p.message.as_deref())
+        })
+    }
+
+    pub(super) fn git_commit_all(&self, p: GitCommitAllParams) -> Result<GitOptionalSha> {
+        let root = lock(&self.paths)?.resolve(&p.root).map_err(managed_only)?;
+        let id = root
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| managed_only(()))?;
+        let parent = self.git_worktree_dir(id, false).map_err(managed_only)?;
+        if root.parent() != Some(parent.as_path()) {
+            return Err(managed_only(()));
+        }
+        let owner = lock(&self.store)?
+            .workspace_root(id)
+            .map_err(store_error)?
+            .ok_or_else(|| managed_only(()))?;
+        self.git_repo(&p.root, |repo, _| {
+            let trees = repo.worktrees()?.worktrees;
+            if root != repo.root()
+                || !trees.iter().any(|tree| tree.path == owner)
+                || !trees
+                    .iter()
+                    .any(|tree| Path::new(&tree.path) == root && managed(&parent, tree))
+            {
+                return Err(managed_only(()));
+            }
+            repo.commit_all(&p.message)
+        })
+    }
+}
+
+fn managed(parent: &Path, tree: &GitWorktree) -> bool {
+    let path = Path::new(&tree.path);
+    !tree.is_main && path.parent() == Some(parent)
+}
+
+fn managed_only<T>(_: T) -> RpcError {
+    RpcError::permission_denied("Only managed Git worktrees may be used for this operation")
+}

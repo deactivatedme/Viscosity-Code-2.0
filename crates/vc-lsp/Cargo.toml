@@ -1,0 +1,15 @@
+[package]
+name = "vc-lsp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+vc-protocol.workspace = true
+url = "2"
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,144 @@
+.studio {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: var(--vc-space-4);
+  gap: var(--vc-space-3);
+}
+.studio header,
+.actions,
+.samples,
+.ansi {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vc-space-3);
+}
+.studio header {
+  justify-content: space-between;
+}
+.studio h1 {
+  font-size: var(--vc-text-xl);
+  font-weight: var(--vc-weight-semibold);
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(230px, 1fr) minmax(310px, 1.55fr);
+  gap: var(--vc-space-3);
+  overflow: auto;
+  min-height: 0;
+}
+.controls,
+.right {
+  display: grid;
+  align-content: start;
+  gap: var(--vc-space-3);
+  min-width: 0;
+}
+.controls {
+  overflow: auto;
+}
+.controls fieldset,
+.preview,
+.contrast {
+  display: grid;
+  min-width: 0;
+  gap: var(--vc-space-2);
+  border: var(--vc-border);
+  padding: var(--vc-space-3);
+}
+.controls legend {
+  color: var(--vc-fg-2);
+  padding-inline: var(--vc-space-1);
+}
+.colorRow,
+.slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(80px, 1fr);
+  gap: var(--vc-space-2);
+  position: relative;
+  align-items: center;
+  font-size: var(--vc-text-sm);
+}
+.colorRow span {
+  overflow-wrap: anywhere;
+}
+.swatch {
+  width: var(--vc-space-5);
+  padding: 0;
+  border: var(--vc-border-strong);
+}
+.nativeColor {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  inset-inline-start: 50%;
+}
+.colorRow input[aria-invalid="true"] {
+  border-color: var(--vc-err);
+}
+.preview {
+  background: var(--vc-bg-0);
+  color: var(--vc-fg-0);
+}
+.previewShell {
+  display: grid;
+  grid-template-columns: minmax(105px, 1fr) minmax(0, 3fr);
+  border: var(--vc-border);
+}
+.previewShell aside {
+  padding: var(--vc-space-2);
+  background: var(--vc-bg-1);
+  border-inline-end: var(--vc-border);
+}
+.previewShell aside span {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-2);
+  color: var(--vc-fg-1);
+  margin-block: var(--vc-space-2);
+}
+.tab {
+  padding: var(--vc-space-2);
+  background: var(--vc-bg-2);
+  color: var(--vc-fg-0);
+  border-inline-start: 2px solid var(--vc-accent);
+}
+.editor {
+  width: 100%;
+  height: 198px;
+  border: 0;
+  display: block;
+}
+.terminal {
+  background: var(--vc-term-background);
+  color: var(--vc-term-foreground);
+  border: var(--vc-border);
+  padding: var(--vc-space-2);
+  font: var(--vc-text-xs) var(--vc-font-mono);
+}
+.ansi {
+  gap: var(--vc-space-1) var(--vc-space-2);
+  margin-top: var(--vc-space-2);
+}
+.samples input {
+  width: auto;
+  min-width: 0;
+}
+.toast,
+.dialogSample {
+  padding: var(--vc-space-2);
+  background: var(--vc-bg-2);
+  color: var(--vc-fg-1);
+  border: var(--vc-border);
+  border-radius: var(--vc-radius-2);
+}
+.dialogSample button {
+  margin-block-start: var(--vc-space-2);
+}
+.contrast strong {
+  color: var(--vc-warn);
+}

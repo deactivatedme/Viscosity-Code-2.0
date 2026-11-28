@@ -1,0 +1,159 @@
+.sidebar,
+.view {
+  min-width: 0;
+  overflow: auto;
+}
+.sidebar header,
+.view header,
+.inline,
+.actions,
+.terminal header {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-3);
+  flex-wrap: wrap;
+}
+.sidebar header {
+  padding: var(--vc-space-4);
+  justify-content: space-between;
+}
+.sidebar h2,
+.view h2 {
+  margin: 0;
+  font-size: var(--vc-text-md);
+}
+.profile {
+  color: var(--vc-fg-0);
+  display: flex;
+  width: 100%;
+  text-align: left;
+  align-items: center;
+  gap: var(--vc-space-4);
+  background: none;
+  border: 0;
+  padding: var(--vc-space-4);
+}
+.profile:hover {
+  background: var(--vc-bg-2);
+}
+.profile small,
+.view small,
+.form small {
+  display: block;
+  color: var(--vc-fg-2);
+}
+.dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--vc-fg-3);
+}
+.dot[data-state="connected"] {
+  background: var(--vc-ok);
+}
+.dot[data-state="connecting"],
+.dot[data-state="reconnecting"] {
+  background: var(--vc-warn);
+}
+.view {
+  height: 100%;
+  padding: var(--vc-space-6);
+}
+.view > header {
+  gap: var(--vc-space-4);
+  margin-bottom: var(--vc-space-5);
+}
+.view h1 {
+  margin: 0;
+  font-size: var(--vc-text-xl);
+}
+.view p {
+  color: var(--vc-fg-2);
+  overflow-wrap: anywhere;
+}
+.view section {
+  padding: var(--vc-space-5) 0;
+  border-top: 1px solid var(--vc-line-1);
+}
+.state {
+  border: 1px solid var(--vc-line-2);
+  padding: var(--vc-space-2) var(--vc-space-3);
+  text-transform: capitalize;
+}
+.state[data-state="connected"] {
+  color: var(--vc-ok);
+}
+.state[data-state="reconnecting"],
+.diagnostic h2 {
+  color: var(--vc-warn);
+}
+.diagnostic {
+  overflow-wrap: anywhere;
+}
+.facts,
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--vc-space-4);
+}
+.facts dt {
+  color: var(--vc-fg-2);
+  font-size: var(--vc-text-sm);
+}
+.facts dd {
+  margin-inline-start: 0;
+}
+.form,
+.form label {
+  display: grid;
+  gap: var(--vc-space-3);
+}
+.form {
+  padding: var(--vc-space-4);
+}
+.form h2 {
+  margin: 0;
+}
+.form select {
+  color: var(--vc-fg-0);
+  background: var(--vc-bg-1);
+  border: 1px solid var(--vc-line-2);
+  padding: var(--vc-space-2);
+}
+.actions {
+  justify-content: flex-end;
+}
+.view table {
+  border-collapse: collapse;
+  width: 100%;
+  margin-top: var(--vc-space-4);
+  text-align: left;
+}
+.view th,
+.view td {
+  padding: var(--vc-space-3);
+  border-bottom: 1px solid var(--vc-line-1);
+}
+.view [aria-label="Remote port"],
+.view [aria-label="Local port"] {
+  width: 7rem;
+}
+.terminal {
+  height: 17rem;
+  min-height: 10rem;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  border-top: 1px solid var(--vc-line-2);
+}
+.terminal header {
+  padding: var(--vc-space-2);
+}
+.terminal small {
+  color: var(--vc-fg-2);
+}
+.indicator {
+  background: var(--vc-accent);
+  color: var(--vc-accent-fg);
+  border: 0;
+  padding: var(--vc-space-2) var(--vc-space-4);
+}

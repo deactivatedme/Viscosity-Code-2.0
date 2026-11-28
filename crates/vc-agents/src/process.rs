@@ -1,0 +1,314 @@
+use crate::{EventSink, Outcome, TurnHandle, TurnRequest};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::OnceLock,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+    sync::watch,
+};
+use vc_protocol::{AdapterStatus, AgentAuth, AgentErrorCode, AgentEvent, AuthState, RpcError};
+
+pub trait Parser: Send + 'static {
+    fn parse(&mut self, line: &str) -> Vec<AgentEvent>;
+}
+const OUT_LIMIT: usize = 64 * 1024;
+
+pub fn cap(text: &str, size: usize) -> String {
+    const MARK: &str = "\n[truncated]";
+    if text.len() <= size {
+        return text.to_owned();
+    }
+    let offset = text.floor_char_boundary(size.saturating_sub(MARK.len()));
+    format!("{}{}", &text[..offset], MARK)
+}
+
+pub fn scrub(text: &str) -> String {
+    static RE: OnceLock<Option<regex::Regex>> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)(?:\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b|\bsk-[A-Za-z0-9_-]{12,}|\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+)").ok());
+    re.as_ref().map_or_else(
+        || text.to_owned(),
+        |re| re.replace_all(text, "[redacted]").into_owned(),
+    )
+}
+
+pub fn filtered(text: &str) -> String {
+    cap(&scrub(text), OUT_LIMIT)
+}
+
+pub fn executable(name: &str, requested: Option<&Path>) -> Option<PathBuf> {
+    fn valid(path: &Path) -> bool {
+        let Ok(info) = path.metadata() else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if info.permissions().mode() & 0o111 == 0 {
+                return false;
+            }
+        }
+        info.is_file()
+    }
+    if let Some(path) = requested {
+        return valid(path).then(|| path.to_path_buf());
+    }
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|path| {
+            #[cfg(windows)]
+            {
+                vec![path.join(name), path.join(format!("{name}.exe"))]
+            }
+            #[cfg(not(windows))]
+            {
+                vec![path.join(name)]
+            }
+        })
+        .find(|path| valid(path))
+}
+
+pub(crate) fn command(executable: &Path) -> Command {
+    let mut command = Command::new(executable);
+    command.kill_on_drop(true);
+    command
+}
+
+pub fn unknown_auth() -> AgentAuth {
+    AgentAuth {
+        state: AuthState::Unknown,
+        method: None,
+        plan: None,
+    }
+}
+
+pub async fn probe(
+    path: Option<PathBuf>,
+    vendor: &str,
+    auth_args: &[&str],
+    map: impl Fn(&str, bool) -> AgentAuth,
+) -> AdapterStatus {
+    let mut status = AdapterStatus {
+        installed: false,
+        executable_path: None,
+        version: None,
+        auth: unknown_auth(),
+        problems: vec![],
+    };
+    let Some(path) = path else {
+        status
+            .problems
+            .push(format!("{vendor} executable was not found"));
+        return status;
+    };
+    status.installed = true;
+    status.executable_path = Some(path.to_string_lossy().into_owned());
+    match command(&path).arg("--version").output().await {
+        Ok(output) if output.status.success() => {
+            status.version = Some(cap(
+                &scrub(String::from_utf8_lossy(&output.stdout).trim()),
+                200,
+            ));
+        }
+        _ => status
+            .problems
+            .push(format!("{vendor} did not report a version")),
+    }
+    if auth_args.is_empty() {
+        return status;
+    }
+    match command(&path).args(auth_args).output().await {
+        Ok(output) => {
+            let content = if output.stdout.is_empty() {
+                &output.stderr
+            } else {
+                &output.stdout
+            };
+            status.auth = map(&String::from_utf8_lossy(content), output.status.success());
+        }
+        Err(_) => status
+            .problems
+            .push(format!("{vendor} could not report authentication status")),
+    }
+    status
+}
+
+struct ChildHandle {
+    cancel: watch::Sender<bool>,
+}
+impl TurnHandle for ChildHandle {
+    fn cancel(&self) {
+        self.cancel.send_replace(true);
+    }
+}
+impl Drop for ChildHandle {
+    fn drop(&mut self) {
+        self.cancel.send_replace(true);
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn signal(pid: Option<u32>, sig: rustix::process::Signal) {
+    if let Some(pid) = pid
+        .and_then(|p| i32::try_from(p).ok())
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process_group(pid, sig);
+    }
+}
+
+pub fn start(
+    request: TurnRequest,
+    path: PathBuf,
+    args: Vec<String>,
+    sink: EventSink,
+    mut parser: impl Parser,
+) -> Result<Box<dyn TurnHandle>, RpcError> {
+    let mut cmd = command(&path);
+    cmd.args(args)
+        .current_dir(&request.cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd.spawn().map_err(|error| {
+        RpcError::io(scrub(&format!(
+            "Could not start {}: {error}",
+            path.display()
+        )))
+    })?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| RpcError::internal("CLI stdin was unavailable"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| RpcError::internal("CLI stdout was unavailable"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| RpcError::internal("CLI stderr was unavailable"))?;
+    let (cancel, mut signal_receiver) = watch::channel(false);
+    tokio::spawn(async move {
+        let input = tokio::spawn(async move {
+            let result = stdin.write_all(request.prompt.as_bytes()).await;
+            let _ = stdin.shutdown().await;
+            result
+        });
+        let errors = tokio::spawn(async move {
+            let mut stderr = stderr;
+            let mut tail = Vec::new();
+            let mut chunk = [0; 4096];
+            while let Ok(length) = stderr.read(&mut chunk).await {
+                if length == 0 {
+                    break;
+                }
+                tail.extend_from_slice(&chunk[..length]);
+                let evict = tail.len().saturating_sub(2048);
+                tail.drain(..evict);
+            }
+            scrub(String::from_utf8_lossy(&tail).trim())
+        });
+        let events = sink.clone();
+        let output = tokio::spawn(async move {
+            let mut result = None;
+            let mut lines = BufReader::new(stdout);
+            let mut bytes = Vec::new();
+            loop {
+                bytes.clear();
+                match lines.read_until(b'\n', &mut bytes).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let line = String::from_utf8_lossy(&bytes);
+                for event in parser.parse(&line) {
+                    match &event {
+                        AgentEvent::TurnCompleted { is_error, .. } => {
+                            result = Some(if *is_error {
+                                Outcome::Error
+                            } else {
+                                Outcome::Completed
+                            });
+                        }
+                        AgentEvent::Error { .. } => {
+                            result = Some(Outcome::Error);
+                        }
+                        _ => {}
+                    }
+                    events.event(event);
+                }
+            }
+            result
+        });
+
+        let result = tokio::select! {
+            result = child.wait() => (false, result),
+            _ = signal_receiver.changed() => {
+                #[cfg(unix)] signal(child.id(), rustix::process::Signal::INT);
+                #[cfg(not(unix))] let _ = child.start_kill();
+                let status = match tokio::time::timeout(Duration::from_secs(3), child.wait()).await {
+                    Ok(status) => status,
+                    Err(_) => {
+                        #[cfg(unix)] signal(child.id(), rustix::process::Signal::KILL);
+                        let _ = child.start_kill();
+                        child.wait().await
+                    }
+                };
+                (true, status)
+            }
+        };
+        let parsed = output.await.ok().flatten();
+        let errors = errors.await.unwrap_or_default();
+        let input = input.await.ok().and_then(Result::err);
+        let fallback = || {
+            if let Some(error) = input {
+                scrub(&error.to_string())
+            } else {
+                "CLI exited without a completed turn".into()
+            }
+        };
+        let outcome = if result.0 {
+            sink.event(AgentEvent::TurnCompleted {
+                stop_reason: Some("cancelled".into()),
+                duration_ms: None,
+                is_error: false,
+            });
+            Outcome::Cancelled
+        } else if let Some(parsed) = parsed {
+            if let Ok(status) = result.1
+                && !status.success()
+            {
+                sink.event(AgentEvent::Diagnostic {
+                    message: format!(
+                        "CLI exited after reporting the turn result ({status}): {errors}"
+                    ),
+                });
+            }
+            parsed
+        } else {
+            let status = result
+                .1
+                .map_or_else(|error| error.to_string(), |status| status.to_string());
+            let message = if errors.is_empty() {
+                format!("{status}: {}", fallback())
+            } else {
+                errors
+            };
+            sink.event(AgentEvent::Error {
+                code: AgentErrorCode::ProcessExit,
+                message,
+                recoverable: true,
+            });
+            Outcome::Error
+        };
+        sink.close(outcome);
+    });
+    Ok(Box::new(ChildHandle { cancel }))
+}

@@ -1,0 +1,173 @@
+.breadcrumbs {
+  flex: 0 0 var(--vc-statusbar-h);
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-2);
+  padding-inline: var(--vc-space-4);
+  border-bottom: var(--vc-border);
+  background: var(--vc-bg-0);
+  color: var(--vc-fg-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.breadcrumbs > svg {
+  flex: none;
+}
+.breadcrumbs button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: var(--vc-text-xs);
+  white-space: nowrap;
+  padding: var(--vc-space-1) var(--vc-space-2);
+}
+.breadcrumbs button[aria-current="page"] {
+  color: var(--vc-fg-1);
+}
+.breadcrumbs button:hover {
+  background: var(--vc-bg-3);
+  color: var(--vc-fg-0);
+}
+.markdownScroller {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.markdown {
+  max-width: 760px;
+  margin-inline: auto;
+  padding: var(--vc-space-7);
+  color: var(--vc-fg-1);
+  font-size: var(--vc-text-md);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: var(--vc-weight-semibold);
+  color: var(--vc-fg-0);
+  margin: var(--vc-space-7) 0 var(--vc-space-4);
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown h1 {
+  font-size: var(--vc-text-xl);
+  border-bottom: var(--vc-border);
+  padding-bottom: var(--vc-space-3);
+}
+.markdown h2 {
+  font-size: var(--vc-text-lg);
+}
+.markdown :is(h3, h4, h5, h6) {
+  font-size: var(--vc-text-md);
+}
+.markdown :is(p, ul, ol, pre, table, blockquote) {
+  margin: 0 0 var(--vc-space-5);
+}
+.markdown :is(ul, ol) {
+  padding-inline-start: var(--vc-space-7);
+}
+.markdown a {
+  color: var(--vc-fg-0);
+  text-decoration: underline;
+}
+.markdown code {
+  font-family: var(--vc-font-mono);
+  border-radius: var(--vc-radius-1);
+  background: var(--vc-bg-2);
+  padding-inline: var(--vc-space-2);
+}
+.markdown pre {
+  overflow: auto;
+  background: var(--vc-bg-1);
+  border: var(--vc-border);
+  padding: var(--vc-space-5);
+}
+.markdown pre code {
+  background: transparent;
+  padding: 0;
+}
+.markdown table {
+  border-collapse: collapse;
+}
+.markdown :is(th, td) {
+  border: var(--vc-border);
+  padding: var(--vc-space-3) var(--vc-space-5);
+}
+.markdown th {
+  background: var(--vc-bg-1);
+}
+.markdown blockquote {
+  border-left: var(--vc-space-1) solid var(--vc-line-2);
+  padding-inline-start: var(--vc-space-5);
+  color: var(--vc-fg-2);
+}
+.markdownImage {
+  max-width: 100%;
+  height: auto;
+}
+.muted,
+.imageError {
+  color: var(--vc-fg-2);
+}
+.imagePane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  background: var(--vc-bg-0);
+  padding: var(--vc-space-6);
+}
+.imageButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  cursor: zoom-in;
+}
+.imageButton img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.imagePane[data-actual="true"] {
+  display: flex;
+}
+.imagePane[data-actual="true"] .imageButton {
+  width: max-content;
+  height: max-content;
+  margin: auto;
+  cursor: zoom-out;
+  flex: none;
+}
+.imagePane[data-actual="true"] img {
+  width: auto;
+  height: auto;
+}
+.imageError {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: var(--vc-space-6);
+}
+.copyBlock {
+  position: relative;
+}
+.codeHeader > button {
+  color: var(--vc-fg-2);
+  background: var(--vc-bg-2-solid);
+  border: var(--vc-border);
+  border-radius: var(--vc-radius-1);
+  font: var(--vc-text-xs) var(--vc-font-ui);
+  padding: var(--vc-space-1) var(--vc-space-3);
+}
+
+.codeHeader { display: flex; align-items: center; justify-content: space-between; gap: var(--vc-space-2); padding: var(--vc-space-2) var(--vc-space-3); border-bottom: var(--vc-border); }
+.codeHeader span { color: var(--vc-fg-2); font: var(--vc-text-xs) var(--vc-font-ui); }
+.copyBlock:has(.codeHeader) { border: var(--vc-border); border-radius: var(--vc-radius-2); background: var(--vc-bg-1); }
+.copyBlock:has(.codeHeader) pre { border: 0; margin: 0; border-radius: 0 0 var(--vc-radius-2) var(--vc-radius-2); }

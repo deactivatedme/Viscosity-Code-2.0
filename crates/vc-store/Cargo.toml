@@ -1,0 +1,17 @@
+[package]
+name = "vc-store"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+vc-protocol.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+chrono.workspace = true
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+thiserror = "2.0.21"
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

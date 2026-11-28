@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"thread-0002"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I\u2019ll run `echo codex-probe`, then write `hi` to `probe2.txt` without a trailing newline."}}
+{"type":"item.started","item":{"id":"item_1","type":"file_change","changes":[{"path":"/workspace/probe2.txt","kind":"add"}],"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"file_change","changes":[{"path":"/workspace/probe2.txt","kind":"add"}],"status":"failed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"The shell sandbox failed to start because it couldn\u2019t configure the loopback interface. `echo codex-probe` did not run, and `probe2.txt` was not created."}}
+{"type":"turn.completed","usage":{"input_tokens":52729,"cached_input_tokens":45440,"cache_write_input_tokens":0,"output_tokens":165,"reasoning_output_tokens":0}}

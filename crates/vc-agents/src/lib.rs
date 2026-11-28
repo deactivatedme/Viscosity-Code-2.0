@@ -1,0 +1,82 @@
+#![forbid(unsafe_code)]
+
+pub mod adapters;
+mod handoff;
+pub mod permission_mcp;
+mod process;
+pub mod sessions;
+
+use async_trait::async_trait;
+use std::{path::PathBuf, sync::Arc};
+use vc_protocol::{AdapterDescriptor, AdapterStatus, AgentEvent, RpcError};
+
+#[derive(Clone)]
+pub struct PermissionEndpoint {
+    pub addr: String,
+    pub token: vc_protocol::Secret,
+}
+
+#[derive(Clone)]
+pub struct TurnRequest {
+    pub session_id: String,
+    pub cwd: PathBuf,
+    pub prompt: String,
+    pub model: Option<String>,
+    pub permission_mode: String,
+    pub instructions: Option<String>,
+    pub vendor_session_id: Option<String>,
+    pub first_turn: bool,
+    pub executable_override: Option<PathBuf>,
+    pub permission_endpoint: Option<PermissionEndpoint>,
+    pub session_options: Option<vc_protocol::AgentSessionOptions>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Completed,
+    Cancelled,
+    Error,
+}
+
+#[derive(Clone)]
+pub struct EventSink {
+    event: Arc<dyn Fn(AgentEvent) + Send + Sync>,
+    closed: Arc<dyn Fn(Outcome) + Send + Sync>,
+}
+impl EventSink {
+    pub fn new(
+        event: impl Fn(AgentEvent) + Send + Sync + 'static,
+        closed: impl Fn(Outcome) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            event: Arc::new(event),
+            closed: Arc::new(closed),
+        }
+    }
+    pub fn event(&self, event: AgentEvent) {
+        (self.event)(event);
+    }
+    pub fn close(&self, outcome: Outcome) {
+        (self.closed)(outcome);
+    }
+}
+
+#[async_trait]
+pub trait AgentAdapter: Send + Sync {
+    fn descriptor(&self) -> AdapterDescriptor;
+    async fn probe(&self) -> AdapterStatus;
+    async fn start_turn(
+        &self,
+        req: TurnRequest,
+        sink: EventSink,
+    ) -> Result<Box<dyn TurnHandle>, RpcError>;
+}
+pub trait TurnHandle: Send + Sync {
+    fn cancel(&self);
+    fn respond(&self, _: vc_protocol::AgentPermissionParams) -> Result<(), RpcError> {
+        Err(RpcError::not_found("No permission prompt is pending"))
+    }
+}
+
+#[cfg(test)]
+mod tests;

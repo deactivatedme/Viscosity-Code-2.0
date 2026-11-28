@@ -1,0 +1,88 @@
+{
+  "apiVersion": 1,
+  "id": "example.workbench",
+  "name": "Workbench Essentials",
+  "version": "1.0.0",
+  "description": "A data-only example extension for Viscosity Code.",
+  "author": "Viscosity Code contributors",
+  "permissions": [
+    "process"
+  ],
+  "contributes": {
+    "themes": [
+      "theme.json"
+    ],
+    "voices": [
+      "voice.json"
+    ],
+    "keybindings": {
+      "example.workbench.explain": "Mod+Alt+E"
+    },
+    "workflows": [
+      {
+        "id": "workbench-change",
+        "name": "Plan a small change",
+        "description": "Propose and validate a small workspace change.",
+        "goalTemplate": "Implement {{change}} in the workspace.",
+        "variables": [
+          {
+            "name": "change",
+            "label": "Change"
+          }
+        ],
+        "crew": {
+          "planner": {
+            "adapterId": "claude-code",
+            "model": null,
+            "permissionMode": "plan",
+            "instructions": "Summarize risks and test coverage."
+          },
+          "implementers": [
+            {
+              "adapterId": "claude-code",
+              "model": null,
+              "permissionMode": "acceptEdits",
+              "instructions": "Make the smallest useful change."
+            }
+          ],
+          "reviewer": {
+            "adapterId": "claude-code",
+            "model": null,
+            "permissionMode": "plan",
+            "instructions": "Summarize risks and test coverage."
+          }
+        },
+        "options": {
+          "maxParallel": 1,
+          "approvePlan": true,
+          "approveMerges": true,
+          "validation": null,
+          "maxReviewRounds": 1
+        }
+      }
+    ],
+    "commands": [
+      {
+        "id": "example.workbench.explain",
+        "title": "Explain Selection",
+        "category": "Workbench",
+        "run": {
+          "type": "agentPrompt",
+          "template": "Explain this selection from {{file}}:\n\n{{selection}}"
+        }
+      },
+      {
+        "id": "example.workbench.nodeVersion",
+        "title": "Show Node Version",
+        "category": "Workbench",
+        "run": {
+          "type": "task",
+          "argv": [
+            "node",
+            "--version"
+          ]
+        }
+      }
+    ]
+  }
+}

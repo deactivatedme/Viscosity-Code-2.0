@@ -1,0 +1,26 @@
+.card {
+  display: grid;
+  align-content: start;
+  gap: var(--vc-space-4);
+  padding: var(--vc-space-4);
+  overflow: auto;
+  height: 100%;
+}
+.card header,
+.card header div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--vc-space-3);
+}
+.card h1 {
+  font-size: var(--vc-text-xl);
+  font-weight: var(--vc-weight-semibold);
+}
+.card canvas {
+  width: min(100%, 1200px);
+  height: auto;
+  border: var(--vc-border);
+  justify-self: center;
+}

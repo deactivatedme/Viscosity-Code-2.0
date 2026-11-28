@@ -1,0 +1,571 @@
+use crate::{
+    ConnectPlan, KnownKeys, Transport,
+    diagnostic::{Failure, Result, failure},
+    helper::{self, Configuration, Helper},
+    terminal::Terminal,
+    tunnel::Tunnel,
+};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::{Mutex, RwLock};
+use vc_protocol::*;
+
+#[derive(Clone)]
+pub enum Event {
+    State(ServerState),
+    TerminalData(RemoteTerminalData),
+    TerminalExit(RemoteTerminalExit),
+    Tunnel(TunnelStatus),
+}
+
+pub struct Manager {
+    known: KnownKeys,
+    configuration: Configuration,
+    version: String,
+    connections: RwLock<BTreeMap<String, Arc<Connection>>>,
+    tunnels: RwLock<BTreeMap<String, Arc<Tunnel>>>,
+    emit: Arc<dyn Fn(Event) + Send + Sync>,
+}
+struct Connection {
+    id: String,
+    plan: ConnectPlan,
+    can_reconnect: bool,
+    transition: Mutex<()>,
+    state: Mutex<ServerState>,
+    transport: RwLock<Option<Arc<Transport>>>,
+    terminals: RwLock<BTreeMap<String, Arc<Terminal>>>,
+    helper: Mutex<Option<Helper>>,
+    ended: AtomicBool,
+    stop: tokio::sync::Notify,
+}
+
+impl Manager {
+    pub fn new(
+        known: KnownKeys,
+        configuration: Configuration,
+        version: String,
+        emit: impl Fn(Event) + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            known,
+            configuration,
+            version,
+            connections: RwLock::default(),
+            tunnels: RwLock::default(),
+            emit: Arc::new(emit),
+        })
+    }
+    async fn connection(&self, id: &str) -> Result<Arc<Connection>> {
+        self.connections
+            .read()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or_else(|| failure("disconnected", "Connection does not exist"))
+    }
+    async fn connected(&self, id: &str) -> Result<(Arc<Connection>, Arc<Transport>)> {
+        let connection = self.connection(id).await?;
+        let transport = connection
+            .transport
+            .read()
+            .await
+            .clone()
+            .filter(|transport| !transport.is_closed())
+            .ok_or_else(|| failure("disconnected", "Server is not connected"))?;
+        Ok((connection, transport))
+    }
+    async fn state(&self, connection: &Connection, state: &str, diagnostic: Option<SshDiagnostic>) {
+        let state = ServerState {
+            connection_id: connection.id.clone(),
+            server_id: connection.plan.profile.id.clone(),
+            state: state.into(),
+            reason: diagnostic.as_ref().map(|error| error.summary.clone()),
+            diagnostic,
+        };
+        *connection.state.lock().await = state.clone();
+        (self.emit)(Event::State(state));
+    }
+    pub async fn connect(self: &Arc<Self>, plan: ConnectPlan) -> Result<ServerConnected> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let state = ServerState {
+            connection_id: id.clone(),
+            server_id: plan.profile.id.clone(),
+            state: "connecting".into(),
+            reason: None,
+            diagnostic: None,
+        };
+        let can_reconnect = plan.profile.options.auto_reconnect
+            && plan.profile.options.auth_method != SshAuth::Password
+            && plan
+                .jump
+                .as_ref()
+                .is_none_or(|jump| jump.options.auth_method != SshAuth::Password)
+            && plan.request.passphrase.is_none()
+            && plan.request.jump_passphrase.is_none();
+        let mut reconnect = plan.clone();
+        reconnect.request.passphrase = None;
+        reconnect.request.password = None;
+        reconnect.request.jump_passphrase = None;
+        reconnect.request.jump_password = None;
+        let connection = Arc::new(Connection {
+            id: id.clone(),
+            plan: reconnect,
+            can_reconnect,
+            transition: Mutex::new(()),
+            state: Mutex::new(state),
+            transport: RwLock::default(),
+            terminals: RwLock::default(),
+            helper: Mutex::new(None),
+            ended: AtomicBool::new(false),
+            stop: tokio::sync::Notify::new(),
+        });
+        {
+            let mut connections = self.connections.write().await;
+            if connections
+                .values()
+                .any(|existing| existing.plan.profile.id == connection.plan.profile.id)
+            {
+                return Err(failure(
+                    "protocol",
+                    "A connection already exists for this server",
+                ));
+            }
+            connections.insert(id.clone(), connection.clone());
+        }
+        self.state(&connection, "connecting", None).await;
+        let setup = async {
+            let transport = Arc::new(Transport::connect(&self.known, &plan).await?);
+            let facts = transport
+                .probe(connection.plan.profile.options.default_dir.as_deref())
+                .await?;
+            Ok::<_, Failure>((transport, facts))
+        };
+        let (transport, facts) = match tokio::select! {
+            setup = setup => setup,
+            _ = connection.stop.notified() => Err(failure("disconnected","Connect was cancelled")),
+        } {
+            Ok(result) => result,
+            Err(error) => {
+                self.connections.write().await.remove(&id);
+                self.state(&connection, "disconnected", Some((*error.0).clone()))
+                    .await;
+                return Err(error);
+            }
+        };
+        drop(plan);
+        let _transition = connection.transition.lock().await;
+        if connection.ended.load(Ordering::Acquire) {
+            transport.close().await;
+            return Err(failure("disconnected", "Connect was cancelled"));
+        }
+        *connection.transport.write().await = Some(transport);
+        self.state(&connection, "connected", None).await;
+        let manager = Arc::downgrade(self);
+        let weak = Arc::downgrade(&connection);
+        tokio::spawn(async move {
+            let mut elapsed = 0;
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let (Some(manager), Some(connection)) = (manager.upgrade(), weak.upgrade()) else {
+                    break;
+                };
+                if connection.ended.load(Ordering::Acquire) {
+                    break;
+                }
+                let closed = connection
+                    .transport
+                    .read()
+                    .await
+                    .as_ref()
+                    .is_none_or(|handle| handle.is_closed());
+                if closed {
+                    if !manager.recover(&connection).await {
+                        break;
+                    }
+                    elapsed = 0;
+                } else {
+                    elapsed += 1;
+                    if elapsed == 30 {
+                        elapsed = 0;
+                        manager.health(&connection).await;
+                    }
+                }
+            }
+        });
+        Ok(ServerConnected {
+            connection_id: id,
+            facts,
+        })
+    }
+    async fn health(&self, connection: &Connection) {
+        let mut helper = connection.helper.lock().await;
+        let Some(active) = helper.as_ref() else {
+            return;
+        };
+        if let Err(error) = helper::hello(&active.info.url, &active.info.token).await {
+            let directory = active.info.directory.clone();
+            if let Some(old) = helper.take() {
+                old.stop().await;
+            }
+            self.state(connection, "connected", Some(*error.0)).await;
+            if connection.plan.profile.options.auto_reconnect
+                && let Some(transport) = connection.transport.read().await.clone()
+            {
+                match helper::attach(
+                    transport,
+                    &connection.id,
+                    &self.configuration,
+                    &self.version,
+                    Some(directory),
+                )
+                .await
+                {
+                    Ok(new) => {
+                        *helper = Some(new);
+                        self.state(connection, "connected", None).await;
+                    }
+                    Err(error) => self.state(connection, "connected", Some(*error.0)).await,
+                }
+            }
+        }
+    }
+    async fn recover(&self, connection: &Connection) -> bool {
+        connection.transport.write().await.take();
+        let directory = self.close_children(connection, "connection lost").await;
+        let mut reason = failure("disconnected", "The SSH transport closed").0;
+        if connection.can_reconnect {
+            self.state(connection, "reconnecting", Some((*reason).clone()))
+                .await;
+            for attempt in 0..10 {
+                let delay = (1_u64 << attempt).min(30) * 1000 + rand::random_range(0..400);
+                let support = async {
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    Transport::connect(&self.known, &connection.plan).await
+                };
+                let next = tokio::select! {
+                    next = support => next,
+                    _ = connection.stop.notified() => return false,
+                };
+                match next {
+                    Ok(transport) => {
+                        let _transition = connection.transition.lock().await;
+                        if connection.ended.load(Ordering::Acquire) {
+                            transport.close().await;
+                            return false;
+                        }
+                        let transport = Arc::new(transport);
+                        *connection.transport.write().await = Some(transport.clone());
+                        for tunnel in self.forwarding(&connection.id).await {
+                            let _ = tunnel.check(transport.clone()).await;
+                            (self.emit)(Event::Tunnel(tunnel.status().await));
+                        }
+                        if let Some(directory) = directory.clone() {
+                            match helper::attach(
+                                transport,
+                                &connection.id,
+                                &self.configuration,
+                                &self.version,
+                                Some(directory),
+                            )
+                            .await
+                            {
+                                Ok(helper) => *connection.helper.lock().await = Some(helper),
+                                Err(error) => {
+                                    self.state(connection, "connected", Some(*error.0)).await;
+                                    return true;
+                                }
+                            }
+                        }
+                        self.state(connection, "connected", None).await;
+                        return true;
+                    }
+                    Err(error) => {
+                        reason = error.0;
+                        if matches!(
+                            reason.kind.as_str(),
+                            "host_key_mismatch"
+                                | "host_key_unknown"
+                                | "passphrase_required"
+                                | "auth_failed"
+                        ) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        self.state(connection, "disconnected", Some(*reason)).await;
+        self.connections.write().await.remove(&connection.id);
+        false
+    }
+    async fn forwarding(&self, connection_id: &str) -> Vec<Arc<Tunnel>> {
+        self.tunnels
+            .read()
+            .await
+            .values()
+            .filter(|tunnel| tunnel.options.connection_id == connection_id)
+            .cloned()
+            .collect()
+    }
+    async fn close_children(&self, connection: &Connection, reason: &str) -> Option<String> {
+        let directory = if let Some(helper) = connection.helper.lock().await.take() {
+            let directory = helper.info.directory.clone();
+            helper.stop().await;
+            Some(directory)
+        } else {
+            None
+        };
+        for terminal in connection.terminals.read().await.values() {
+            terminal.close(Some(reason.into())).await;
+        }
+        for tunnel in self.forwarding(&connection.id).await {
+            tunnel.stop(reason).await;
+            (self.emit)(Event::Tunnel(tunnel.status().await));
+        }
+        directory
+    }
+    pub async fn disconnect(&self, id: &str) -> Result<()> {
+        let connection = self.connection(id).await?;
+        connection.ended.store(true, Ordering::Release);
+        connection.stop.notify_one();
+        let _transition = connection.transition.lock().await;
+        self.close_children(&connection, "disconnected").await;
+        if let Some(transport) = connection.transport.write().await.take() {
+            transport.close().await;
+        }
+        self.tunnels
+            .write()
+            .await
+            .retain(|_, tunnel| tunnel.options.connection_id != id);
+        self.connections.write().await.remove(id);
+        self.state(&connection, "disconnected", None).await;
+        Ok(())
+    }
+    pub async fn connections(&self) -> Vec<ServerState> {
+        let connections = self
+            .connections
+            .read()
+            .await
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut output = Vec::with_capacity(connections.len());
+        for connection in connections {
+            output.push(connection.state.lock().await.clone());
+        }
+        output
+    }
+    pub async fn probe(&self, id: &str) -> Result<ServerFacts> {
+        let (connection, transport) = self.connected(id).await?;
+        transport
+            .probe(connection.plan.profile.options.default_dir.as_deref())
+            .await
+    }
+    pub async fn forget(&self, host: &str, port: u16) -> Result<()> {
+        self.known.forget(host, port).await
+    }
+
+    pub async fn spawn_terminal(&self, request: RemoteTerminalSpawn) -> Result<RemoteTerminalId> {
+        let (connection, transport) = self.connected(&request.connection_id).await?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let directory =
+            request
+                .directory
+                .as_deref()
+                .or(connection.plan.profile.options.default_dir.as_deref());
+        let terminal = Terminal::spawn(
+            &transport,
+            id.clone(),
+            directory,
+            request.cols,
+            request.rows,
+            self.emit.clone(),
+        )
+        .await?;
+        connection
+            .terminals
+            .write()
+            .await
+            .insert(id.clone(), Arc::new(terminal));
+        Ok(RemoteTerminalId {
+            connection_id: request.connection_id,
+            terminal_id: id,
+        })
+    }
+    async fn terminal(&self, connection: &str, terminal: &str) -> Result<Arc<Terminal>> {
+        self.connection(connection)
+            .await?
+            .terminals
+            .read()
+            .await
+            .get(terminal)
+            .cloned()
+            .ok_or_else(|| failure("disconnected", "Terminal does not exist"))
+    }
+    pub async fn terminal_write(&self, req: RemoteTerminalWrite) -> Result<()> {
+        self.terminal(&req.connection_id, &req.terminal_id)
+            .await?
+            .write(req.data)
+            .await
+    }
+    pub async fn terminal_resize(&self, req: RemoteTerminalResize) -> Result<()> {
+        self.terminal(&req.connection_id, &req.terminal_id)
+            .await?
+            .resize(req.cols, req.rows)
+            .await
+    }
+    pub async fn terminal_attach(&self, req: RemoteTerminalId) -> Result<RemoteTerminalScrollback> {
+        Ok(self
+            .terminal(&req.connection_id, &req.terminal_id)
+            .await?
+            .attach()
+            .await)
+    }
+    pub async fn terminal_close(&self, req: RemoteTerminalId) -> Result<()> {
+        let connection = self.connection(&req.connection_id).await?;
+        if let Some(terminal) = connection.terminals.write().await.remove(&req.terminal_id) {
+            terminal.close(None).await;
+        }
+        Ok(())
+    }
+    pub async fn tunnel_add(&self, req: TunnelAdd) -> Result<TunnelStatus> {
+        let (_, transport) = self.connected(&req.connection_id).await?;
+        let tunnel = Tunnel::new(req);
+        let _ = tunnel.check(transport).await;
+        let status = tunnel.status().await;
+        self.tunnels
+            .write()
+            .await
+            .insert(status.tunnel_id.clone(), tunnel);
+        (self.emit)(Event::Tunnel(status.clone()));
+        Ok(status)
+    }
+    pub async fn tunnels(&self) -> Vec<TunnelStatus> {
+        let tunnels = self
+            .tunnels
+            .read()
+            .await
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut output = Vec::with_capacity(tunnels.len());
+        for tunnel in tunnels {
+            output.push(tunnel.status().await);
+        }
+        output
+    }
+    pub async fn tunnel_check(&self, id: &str) -> Result<TunnelStatus> {
+        let tunnel = self
+            .tunnels
+            .read()
+            .await
+            .get(id)
+            .cloned()
+            .ok_or_else(|| failure("disconnected", "Forward does not exist"))?;
+        let (_, transport) = self.connected(&tunnel.options.connection_id).await?;
+        let _ = tunnel.check(transport).await;
+        let status = tunnel.status().await;
+        (self.emit)(Event::Tunnel(status.clone()));
+        Ok(status)
+    }
+    pub async fn tunnel_remove(&self, id: &str) {
+        if let Some(tunnel) = self.tunnels.write().await.remove(id) {
+            tunnel.stop("Forward removed").await;
+            let mut status = tunnel.status().await;
+            status.state = "removed".into();
+            (self.emit)(Event::Tunnel(status));
+        }
+    }
+    pub async fn helper_status(&self, id: &str) -> Result<HelperStatus> {
+        let (connection, transport) = self.connected(id).await?;
+        let facts = transport.probe(None).await?;
+        let running = connection.helper.lock().await.is_some();
+        helper::status(
+            &transport,
+            &self.configuration,
+            &self.version,
+            &facts,
+            running,
+        )
+        .await
+    }
+    pub async fn helper_install(&self, id: &str) -> std::result::Result<HelperInstalled, RpcError> {
+        let (connection, transport) = self.connected(id).await?;
+        let facts = transport.probe(None).await?;
+        let helper = connection.helper.lock().await;
+        helper::install(
+            &transport,
+            &self.configuration,
+            &self.version,
+            &facts,
+            helper.is_some(),
+        )
+        .await
+    }
+    pub async fn helper_uninstall(&self, id: &str) -> Result<HelperRemoved> {
+        let (connection, transport) = self.connected(id).await?;
+        let mut helper = connection.helper.lock().await;
+        if let Some(active) = helper.take() {
+            active.stop().await;
+        }
+        helper::uninstall(&transport, &self.version).await
+    }
+    pub async fn attach(&self, req: ServerAttach) -> Result<ServerAttached> {
+        let (connection, transport) = self.connected(&req.connection_id).await?;
+        let mut helper = connection.helper.lock().await;
+        let directory = req
+            .directory
+            .or_else(|| connection.plan.profile.options.default_dir.clone());
+        if let Some(active) = helper.as_ref()
+            && directory
+                .as_ref()
+                .is_none_or(|requested| requested == &active.info.directory)
+            && helper::hello(&active.info.url, &active.info.token)
+                .await
+                .is_ok()
+        {
+            return Ok(active.info.clone());
+        }
+        if let Some(prior) = helper.take() {
+            prior.stop().await;
+        }
+        let attached = helper::attach(
+            transport,
+            &connection.id,
+            &self.configuration,
+            &self.version,
+            directory,
+        )
+        .await?;
+        let info = attached.info.clone();
+        *helper = Some(attached);
+        Ok(info)
+    }
+    pub async fn detach(&self, id: &str) -> Result<()> {
+        let connection = self.connection(id).await?;
+        if let Some(helper) = connection.helper.lock().await.take() {
+            helper.stop().await;
+        }
+        Ok(())
+    }
+}
+
+impl ConnectPlan {
+    pub fn new(
+        profile: ServerProfile,
+        jump: Option<ServerProfile>,
+        request: ServerConnect,
+    ) -> Self {
+        Self {
+            profile,
+            jump,
+            request,
+        }
+    }
+}

@@ -1,0 +1,95 @@
+.mark {
+  color: var(--vc-accent);
+  flex: none;
+}
+.greeting {
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: var(--vc-space-3);
+  margin-bottom: var(--vc-space-5);
+}
+.greeting h1 {
+  font: 500 32px/1.12 var(--vc-font-display);
+  color: var(--vc-fg-0);
+  margin: 0;
+}
+.navHeader {
+  padding: var(--vc-space-3) var(--vc-space-4);
+  display: grid;
+  gap: var(--vc-space-3);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-2);
+  min-height: 36px;
+}
+.brand strong {
+  font: var(--vc-weight-semibold) 15px var(--vc-font-display);
+  flex: 1;
+  white-space: nowrap;
+}
+.nav,
+.footer {
+  display: grid;
+  gap: var(--vc-space-1);
+}
+.nav button,
+.footer button,
+.newChat {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-3);
+  border: 0;
+  border-radius: var(--vc-radius-1);
+  text-align: start;
+  min-height: 34px;
+  padding: var(--vc-space-2);
+  background: transparent;
+  color: var(--vc-fg-1);
+  font: inherit;
+}
+.nav button:hover,
+.footer button:hover,
+.newChat:hover {
+  background: var(--vc-bg-3);
+}
+.nav button[aria-pressed="true"] {
+  background: var(--vc-bg-4);
+  color: var(--vc-fg-0);
+}
+.nav button:disabled,
+.newChat:disabled {
+  opacity: 0.56;
+}
+.nav button span,
+.footer button span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav small {
+  background: var(--vc-bg-2);
+  border-radius: var(--vc-radius-1);
+  padding-inline: var(--vc-space-2);
+}
+.newChat > span {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  background: var(--vc-accent);
+  color: var(--vc-accent-fg);
+}
+.newChat kbd {
+  margin-left: auto;
+  color: var(--vc-fg-2);
+}
+.footer {
+  padding: var(--vc-space-3) var(--vc-space-4);
+  border-top: var(--vc-border);
+}

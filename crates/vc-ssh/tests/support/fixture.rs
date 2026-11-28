@@ -1,0 +1,182 @@
+use anyhow::{Context, Result, ensure};
+use std::{
+    fs,
+    net::TcpListener,
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+use vc_protocol::{ServerOptions, ServerProfile, SshAuth};
+
+pub struct Fixture {
+    pub dir: tempfile::TempDir,
+    pub home: PathBuf,
+    pub data: PathBuf,
+    pub key: PathBuf,
+    pub encrypted: PathBuf,
+    pub port: u16,
+    pub username: String,
+    server: Option<Child>,
+}
+
+pub fn high_port() -> Result<u16> {
+    Ok(TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port())
+}
+pub fn key(path: &Path, pass: &str) -> Result<()> {
+    let output = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", pass, "-f"])
+        .arg(path)
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "ssh-keygen: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+impl Fixture {
+    pub async fn new() -> Result<Self> {
+        let dir = tempfile::Builder::new()
+            .prefix("vc-private-sshd-")
+            .tempdir()?;
+        let root = dir.path();
+        let home = root.join("home");
+        let data = root.join("data");
+        fs::create_dir_all(home.join(".ssh"))?;
+        fs::create_dir(&data)?;
+        let key_path = root.join("client");
+        let encrypted = root.join("encrypted");
+        key(&root.join("host"), "")?;
+        key(&root.join("host-next"), "")?;
+        key(&key_path, "")?;
+        key(&encrypted, "fixture passphrase")?;
+        let authorized = fs::read_to_string(key_path.with_extension("pub"))?
+            + &fs::read_to_string(encrypted.with_extension("pub"))?;
+        fs::write(root.join("authorized"), authorized)?;
+        let name = Command::new("id").arg("-un").output()?;
+        let username = String::from_utf8(name.stdout)?.trim().to_owned();
+        ensure!(!username.is_empty(), "Could not identify test user");
+        let port = high_port()?;
+        ensure!(port > 1024, "Fixture requires a high loopback port");
+        let mut fixture = Self {
+            dir,
+            home,
+            data,
+            key: key_path,
+            encrypted,
+            port,
+            username,
+            server: None,
+        };
+        fixture.start(false).await?;
+        Ok(fixture)
+    }
+    pub fn profile(&self, name: &str) -> ServerProfile {
+        ServerProfile {
+            id: name.into(),
+            options: ServerOptions {
+                name: name.into(),
+                host: "127.0.0.1".into(),
+                port: self.port,
+                username: self.username.clone(),
+                auth_method: SshAuth::Key,
+                key_path: Some(self.key.to_string_lossy().into_owned()),
+                jump_server_id: None,
+                default_dir: Some(self.home.to_string_lossy().into_owned()),
+                connect_timeout_secs: 3,
+                keepalive_secs: 1,
+                auto_reconnect: false,
+            },
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+    pub fn stop(&mut self) {
+        if let Some(mut child) = self.server.take() {
+            // Some sshd descendants create their own session. Stop the isolated
+            // SSH transports before the listener so their command channels close.
+            fn stop_transports(pid: u32) {
+                let path = format!("/proc/{pid}/task/{pid}/children");
+                if let Ok(processes) = fs::read_to_string(path) {
+                    for child in processes
+                        .split_whitespace()
+                        .filter_map(|pid| pid.parse::<u32>().ok())
+                    {
+                        stop_transports(child);
+                        if fs::read_to_string(format!("/proc/{child}/comm"))
+                            .is_ok_and(|name| name.starts_with("sshd"))
+                        {
+                            let _ = Command::new("kill")
+                                .args(["-TERM", "--", &child.to_string()])
+                                .stderr(Stdio::null())
+                                .status();
+                        }
+                    }
+                }
+            }
+            stop_transports(child.id());
+            // Terminate only the isolated process group created for this fixture.
+            let _ = Command::new("kill")
+                .args(["-TERM", "--", &format!("-{}", child.id())])
+                .status();
+            let _ = child.wait();
+        }
+    }
+    pub async fn start(&mut self, rotate: bool) -> Result<()> {
+        self.stop();
+        let path = self.dir.path();
+        let config = path.join("sshd_config");
+        let log = path.join("sshd.log");
+        fs::write(
+            &config,
+            format!(
+                "Port {}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nAllowUsers {}\nPidFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPermitUserRC no\nPermitUserEnvironment no\nAllowTcpForwarding local\nAllowAgentForwarding no\nX11Forwarding no\nSetEnv HOME={}\nSubsystem sftp internal-sftp\n",
+                self.port,
+                path.join(if rotate { "host-next" } else { "host" })
+                    .display(),
+                path.join("authorized").display(),
+                self.username,
+                path.join("pid").display(),
+                self.home.display()
+            ),
+        )?;
+        let sshd = ["/usr/sbin/sshd", "/usr/bin/sshd"]
+            .into_iter()
+            .find(|name| Path::new(name).is_file())
+            .context("Install OpenSSH server for the isolated integration fixture")?;
+        let mut child = Command::new(sshd)
+            .args(["-D", "-e", "-f"])
+            .arg(&config)
+            .env("HOME", &self.home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(&log)?)
+            .process_group(0)
+            .spawn()?;
+        for _ in 0..100 {
+            if tokio::net::TcpStream::connect(("127.0.0.1", self.port))
+                .await
+                .is_ok()
+            {
+                self.server = Some(child);
+                return Ok(());
+            }
+            if child.try_wait()?.is_some() {
+                anyhow::bail!("Isolated sshd exited: {}", fs::read_to_string(&log)?);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        self.server = Some(child);
+        anyhow::bail!(
+            "Isolated sshd did not listen: {}",
+            fs::read_to_string(&log)?
+        )
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}

@@ -1,0 +1,199 @@
+#![forbid(unsafe_code)]
+
+mod server;
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    net::Ipv4Addr,
+    path::{Path, PathBuf},
+};
+use tokio::net::TcpListener;
+use vc_host::{Host, HostConfig};
+use vc_protocol::PROTOCOL_VERSION;
+
+#[derive(Parser)]
+#[command(version, about)]
+struct Args {
+    #[arg(long, default_value_t = 0)]
+    port: u16,
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
+    #[arg(long)]
+    root: Vec<PathBuf>,
+    #[arg(long)]
+    allow_origin: Vec<String>,
+    #[arg(long)]
+    token_file: Option<PathBuf>,
+    #[arg(long, conflicts_with = "token_file")]
+    token_stdin: bool,
+    #[arg(long)]
+    helper_binary: Option<PathBuf>,
+    #[arg(long)]
+    insecure_memory_secrets: bool,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|argument| argument == "permission-mcp" || argument == "--permission-mcp")
+    {
+        let endpoint = vc_agents::permission_mcp::endpoint_from_env()
+            .context("Missing permission bridge endpoint")?;
+        vc_agents::permission_mcp::run(endpoint).await?;
+        return Ok(());
+    }
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .init();
+    let args = Args::parse();
+    let data_dir = args.data_dir.map(Ok).unwrap_or_else(|| {
+        dirs::data_dir()
+            .map(|dir| dir.join("viscosity-code/daemon"))
+            .context("Platform data directory is unavailable")
+    })?;
+    let (stdin_hash, stdin_closed) = if args.token_stdin {
+        let (hash, closed) = read_stdin_token().await?;
+        (Some(hash), Some(closed))
+    } else {
+        (None, None)
+    };
+    let (token_hash, token_file) = match stdin_hash {
+        Some(hash) => (hash, None),
+        None => token(&data_dir, args.token_file)?,
+    };
+    let config = HostConfig {
+        launch_path: None,
+        data_dir,
+        allowed_roots: (!args.root.is_empty()).then_some(args.root),
+        host_version: env!("CARGO_PKG_VERSION").into(),
+        remote: vc_host::RemoteConfiguration {
+            binaries: args
+                .helper_binary
+                .map(|path| {
+                    (
+                        format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+                        path,
+                    )
+                })
+                .into_iter()
+                .collect(),
+            origins: args.allow_origin.clone(),
+        },
+    };
+    let host = if args.insecure_memory_secrets {
+        eprintln!(
+            "Warning: insecure process-memory credential storage is enabled for this daemon."
+        );
+        Host::new_with_memory_secrets(config)?
+    } else {
+        Host::new(config)?
+    };
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, args.port)).await?;
+    let signal = shutdown_signal()?;
+    let shutdown = async {
+        match stdin_closed {
+            Some(closed) => tokio::select! {
+                signal = signal => signal,
+                _ = closed => Ok(()),
+            },
+            None => signal.await,
+        }
+    };
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    writeln!(
+        stdout,
+        "{}",
+        json!({
+            "type": "listening", "port": listener.local_addr()?.port(),
+            "protocolVersion": PROTOCOL_VERSION, "tokenFile": token_file,
+        })
+    )?;
+    stdout.flush()?;
+    drop(stdout);
+    server::serve(listener, host, token_hash, args.allow_origin, shutdown).await?;
+    Ok(())
+}
+
+async fn read_stdin_token() -> Result<([u8; 32], tokio::sync::oneshot::Receiver<()>)> {
+    use std::io::{BufRead, Read};
+    let (key, hash) = tokio::sync::oneshot::channel();
+    let (ended, closed) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("viscosityd-stdin".into())
+        .spawn(move || {
+            let mut input = std::io::stdin().lock();
+            let mut line = String::new();
+            if input.by_ref().take(4097).read_line(&mut line).is_err() {
+                return;
+            }
+            let secret = vc_protocol::Secret::new(line);
+            let Some(value) = secret.expose().strip_suffix('\n') else {
+                return;
+            };
+            let value = value.strip_suffix('\r').unwrap_or(value);
+            if !(32..=4096).contains(&value.len()) {
+                return;
+            }
+            if key.send(Sha256::digest(value.as_bytes()).into()).is_err() {
+                return;
+            }
+            drop(secret);
+            let _ = std::io::copy(&mut input, &mut std::io::sink());
+            let _ = ended.send(());
+        })?;
+    Ok((
+        hash.await
+            .context("Expected a newline-terminated token on stdin (32–4096 bytes)")?,
+        closed,
+    ))
+}
+
+fn token(data_dir: &Path, path: Option<PathBuf>) -> Result<([u8; 32], Option<PathBuf>)> {
+    if let Ok(token) = std::env::var("VISCOSITYD_TOKEN")
+        && token.chars().count() >= 32
+    {
+        return Ok((Sha256::digest(token.as_bytes()).into(), None));
+    }
+    let path = path.unwrap_or_else(|| data_dir.join("daemon.token"));
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let token = hex::encode(rand::random::<[u8; 32]>());
+    use std::io::Write;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(token.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(&path).map_err(|error| error.error)?;
+    Ok((Sha256::digest(token.as_bytes()).into(), Some(path)))
+}
+
+fn shutdown_signal() -> Result<impl Future<Output = std::io::Result<()>>> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut terminate = signal(SignalKind::terminate())?;
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        Ok(async move {
+            tokio::select! {
+                _ = terminate.recv() => {},
+                _ = interrupt.recv() => {},
+            }
+            Ok(())
+        })
+    }
+    #[cfg(not(unix))]
+    Ok(tokio::signal::ctrl_c())
+}

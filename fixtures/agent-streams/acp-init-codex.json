@@ -1,0 +1,441 @@
+{
+  "initialize": {
+    "protocolVersion": 1,
+    "agentInfo": {
+      "name": "@agentclientprotocol/codex-acp",
+      "title": "Codex",
+      "version": "2.12.1"
+    },
+    "agentCapabilities": {
+      "loadSession": true,
+      "promptCapabilities": {
+        "embeddedContext": true,
+        "image": true
+      },
+      "sessionCapabilities": {
+        "resume": {},
+        "list": {},
+        "fork": {},
+        "options": {},
+        "title": {}
+      },
+      "mcpCapabilities": {
+        "http": true,
+        "sse": false
+      }
+    },
+    "authMethods": [
+      {
+        "id": "api-key",
+        "name": "API Key"
+      },
+      {
+        "id": "chat-gpt",
+        "name": "ChatGPT"
+      }
+    ]
+  },
+  "sessionNew": {
+    "models": {
+      "availableModels": [
+        {
+          "modelId": "gpt-6.2-sol[low]",
+          "name": "6.2 Sol (low)"
+        },
+        {
+          "modelId": "gpt-6.2-sol[medium]",
+          "name": "6.2 Sol (medium)"
+        },
+        {
+          "modelId": "gpt-6.2-sol[high]",
+          "name": "6.2 Sol (high)"
+        },
+        {
+          "modelId": "gpt-6.2-sol[xhigh]",
+          "name": "6.2 Sol (xhigh)"
+        },
+        {
+          "modelId": "gpt-6.2-sol[max]",
+          "name": "6.2 Sol (max)"
+        },
+        {
+          "modelId": "gpt-6.2-sol[ultra]",
+          "name": "6.2 Sol (ultra)"
+        },
+        {
+          "modelId": "gpt-6.2-astra[low]",
+          "name": "6.2 Astra (low)"
+        },
+        {
+          "modelId": "gpt-6.2-astra[medium]",
+          "name": "6.2 Astra (medium)"
+        },
+        {
+          "modelId": "gpt-6.2-astra[high]",
+          "name": "6.2 Astra (high)"
+        },
+        {
+          "modelId": "gpt-6.2-astra[xhigh]",
+          "name": "6.2 Astra (xhigh)"
+        },
+        {
+          "modelId": "gpt-6.2-astra[max]",
+          "name": "6.2 Astra (max)"
+        },
+        {
+          "modelId": "gpt-6.2-astra[ultra]",
+          "name": "6.2 Astra (ultra)"
+        },
+        {
+          "modelId": "gpt-6.1-terra[low]",
+          "name": "6.1 Terra (low)"
+        },
+        {
+          "modelId": "gpt-6.1-terra[medium]",
+          "name": "6.1 Terra (medium)"
+        },
+        {
+          "modelId": "gpt-6.1-terra[high]",
+          "name": "6.1 Terra (high)"
+        },
+        {
+          "modelId": "gpt-6.1-terra[xhigh]",
+          "name": "6.1 Terra (xhigh)"
+        },
+        {
+          "modelId": "gpt-6.1-terra[max]",
+          "name": "6.1 Terra (max)"
+        },
+        {
+          "modelId": "gpt-6.1-terra[ultra]",
+          "name": "6.1 Terra (ultra)"
+        },
+        {
+          "modelId": "gpt-6.1-sol[low]",
+          "name": "6.1 Sol (low)"
+        },
+        {
+          "modelId": "gpt-6.1-sol[medium]",
+          "name": "6.1 Sol (medium)"
+        },
+        {
+          "modelId": "gpt-6.1-sol[high]",
+          "name": "6.1 Sol (high)"
+        },
+        {
+          "modelId": "gpt-6.1-sol[xhigh]",
+          "name": "6.1 Sol (xhigh)"
+        },
+        {
+          "modelId": "gpt-6.1-sol[max]",
+          "name": "6.1 Sol (max)"
+        },
+        {
+          "modelId": "gpt-6.1-sol[ultra]",
+          "name": "6.1 Sol (ultra)"
+        },
+        {
+          "modelId": "gpt-6-astra[low]",
+          "name": "6 Astra (low)"
+        },
+        {
+          "modelId": "gpt-6-astra[medium]",
+          "name": "6 Astra (medium)"
+        },
+        {
+          "modelId": "gpt-6-astra[high]",
+          "name": "6 Astra (high)"
+        },
+        {
+          "modelId": "gpt-6-astra[xhigh]",
+          "name": "6 Astra (xhigh)"
+        },
+        {
+          "modelId": "gpt-6-astra[max]",
+          "name": "6 Astra (max)"
+        },
+        {
+          "modelId": "gpt-6-astra[ultra]",
+          "name": "6 Astra (ultra)"
+        },
+        {
+          "modelId": "gpt-6-sol[low]",
+          "name": "6 Sol (low)"
+        },
+        {
+          "modelId": "gpt-6-sol[medium]",
+          "name": "6 Sol (medium)"
+        },
+        {
+          "modelId": "gpt-6-sol[high]",
+          "name": "6 Sol (high)"
+        },
+        {
+          "modelId": "gpt-6-sol[xhigh]",
+          "name": "6 Sol (xhigh)"
+        },
+        {
+          "modelId": "gpt-6-sol[max]",
+          "name": "6 Sol (max)"
+        },
+        {
+          "modelId": "gpt-6-sol[ultra]",
+          "name": "6 Sol (ultra)"
+        },
+        {
+          "modelId": "gpt-6-luna[low]",
+          "name": "6 Luna (low)"
+        },
+        {
+          "modelId": "gpt-6-luna[medium]",
+          "name": "6 Luna (medium)"
+        },
+        {
+          "modelId": "gpt-6-luna[high]",
+          "name": "6 Luna (high)"
+        },
+        {
+          "modelId": "gpt-6-luna[xhigh]",
+          "name": "6 Luna (xhigh)"
+        },
+        {
+          "modelId": "gpt-6-luna[max]",
+          "name": "6 Luna (max)"
+        },
+        {
+          "modelId": "gpt-5.6-sol[low]",
+          "name": "5.6 Sol (low)"
+        },
+        {
+          "modelId": "gpt-5.6-sol[medium]",
+          "name": "5.6 Sol (medium)"
+        },
+        {
+          "modelId": "gpt-5.6-sol[high]",
+          "name": "5.6 Sol (high)"
+        },
+        {
+          "modelId": "gpt-5.6-sol[xhigh]",
+          "name": "5.6 Sol (xhigh)"
+        },
+        {
+          "modelId": "gpt-5.6-sol[max]",
+          "name": "5.6 Sol (max)"
+        },
+        {
+          "modelId": "gpt-5.6-sol[ultra]",
+          "name": "5.6 Sol (ultra)"
+        },
+        {
+          "modelId": "gpt-5.6-terra[low]",
+          "name": "5.6 Terra (low)"
+        },
+        {
+          "modelId": "gpt-5.6-terra[medium]",
+          "name": "5.6 Terra (medium)"
+        },
+        {
+          "modelId": "gpt-5.6-terra[high]",
+          "name": "5.6 Terra (high)"
+        },
+        {
+          "modelId": "gpt-5.6-terra[xhigh]",
+          "name": "5.6 Terra (xhigh)"
+        },
+        {
+          "modelId": "gpt-5.6-terra[max]",
+          "name": "5.6 Terra (max)"
+        },
+        {
+          "modelId": "gpt-5.6-terra[ultra]",
+          "name": "5.6 Terra (ultra)"
+        },
+        {
+          "modelId": "gpt-5.6-luna[low]",
+          "name": "5.6 Luna (low)"
+        },
+        {
+          "modelId": "gpt-5.6-luna[medium]",
+          "name": "5.6 Luna (medium)"
+        },
+        {
+          "modelId": "gpt-5.6-luna[high]",
+          "name": "5.6 Luna (high)"
+        },
+        {
+          "modelId": "gpt-5.6-luna[xhigh]",
+          "name": "5.6 Luna (xhigh)"
+        },
+        {
+          "modelId": "gpt-5.6-luna[max]",
+          "name": "5.6 Luna (max)"
+        }
+      ],
+      "currentModelId": "gpt-6.2-sol[low]"
+    },
+    "modes": {
+      "availableModes": [
+        {
+          "id": "read-only",
+          "name": "Read-only"
+        },
+        {
+          "id": "workspace-write",
+          "name": "Workspace access"
+        },
+        {
+          "id": "agent",
+          "name": "Auto review"
+        },
+        {
+          "id": "agent-full-access",
+          "name": "Full access"
+        }
+      ],
+      "currentModeId": "agent"
+    },
+    "configOptions": [
+      {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "gpt-6.2-sol",
+        "options": [
+          {
+            "value": "gpt-6.2-sol",
+            "name": "6.2 Sol"
+          },
+          {
+            "value": "gpt-6.2-astra",
+            "name": "6.2 Astra"
+          },
+          {
+            "value": "gpt-6.1-terra",
+            "name": "6.1 Terra"
+          },
+          {
+            "value": "gpt-6.1-sol",
+            "name": "6.1 Sol"
+          },
+          {
+            "value": "gpt-6-astra",
+            "name": "6 Astra"
+          },
+          {
+            "value": "gpt-6-sol",
+            "name": "6 Sol"
+          },
+          {
+            "value": "gpt-6-luna",
+            "name": "6 Luna"
+          },
+          {
+            "value": "gpt-5.6-sol",
+            "name": "5.6 Sol"
+          },
+          {
+            "value": "gpt-5.6-terra",
+            "name": "5.6 Terra"
+          },
+          {
+            "value": "gpt-5.6-luna",
+            "name": "5.6 Luna"
+          }
+        ]
+      },
+      {
+        "id": "reasoning_effort",
+        "name": "Reasoning effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "low",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Xhigh"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          },
+          {
+            "value": "ultra",
+            "name": "Ultra"
+          }
+        ]
+      },
+      {
+        "id": "fast-mode",
+        "name": "Fast mode",
+        "category": "speed",
+        "type": "select",
+        "currentValue": "off",
+        "options": [
+          {
+            "value": "off",
+            "name": "Off"
+          },
+          {
+            "value": "on",
+            "name": "On"
+          }
+        ]
+      },
+      {
+        "id": "mode",
+        "name": "Mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "agent",
+        "options": [
+          {
+            "value": "read-only",
+            "name": "Read-only"
+          },
+          {
+            "value": "workspace-write",
+            "name": "Workspace access"
+          },
+          {
+            "value": "agent",
+            "name": "Auto review"
+          },
+          {
+            "value": "agent-full-access",
+            "name": "Full access"
+          }
+        ]
+      },
+      {
+        "id": "collaboration_mode",
+        "name": "Collaboration mode",
+        "category": "collaboration_mode",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default"
+          },
+          {
+            "value": "plan",
+            "name": "Plan"
+          }
+        ]
+      }
+    ]
+  }
+}

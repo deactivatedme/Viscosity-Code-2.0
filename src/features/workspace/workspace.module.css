@@ -1,0 +1,90 @@
+.welcome {
+  width: min(100%, calc(var(--vc-space-8) * 13));
+  padding: var(--vc-space-8);
+}
+.welcome h1 {
+  font-size: var(--vc-text-xl);
+  font-weight: var(--vc-weight-semibold);
+}
+.description {
+  color: var(--vc-fg-2);
+  margin: var(--vc-space-3) 0 var(--vc-space-6);
+}
+.welcome kbd {
+  font: var(--vc-text-xs) var(--vc-font-mono);
+  opacity: 0.75;
+  padding-inline-start: var(--vc-space-2);
+}
+.recent {
+  margin-block-start: var(--vc-space-8);
+  color: var(--vc-fg-2);
+}
+.recent h2 {
+  font-size: var(--vc-text-xs);
+  text-transform: uppercase;
+  letter-spacing: var(--vc-label-tracking);
+  font-weight: var(--vc-weight-medium);
+  margin-block-end: var(--vc-space-4);
+}
+.recent ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.recentItem {
+  display: flex;
+  align-items: center;
+  border-bottom: var(--vc-border);
+  min-width: 0;
+}
+.recentButton,
+.missing {
+  display: grid;
+  flex: 1;
+  gap: var(--vc-space-1);
+  min-width: 0;
+  padding: var(--vc-space-3) var(--vc-space-2);
+  text-align: start;
+  color: var(--vc-fg-1);
+  background: transparent;
+  border: 0;
+}
+.recentButton:hover {
+  color: var(--vc-fg-0);
+  background: var(--vc-bg-3);
+}
+.recentItem code {
+  color: var(--vc-fg-2);
+  font: var(--vc-text-xs) var(--vc-font-mono);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.missing {
+  color: var(--vc-fg-3);
+}
+.missingLabel {
+  margin-inline-start: var(--vc-space-4);
+  font-size: var(--vc-text-xs);
+}
+.folderForm {
+  display: grid;
+  gap: var(--vc-space-4);
+}
+.folderForm label {
+  font-weight: var(--vc-weight-medium);
+}
+.dialogFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--vc-space-3);
+}
+.error {
+  color: var(--vc-err);
+  overflow-wrap: anywhere;
+}
+
+.welcome[data-chat="true"] { text-align: center; }
+.welcome[data-chat="true"] .recent { text-align: start; }
+.welcome[data-chat="true"] .recentItem { background: var(--vc-bg-1); border: var(--vc-border); border-radius: var(--vc-radius-2); margin-block: var(--vc-space-2); }
+.welcome[data-chat="true"] h1 { font: 500 32px/1.12 var(--vc-font-display); }

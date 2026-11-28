@@ -1,0 +1,67 @@
+.form {
+  display: grid;
+  gap: var(--vc-space-3);
+  padding: var(--vc-space-4);
+  min-width: min(450px, 80vw);
+}
+.form h2,
+.section h2 {
+  font-weight: var(--vc-weight-semibold);
+}
+.form textarea {
+  width: 100%;
+  background: var(--vc-bg-2);
+  color: var(--vc-fg-0);
+  border: var(--vc-border);
+  padding: var(--vc-space-2);
+  font: var(--vc-text-sm) var(--vc-font-mono);
+  resize: vertical;
+}
+.actions,
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--vc-space-2);
+}
+.swatches i {
+  width: var(--vc-space-5);
+  height: var(--vc-space-5);
+  border: var(--vc-border);
+}
+.section,
+.review,
+.roles {
+  display: grid;
+  gap: var(--vc-space-3);
+}
+.section {
+  margin-top: var(--vc-space-5);
+  padding: var(--vc-space-4);
+  border: var(--vc-border);
+}
+.review {
+  max-height: 56vh;
+  overflow: auto;
+}
+.review section {
+  border: var(--vc-border);
+  padding: var(--vc-space-3);
+}
+.review label,
+.section label {
+  display: flex;
+  gap: var(--vc-space-2);
+  align-items: center;
+}
+.review pre {
+  white-space: pre-wrap;
+  background: var(--vc-bg-2);
+  padding: var(--vc-space-2);
+}
+.error {
+  color: var(--vc-err);
+}
+.notice {
+  color: var(--vc-warn);
+}

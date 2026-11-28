@@ -1,0 +1,192 @@
+use crate::{HelloResult, Secret};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+macro_rules! dto {
+    ($(#[$extra:meta])* $name:ident { $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)? }) => {
+        $(#[$extra])*
+        #[derive(Clone, Debug, Serialize, Deserialize, TS)]
+        #[serde(rename_all = "camelCase")]
+        #[ts(export)]
+        pub struct $name { $($(#[$attr])* pub $field: $ty,)* }
+    };
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SshAuth {
+    Key,
+    Agent,
+    Password,
+}
+
+dto!(ServerOptions {
+    name: String, host: String, port: u16, username: String, auth_method: SshAuth,
+    key_path: Option<String>, jump_server_id: Option<String>, default_dir: Option<String>,
+    connect_timeout_secs: u16, keepalive_secs: u16, auto_reconnect: bool,
+});
+dto!(ServerProfile {
+    id: String,
+    options: ServerOptions,
+    created_at: String,
+    updated_at: String
+});
+dto!(ServerId { server_id: String });
+dto!(ServerUpdate {
+    server_id: String,
+    options: ServerOptions
+});
+dto!(ServerLog {
+    ts: String,
+    level: String,
+    message: String
+});
+dto!(AcceptHostKey {
+    fingerprint_sha256: String,
+    remember: bool
+});
+#[derive(Clone, Debug, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ServerConnect {
+    pub server_id: String,
+    #[ts(type = "string", optional)]
+    pub passphrase: Option<Secret>,
+    #[ts(type = "string", optional)]
+    pub password: Option<Secret>,
+    #[ts(optional)]
+    pub accept_host_key: Option<AcceptHostKey>,
+    #[ts(type = "string", optional)]
+    pub jump_passphrase: Option<Secret>,
+    #[ts(type = "string", optional)]
+    pub jump_password: Option<Secret>,
+    #[ts(optional)]
+    pub accept_jump_host_key: Option<AcceptHostKey>,
+}
+dto!(ServerForgetKey {
+    host: String,
+    port: u16,
+    confirm: bool
+});
+dto!(ConnectionId {
+    connection_id: String
+});
+dto!(ServerState {
+    connection_id: String, server_id: String, state: String, reason: Option<String>,
+    diagnostic: Option<SshDiagnostic>,
+});
+dto!(SshDiagnostic {
+    kind: String,
+    summary: String,
+    detail: String,
+    suggestion: String,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    extra: HostKeyDetails,
+});
+dto!(#[derive(Default)] HostKeyDetails {
+    #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional)] key_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional)] fingerprint_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional)] fingerprint_presented: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional)] fingerprints_known: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional)] source_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional)] line: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional)] hop: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional)] managed: Option<bool>,
+});
+dto!(ServerFacts {
+    read_at: String, os: Option<String>, arch: Option<String>, distribution: Option<String>,
+    hostname: Option<String>, cpu_count: Option<u32>, load: Option<String>,
+    #[ts(type = "number | null")] memory_total_kib: Option<u64>,
+    #[ts(type = "number | null")] memory_available_kib: Option<u64>,
+    #[ts(type = "number | null")] disk_total_kib: Option<u64>,
+    #[ts(type = "number | null")] disk_available_kib: Option<u64>,
+    git: Option<bool>, rg: Option<bool>, claude: Option<bool>, codex: Option<bool>,
+});
+dto!(ServerConnected {
+    connection_id: String,
+    facts: ServerFacts
+});
+dto!(RemoteTerminalSpawn {
+    connection_id: String, #[ts(optional)] directory: Option<String>, cols: u16, rows: u16,
+});
+dto!(RemoteTerminalId {
+    connection_id: String,
+    terminal_id: String
+});
+dto!(RemoteTerminalWrite {
+    connection_id: String,
+    terminal_id: String,
+    data: String
+});
+dto!(RemoteTerminalResize {
+    connection_id: String,
+    terminal_id: String,
+    cols: u16,
+    rows: u16
+});
+dto!(RemoteTerminalData {
+    terminal_id: String,
+    #[ts(type = "number")]
+    offset: u64,
+    data_base64: String,
+});
+dto!(RemoteTerminalScrollback {
+    data_base64: String,
+    #[ts(type = "number")]
+    offset: u64,
+    #[ts(type = "number")]
+    next_offset: u64,
+});
+dto!(RemoteTerminalExit { terminal_id: String, exit_code: Option<u32>, reason: Option<String> });
+dto!(TunnelAdd {
+    connection_id: String, local_port: u16, remote_host: String, remote_port: u16,
+    #[ts(optional)] label: Option<String>,
+});
+dto!(TunnelId { tunnel_id: String });
+dto!(TunnelStatus {
+    tunnel_id: String, connection_id: String, local_port: u16, remote_host: String,
+    remote_port: u16, label: Option<String>, state: String, reason: Option<String>,
+    #[ts(type = "number")] connections: u64,
+    #[ts(type = "number")] bytes_sent: u64,
+    #[ts(type = "number")] bytes_received: u64,
+});
+dto!(HelperStatus {
+    installed: bool, installed_version: Option<String>, path: String, running: bool,
+    compatible: Option<bool>, binary_name: Option<String>,
+    #[ts(type = "number | null")] binary_size: Option<u64>,
+});
+dto!(HelperInstalled {
+    status: HelperStatus,
+    hash_verified: bool
+});
+dto!(HelperUninstall {
+    connection_id: String,
+    confirm: bool
+});
+dto!(HelperRemoved { removed: Vec<String> });
+dto!(ServerAttach { connection_id: String, #[ts(optional)] directory: Option<String> });
+
+/// Only the authenticated attach RPC may serialize this ephemeral credential.
+#[derive(Clone, Debug, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ServerAttached {
+    pub url: String,
+    #[ts(type = "string")]
+    pub token: Secret,
+    pub hello: HelloResult,
+    pub directory: String,
+}
+impl Serialize for ServerAttached {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut result = serializer.serialize_struct("ServerAttached", 4)?;
+        result.serialize_field("url", &self.url)?;
+        result.serialize_field("token", self.token.expose())?;
+        result.serialize_field("hello", &self.hello)?;
+        result.serialize_field("directory", &self.directory)?;
+        result.end()
+    }
+}

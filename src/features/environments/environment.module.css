@@ -1,0 +1,31 @@
+.section,
+.form {
+  display: grid;
+  gap: var(--vc-space-4);
+}
+.form {
+  border: var(--vc-border);
+  background: var(--vc-bg-1);
+  padding: var(--vc-space-4);
+  border-radius: var(--vc-radius-2);
+}
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--vc-space-2);
+}
+.row strong {
+  flex: 1;
+}
+.form label {
+  display: grid;
+  gap: var(--vc-space-2);
+}
+.form h2 {
+  font-size: var(--vc-text-md);
+  margin: 0;
+}
+.error {
+  color: var(--vc-err);
+}

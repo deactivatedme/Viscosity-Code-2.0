@@ -1,0 +1,384 @@
+import { chatGroup, chatGroups } from "../chat/model";
+import { useAction } from "../../shell/useAction";
+import type { AgentAdapterInfo } from "../../protocol/generated/AgentAdapterInfo";
+import { Ellipsis, RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Button,
+  IconButton,
+  TextInput,
+} from "../../design/primitives/controls";
+import { showMenu } from "../../design/primitives/Menu";
+import type { AgentSession } from "../../protocol/generated/AgentSession";
+import { registerCommand, runCommand } from "../../shell/commands";
+import { showError } from "../../shell/toasts";
+import { useText } from "../voice/strings";
+import { Switch } from "../../design/primitives/settingsControls";
+import { missionStore } from "../missions/MissionUI";
+import { agentStore } from "./AgentUI";
+import type { AgentUI } from "./AgentUI";
+import styles from "./agents.module.css";
+
+function relative(timestamp: string) {
+  const minutes = Math.max(
+    0,
+    Math.floor((Date.now() - Date.parse(timestamp)) / 60_000),
+  );
+  return minutes < 1
+    ? "just now"
+    : minutes < 60
+      ? `${minutes}m ago`
+      : minutes < 1440
+        ? `${Math.floor(minutes / 60)}h ago`
+        : `${Math.floor(minutes / 1440)}d ago`;
+}
+
+export function AgentSidebar({
+  ui,
+  chat = false,
+}: {
+  ui: AgentUI;
+  chat?: boolean;
+}) {
+  const { adapters, sessions, selected, probing, query } = agentStore();
+  const [showMissionSessions, setShowMissionSessions] = useState(false);
+  const [showArenaSessions, setShowArenaSessions] = useState(false);
+  const missions = missionStore((state) => state.missions);
+  const [search, setSearch] = useState(query);
+  const [editing, setEditing] = useState<string>();
+  const target = useRef<AgentSession | undefined>(undefined);
+  const newChat = useText("agents.newChat");
+  useEffect(() => {
+    const timer = setTimeout(() => void ui.list(search).catch(showError), 250);
+    return () => clearTimeout(timer);
+  }, [ui, search]);
+  useEffect(() => {
+    const commands = [
+      registerCommand({
+        id: "agents.toggleMissionSessions",
+        title: "Show mission sessions",
+        category: "Agents",
+        hidden: true,
+        run: () => setShowMissionSessions((shown) => !shown),
+      }),
+      registerCommand({
+        id: "agents.refresh",
+        title: "Refresh Adapters",
+        category: "Agents",
+        run: () => ui.refresh().catch(showError),
+      }),
+      registerCommand({
+        id: "agents.renameSelected",
+        title: "Rename",
+        category: "Agents",
+        hidden: true,
+        run: () => setEditing(target.current?.id),
+      }),
+      ...(["markdown", "json"] as const).map((format) =>
+        registerCommand({
+          id: `agents.export.${format}`,
+          title:
+            format === "markdown" ? "Export as Markdown" : "Export as JSON",
+          category: "Agents",
+          hidden: true,
+          async run() {
+            if (target.current)
+              await ui.export(target.current, format).catch(showError);
+          },
+        }),
+      ),
+      registerCommand({
+        id: "agents.deleteSelected",
+        title: "Delete",
+        category: "Agents",
+        hidden: true,
+        async run() {
+          if (target.current) await ui.remove(target.current).catch(showError);
+        },
+      }),
+    ];
+    return () => commands.forEach((stop) => stop());
+  }, [ui]);
+
+  const adapterPanel = (
+    <>
+      <header>
+        <h2>Agents</h2>
+        <IconButton
+          size="sm"
+          label="Refresh adapters"
+          onClick={() => void runCommand("agents.refresh")}
+        >
+          <RefreshCw size={14} />
+        </IconButton>
+      </header>
+      <div className={styles.adapters}>
+        {probing && !adapters.length && <p>Checking installed agents…</p>}
+        {adapters
+          .filter(({ descriptor }) => descriptor.kind !== "http-api")
+          .map(({ descriptor, status }) => (
+            <section
+              className={styles.adapter}
+              key={descriptor.id}
+              aria-label={descriptor.name}
+            >
+              <div className={styles.adapterName}>
+                {descriptor.name}
+                <span>{descriptor.kind === "acp" ? "ACP" : "native CLI"}</span>
+              </div>
+              <div>
+                {status.installed
+                  ? (status.version ?? "Version unavailable")
+                  : descriptor.npmPackage
+                    ? "Adapter not installed"
+                    : "Not installed"}
+              </div>
+              <div>
+                {status.auth.state === "authenticated"
+                  ? `Signed in${status.auth.plan ? " · " + status.auth.plan : ""}`
+                  : status.auth.state === "unauthenticated"
+                    ? "Not signed in"
+                    : "Unknown"}
+              </div>
+              {descriptor.note && <div>{descriptor.note}</div>}
+              {!status.installed && descriptor.npmPackage && (
+                <InstallAdapter ui={ui} item={{ descriptor, status }} />
+              )}
+              {status.problems.map((problem) => (
+                <div key={problem}>{problem}</div>
+              ))}
+              {status.installed &&
+                status.auth.state !== "authenticated" &&
+                (descriptor.kind !== "acp" ||
+                  (["cursor-acp", "devin-acp"].includes(descriptor.id) &&
+                    status.auth.state === "unauthenticated")) && (
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      void ui.signIn({ descriptor, status }).catch(showError)
+                    }
+                  >
+                    Sign In in Terminal
+                  </Button>
+                )}
+            </section>
+          ))}
+      </div>
+    </>
+  );
+  function sessionMenu(
+    session: AgentSession,
+    position: Parameters<typeof showMenu>[0],
+  ) {
+    target.current = session;
+    showMenu(position, [
+      { command: "agents.renameSelected" },
+      { command: "agents.export.markdown" },
+      { command: "agents.export.json" },
+      { separator: true },
+      { command: "agents.deleteSelected" },
+    ]);
+  }
+  const visibleSessions = sessions.filter(
+    (session) =>
+      (showMissionSessions || !session.missionId) &&
+      (showArenaSessions || !session.arenaId),
+  );
+  return (
+    <section
+      className={styles.sidebar}
+      aria-label="Agents view"
+      data-chat={chat}
+    >
+      {chat ? (
+        <header>
+          <h2>Chats</h2>
+          <IconButton
+            label="Chat options"
+            size="sm"
+            onClick={(event) =>
+              showMenu({ anchor: event.currentTarget }, [
+                { command: "timeline.open", label: "Agent Timeline" },
+                { command: "arena.new" },
+                { command: "arena.scoreboard" },
+                { separator: true },
+                {
+                  command: "agents.toggleMissionSessions",
+                  checked: showMissionSessions,
+                },
+              ])
+            }
+          >
+            <Ellipsis size={16} />
+          </IconButton>
+        </header>
+      ) : (
+        <>
+          <Button size="sm" onClick={() => void runCommand("timeline.open")}>
+            Agent Timeline
+          </Button>
+          <Button size="sm" onClick={() => void runCommand("arena.new")}>
+            Compare Agents…
+          </Button>
+          <Button size="sm" onClick={() => void runCommand("arena.scoreboard")}>
+            Arena Scoreboard
+          </Button>
+        </>
+      )}
+      {!chat && adapterPanel}
+      {!chat && (
+        <header>
+          <h2>Sessions</h2>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => void runCommand("agents.newChat")}
+          >
+            {newChat}
+          </Button>
+        </header>
+      )}
+      <div className={styles.search}>
+        <TextInput
+          aria-label="Search sessions"
+          placeholder="Search sessions"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+      </div>
+      {!chat && (
+        <div className={styles.search}>
+          Show mission sessions{" "}
+          <Switch
+            label="Show mission sessions"
+            checked={showMissionSessions}
+            onChange={setShowMissionSessions}
+          />
+        </div>
+      )}
+      {sessions.some((session) => session.arenaId) && (
+        <div className={styles.search}>
+          Show Arena sessions{" "}
+          <Switch
+            label="Show Arena sessions"
+            checked={showArenaSessions}
+            onChange={setShowArenaSessions}
+          />
+        </div>
+      )}
+      <div className={styles.sessionList}>
+        {(chat
+          ? chatGroups.flatMap((group) => {
+              const items = visibleSessions.filter(
+                (session) => chatGroup(session.updatedAt) === group,
+              );
+              return items.length ? [group, ...items] : [];
+            })
+          : visibleSessions
+        ).map((session) => {
+          if (typeof session === "string")
+            return (
+              <h3 key={session} className={styles.sessionGroup}>
+                {session}
+              </h3>
+            );
+          const mission = missions.find((m) => m.id === session.missionId);
+          const label =
+            adapters.find(
+              ({ descriptor }) => descriptor.id === session.adapterId,
+            )?.descriptor.name ??
+            (session.adapterId.startsWith("api:")
+              ? "API account unavailable"
+              : session.adapterId);
+          return editing === session.id ? (
+            <form
+              key={session.id}
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                void ui
+                  .update({
+                    sessionId: session.id,
+                    title: String(form.get("title")),
+                  })
+                  .then(() => setEditing(undefined))
+                  .catch(showError);
+              }}
+            >
+              <TextInput
+                name="title"
+                aria-label="Rename session"
+                defaultValue={session.title}
+                autoFocus
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setEditing(undefined);
+                }}
+              />
+            </form>
+          ) : (
+            <div key={session.id} className={styles.sessionRow}>
+              <button
+                type="button"
+                key={session.id}
+                className={styles.session}
+                aria-pressed={selected?.id === session.id}
+                onClick={() => void ui.select(session.id).catch(showError)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.currentTarget.focus();
+                  sessionMenu(session, { x: event.clientX, y: event.clientY });
+                }}
+              >
+                <span className={styles.sessionTitle}>{session.title}</span>
+                {session.status !== "idle" && (
+                  <span
+                    className={styles.dot}
+                    data-status={session.status}
+                    aria-label={session.status}
+                  />
+                )}
+                {!chat && (
+                  <small>
+                    {label} · {relative(session.updatedAt)}
+                    {mission && ` · ${mission.title}`}
+                  </small>
+                )}
+              </button>
+              {chat && (
+                <IconButton
+                  label={`Options for ${session.title}`}
+                  className={styles.rowMenu}
+                  onClick={(event) =>
+                    sessionMenu(session, { anchor: event.currentTarget })
+                  }
+                >
+                  <Ellipsis size={14} />
+                </IconButton>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {chat && (
+        <details className={styles.adaptersDisclosure}>
+          <summary>Agents</summary>
+          {adapterPanel}
+        </details>
+      )}
+    </section>
+  );
+}
+
+function InstallAdapter({ ui, item }: { ui: AgentUI; item: AgentAdapterInfo }) {
+  const install = useAction(
+    `agents.install.${item.descriptor.id}`,
+    "Install in Terminal",
+    "Agents",
+    () => ui.installAdapter(item),
+  );
+  return (
+    <Button size="sm" onClick={install}>
+      Install in Terminal
+    </Button>
+  );
+}

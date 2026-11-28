@@ -1,0 +1,157 @@
+import { create } from "zustand";
+import type { HostConnection } from "../../host/connection";
+import type { RemoteTerminalId } from "../../protocol/generated/RemoteTerminalId";
+import type { RemoteTerminalData } from "../../protocol/generated/RemoteTerminalData";
+import type { RemoteTerminalExit } from "../../protocol/generated/RemoteTerminalExit";
+import { showError } from "../../shell/toasts";
+import { decodeBytes, dedupeChunk } from "../terminal/output";
+
+type Item = RemoteTerminalId & { label: string };
+type View = { focus(): void; write(data: string | Uint8Array): void };
+export const remoteTerminalStore = create<{ tabs: Item[]; active?: string }>(
+  () => ({ tabs: [] }),
+);
+
+export class RemoteTerminals {
+  private readonly states = new Map<
+    string,
+    { view: View; next: number; queue: RemoteTerminalData[] | null }
+  >();
+  private readonly exits = new Map<string, RemoteTerminalExit>();
+  private readonly stops: (() => void)[];
+
+  constructor(private readonly host: HostConnection) {
+    this.stops = [
+      host.on("servers.terminal.data", (event) => this.data(event)),
+      host.on("servers.terminal.exit", (event) => {
+        this.exits.set(event.terminalId, event);
+        this.exit(event.terminalId);
+      }),
+    ];
+  }
+  dispose() {
+    this.stops.forEach((stop) => stop());
+  }
+
+  async open(connectionId: string, label: string, directory?: string) {
+    const terminal = await this.host.call("servers.terminal.spawn", {
+      connectionId,
+      directory,
+      cols: 80,
+      rows: 24,
+    });
+    remoteTerminalStore.setState(({ tabs }) => ({
+      tabs: [...tabs, { ...terminal, label }],
+      active: terminal.terminalId,
+    }));
+  }
+  private item(id: string) {
+    return remoteTerminalStore
+      .getState()
+      .tabs.find(({ terminalId }) => terminalId === id);
+  }
+  async close(id: string) {
+    const item = this.item(id);
+    if (!item) return;
+    if (!this.exits.has(id))
+      await this.host.call("servers.terminal.close", {
+        connectionId: item.connectionId,
+        terminalId: id,
+      });
+    remoteTerminalStore.setState(({ tabs, active }) => {
+      const next = tabs.filter(({ terminalId }) => terminalId !== id);
+      return {
+        tabs: next,
+        active: active === id ? next.at(-1)?.terminalId : active,
+      };
+    });
+    this.exits.delete(id);
+  }
+  activate(_tab: string, id: string, focus: boolean) {
+    remoteTerminalStore.setState({ active: id });
+    if (focus) this.states.get(id)?.view.focus();
+  }
+  bind(id: string, view: View) {
+    const state = { view, next: 0, queue: [] as RemoteTerminalData[] | null };
+    const item = this.item(id);
+    this.states.set(id, state);
+    if (item)
+      void this.host
+        .call("servers.terminal.attach", {
+          connectionId: item.connectionId,
+          terminalId: id,
+        })
+        .then((history) => {
+          if (this.states.get(id) !== state) return;
+          view.write(decodeBytes(history.dataBase64));
+          state.next = history.nextOffset;
+        })
+        .catch((error: unknown) => {
+          if (!this.exits.has(id)) showError(error);
+        })
+        .finally(() => {
+          if (this.states.get(id) !== state) return;
+          const queue = state.queue ?? [];
+          state.queue = null;
+          queue.forEach((event) => this.data(event));
+          this.exit(id);
+        });
+    requestAnimationFrame(() => {
+      if (remoteTerminalStore.getState().active === id) view.focus();
+    });
+    return () => {
+      if (this.states.get(id) === state) this.states.delete(id);
+    };
+  }
+  private data(event: RemoteTerminalData) {
+    const state = this.states.get(event.terminalId);
+    if (!state) return;
+    if (state.queue) {
+      state.queue.push(event);
+      return;
+    }
+    const bytes = dedupeChunk(
+      state.next,
+      event.offset,
+      decodeBytes(event.dataBase64),
+    );
+    if (bytes) {
+      state.next = bytes.nextOffset;
+      state.view.write(bytes.bytes);
+    }
+  }
+  private exit(id: string) {
+    const exit = this.exits.get(id);
+    const state = this.states.get(id);
+    if (!exit || !state || state.queue) return;
+    state.view.write(
+      exit.reason
+        ? `\r\n[${exit.reason}]\r\n`
+        : `\r\n[process exited${exit.exitCode === null ? "" : ` with code ${exit.exitCode}`}]\r\n`,
+    );
+  }
+  write(id: string, data: string) {
+    const item = this.item(id);
+    if (item && !this.exits.has(id))
+      void this.host
+        .call("servers.terminal.write", {
+          connectionId: item.connectionId,
+          terminalId: id,
+          data,
+        })
+        .catch(showError);
+  }
+  async resize(id: string, cols: number, rows: number) {
+    const item = this.item(id);
+    if (item && !this.exits.has(id))
+      await this.host
+        .call("servers.terminal.resize", {
+          connectionId: item.connectionId,
+          terminalId: id,
+          cols,
+          rows,
+        })
+        .catch(showError);
+  }
+  title() {}
+}
