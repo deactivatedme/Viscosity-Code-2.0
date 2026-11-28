@@ -136,8 +136,8 @@ Status of this set:
 | Item | State | Verified by |
 | --- | --- | --- |
 | Linux packages | Done: `.deb` (15.1 MB) and AppImage (93.4 MB) built by `npm run dist` | `dpkg-deb` inspection; desktop acceptance test and smoke test run against the binary extracted from the `.deb` |
-| Windows (NSIS, MSI) and macOS (DMG) installers | Configured, **not built or run** | `.github/workflows/release.yml` parses and passes `actionlint`; it has never executed. Windows-specific code (ConPTY, shell detection, Credential Manager, notifications) is untested |
-| CI workflow | Configured, not run | as above |
+| Windows (NSIS, MSI) and macOS (DMG) installers | Built on GitHub-hosted runners (2026-11-28, from commit `5270566`); **never launched by anyone** | `Build installers` workflow green on windows-latest, macos-latest, ubuntu-22.04. There are no UI tests on Windows or macOS: the window, WebView2, notifications, and Credential Manager are unproven until someone runs the app. Unsigned |
+| CI workflow | Running on every push; green on Linux and Windows | Linux: full check and browser tests. Windows: `cargo test --workspace` (ConPTY terminal, path policy, worktree matching, npm shim launching pass on a real Windows runner), type check, unit tests. Five rounds were needed; the first hosted runs exposed a case-only file-name collision, a ConPTY exit deadlock, text-based worktree path matching, an event-queue overflow under search bursts, and unordered terminal input, all fixed |
 | Migrations | Done | A pre-upgrade test per schema step (v1→v7 as they were added); a database newer than the binary is refused |
 | Crash/restart recovery | Done for editor buffers, agent sessions, missions | Recovery tests; restart race fixed (30/30 loop) |
 | Dependency audit | Done 2026-11-28 | `npm audit`: 0 vulnerabilities. `cargo audit`: 0 vulnerabilities; 9 warnings (unmaintained/unsound crates pulled in by the GTK stack and others), no compatible fix available |
