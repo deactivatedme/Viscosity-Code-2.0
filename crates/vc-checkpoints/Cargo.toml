@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+vc-platform.workspace = true
 vc-protocol.workspace = true
 vc-git.workspace = true
 vc-fs.workspace = true

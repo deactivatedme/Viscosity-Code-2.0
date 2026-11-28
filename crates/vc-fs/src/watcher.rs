@@ -57,6 +57,7 @@ impl Watcher {
                         _ => continue,
                     };
                     for path in &event.paths {
+                        let path = vc_platform::native_path(path);
                         if let Ok(relative) = path.strip_prefix(&root)
                             && !ignored(relative)
                             && let Some(path) = path.to_str()

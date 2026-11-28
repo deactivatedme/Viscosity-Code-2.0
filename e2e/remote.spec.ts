@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { workspaceTest } from "./workspace-fixture";
+import { unavailableSshFixture } from "./tools";
 import { highPort, PrivateSshd } from "./sshdFixture";
 
 const test = workspaceTest(
@@ -13,10 +14,8 @@ const test = workspaceTest(
   false,
   { flags: ["--helper-binary", resolve("target/release/viscosityd")] },
 );
-test.skip(
-  process.platform !== "linux" || process.arch !== "x64",
-  "The private sshd fixture runs on Linux x86_64",
-);
+const missingSsh = unavailableSshFixture();
+test.skip(!!missingSsh, missingSsh ?? "");
 
 type Fixture = { port: number; username: string; key: string };
 async function createProfile(

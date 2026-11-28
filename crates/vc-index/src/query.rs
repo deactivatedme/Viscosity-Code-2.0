@@ -18,7 +18,9 @@ fn rows<T>(
 }
 
 fn absolute(root: &Path, path: String) -> String {
-    root.join(path).to_string_lossy().into_owned()
+    vc_platform::native_path(&root.join(path))
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn symbol(row: &rusqlite::Row<'_>) -> rusqlite::Result<IndexSymbol> {

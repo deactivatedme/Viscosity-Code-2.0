@@ -415,7 +415,7 @@ pub fn start(
     req: TurnRequest,
     sink: EventSink,
 ) -> Result<Box<dyn TurnHandle>, RpcError> {
-    let mut command = process::command(&path);
+    let mut command = process::command(&path)?;
     command
         .args(args)
         .current_dir(&req.cwd)
@@ -563,7 +563,7 @@ pub fn start(
 
 pub async fn initialize_version(path: &std::path::Path, args: &[String]) -> Option<String> {
     tokio::time::timeout(Duration::from_secs(5), async {
-        let mut child = process::command(path).args(args).stdin(Stdio::piped())
+        let mut child = process::command(path).ok()?.args(args).stdin(Stdio::piped())
             .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
         let mut input = child.stdin.take()?;
         let output = child.stdout.take()?;

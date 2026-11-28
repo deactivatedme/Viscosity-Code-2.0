@@ -40,43 +40,18 @@ pub fn filtered(text: &str) -> String {
 }
 
 pub fn executable(name: &str, requested: Option<&Path>) -> Option<PathBuf> {
-    fn valid(path: &Path) -> bool {
-        let Ok(info) = path.metadata() else {
-            return false;
-        };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if info.permissions().mode() & 0o111 == 0 {
-                return false;
-            }
-        }
-        info.is_file()
-    }
     if let Some(path) = requested {
-        return valid(path).then(|| path.to_path_buf());
+        return vc_platform::executable_candidate(path.to_owned());
     }
-    std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
-        .flat_map(|path| {
-            #[cfg(windows)]
-            {
-                vec![path.join(name), path.join(format!("{name}.exe"))]
-            }
-            #[cfg(not(windows))]
-            {
-                vec![path.join(name)]
-            }
-        })
-        .find(|path| valid(path))
+    let cwd = std::env::current_dir().ok()?;
+    let search = std::env::var_os("PATH");
+    vc_platform::find_program(Path::new(name), &cwd, search.as_deref())
 }
 
-pub(crate) fn command(executable: &Path) -> Command {
-    let mut command = Command::new(executable);
+pub(crate) fn command(executable: &Path) -> std::io::Result<Command> {
+    let mut command = Command::from(vc_platform::command(executable)?);
     command.kill_on_drop(true);
-    command
+    Ok(command)
 }
 
 pub fn unknown_auth() -> AgentAuth {
@@ -108,7 +83,14 @@ pub async fn probe(
     };
     status.installed = true;
     status.executable_path = Some(path.to_string_lossy().into_owned());
-    match command(&path).arg("--version").output().await {
+    let mut version = match command(&path) {
+        Ok(command) => command,
+        Err(error) => {
+            status.problems.push(scrub(&error.to_string()));
+            return status;
+        }
+    };
+    match version.arg("--version").output().await {
         Ok(output) if output.status.success() => {
             status.version = Some(cap(
                 &scrub(String::from_utf8_lossy(&output.stdout).trim()),
@@ -122,7 +104,11 @@ pub async fn probe(
     if auth_args.is_empty() {
         return status;
     }
-    match command(&path).args(auth_args).output().await {
+    let result = match command(&path) {
+        Ok(mut command) => command.args(auth_args).output().await,
+        Err(error) => Err(error),
+    };
+    match result {
         Ok(output) => {
             let content = if output.stdout.is_empty() {
                 &output.stderr
@@ -169,7 +155,7 @@ pub fn start(
     sink: EventSink,
     mut parser: impl Parser,
 ) -> Result<Box<dyn TurnHandle>, RpcError> {
-    let mut cmd = command(&path);
+    let mut cmd = command(&path)?;
     cmd.args(args)
         .current_dir(&request.cwd)
         .stdin(Stdio::piped())

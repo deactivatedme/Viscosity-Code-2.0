@@ -1,3 +1,4 @@
+import { executableOnPath } from "./tools";
 import { expect } from "@playwright/test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,6 +20,11 @@ const test = workspaceTest(
 test.skip(
   process.env.VISCOSITY_REAL_AGENTS !== "1",
   "Real CLI verification is opt-in",
+);
+
+test.skip(
+  !executableOnPath("claude"),
+  "The optional Claude Code CLI is not installed",
 );
 
 test("real Claude manages files and requests interactive permission", async ({

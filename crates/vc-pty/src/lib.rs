@@ -74,19 +74,21 @@ impl PtyManager {
             .get("PATH")
             .map(|path| path.into())
             .or_else(|| env::var_os("PATH"));
-        let program = shells::find_program(&options.program, &options.cwd, path.as_deref())
+        let program = vc_platform::find_program(&options.program, &options.cwd, path.as_deref())
             .ok_or_else(|| {
                 RpcError::not_found(format!(
                     "Program is missing or not executable: {}",
                     options.program.display()
                 ))
             })?;
+        let launch = vc_platform::launch(&program, path.as_deref())?;
         let size = pty_size(options.cols, options.rows);
         let pair = native_pty_system().openpty(size).map_err(service_error)?;
         let reader = pair.master.try_clone_reader().map_err(service_error)?;
         let writer = pair.master.take_writer().map_err(service_error)?;
 
-        let mut command = CommandBuilder::new(&program);
+        let mut command = CommandBuilder::new(&launch.program);
+        command.args(&launch.prefix);
         command.cwd(&options.cwd);
         command.args(&options.args);
         command.env("TERM", "xterm-256color");
@@ -350,6 +352,48 @@ mod windows_tests {
         sync::mpsc,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn conpty_accepts_input_and_reports_exit_after_resize() {
+        let (send, events) = mpsc::channel();
+        let manager = PtyManager::new(move |event| {
+            let _ = send.send(event);
+        });
+        let cwd = tempfile::tempdir().unwrap();
+        let session = manager
+            .spawn(SpawnOptions {
+                program: env::var_os("ComSpec").map_or_else(|| "cmd.exe".into(), PathBuf::from),
+                args: ["/d", "/q"].into_iter().map(String::from).collect(),
+                cwd: cwd.path().into(),
+                env: BTreeMap::new(),
+                cols: 80,
+                rows: 24,
+                name: "Interactive ConPTY fixture".into(),
+            })
+            .unwrap();
+        manager.resize(&session.pty_id, 110, 32).unwrap();
+        manager.write(&session.pty_id, b"set /a 40+2\r\n").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut output = Vec::new();
+        while !String::from_utf8_lossy(&output).contains("42") {
+            match events
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap()
+            {
+                PtyEvent::Data { bytes, .. } => output.extend(bytes),
+                PtyEvent::Exit { .. } => panic!("Command prompt ended before processing input"),
+            }
+        }
+        manager.write(&session.pty_id, b"exit /b 7\r\n").unwrap();
+        loop {
+            if let PtyEvent::Exit { exit_code, .. } =
+                events.recv_timeout(Duration::from_secs(10)).unwrap()
+            {
+                assert_eq!(exit_code, Some(7));
+                break;
+            }
+        }
+    }
 
     #[test]
     fn conpty_runs_a_command_and_reports_exit() {

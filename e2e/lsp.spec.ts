@@ -20,11 +20,12 @@ const test = workspaceTest(async (root) => {
   );
 });
 
+test.skip(!installed, "typescript-language-server is not installed");
+
 test("reports TypeScript diagnostics, jumps to a definition and renames across files", async ({
   page,
   workspace,
 }) => {
-  test.skip(!installed, "typescript-language-server is not installed");
   test.setTimeout(45000);
   await page.getByRole("treeitem", { name: /entry\.ts/ }).dblclick();
   await expect(

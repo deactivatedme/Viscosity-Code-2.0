@@ -16,6 +16,7 @@ vc-secrets = { path = "crates/vc-secrets" }
 vc-providers = { path = "crates/vc-providers" }
 vc-routing = { path = "crates/vc-routing" }
 vc-fs = { path = "crates/vc-fs" }
+vc-platform = { path = "crates/vc-platform" }
 vc-git = { path = "crates/vc-git" }
 vc-lsp = { path = "crates/vc-lsp" }
 vc-host = { path = "crates/vc-host" }

@@ -6,7 +6,7 @@ import { pick } from "../../design/primitives/QuickPick";
 import { registerCommand, runCommand } from "../../shell/commands";
 import { showError } from "../../shell/toasts";
 import { useSetting } from "../settings/settingsStore";
-import { breadcrumbSegments } from "./breadcrumbs";
+import { breadcrumbSegments } from "./breadcrumbSegments";
 import type { EditorSession } from "./EditorSession";
 import styles from "./preview.module.css";
 

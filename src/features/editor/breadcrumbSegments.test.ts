@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { breadcrumbSegments } from "./breadcrumbs";
+import { breadcrumbSegments } from "./breadcrumbSegments";
 
 test("computes workspace-relative breadcrumb labels and navigation directories", () => {
   expect(breadcrumbSegments("/work", "/work/src/lib/main.ts")).toEqual([

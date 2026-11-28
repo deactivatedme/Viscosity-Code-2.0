@@ -11,6 +11,18 @@ function fixture(prefer: boolean, installed: boolean) {
       const npm = join(root, "fixture-bin", "npm");
       await writeFile(npm, "#!/bin/sh\nprintf 'npm %s\\n' \"$*\"\n");
       await chmod(npm, 0o755);
+      const legacy = join(root, "claude-standin");
+      await writeFile(
+        legacy,
+        `#!/bin/sh
+case "$1" in
+  --version) printf 'fixture 1.0\\n' ;;
+  auth) printf '%s\\n' '{"loggedIn":true,"subscriptionType":"fixture"}' ;;
+  *) exit 1 ;;
+esac
+`,
+      );
+      await chmod(legacy, 0o755);
       if (installed) {
         const standin = join(root, "acp-standin");
         await writeFile(
@@ -35,6 +47,11 @@ for line in sys.stdin:
           scope: "user",
           key: "agents.preferAcp",
           value: prefer,
+        });
+        await host.call("settings.set", {
+          scope: "user",
+          key: "agents.claude.executable",
+          value: join(root, "claude-standin"),
         });
         await host.call("settings.set", {
           scope: "user",

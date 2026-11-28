@@ -5,6 +5,8 @@ on:
   push:
     tags:
       - "v*"
+    branches:
+      - "build/**"
 
 permissions:
   contents: read
@@ -41,7 +43,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2
       - run: npm ci
-      - run: npm run dist
+      - run: node scripts/ci-run.mjs "Installer build" -- npm run dist
       - uses: actions/upload-artifact@v7
         with:
           name: viscosity-code-${{ matrix.os }}

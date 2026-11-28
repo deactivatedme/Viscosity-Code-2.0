@@ -6971,6 +6971,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "vc-platform",
  "vc-protocol",
  "vc-providers",
  "vc-routing",
@@ -6989,6 +6990,7 @@ dependencies = [
  "uuid",
  "vc-fs",
  "vc-git",
+ "vc-platform",
  "vc-protocol",
  "vc-store",
 ]
@@ -7009,6 +7011,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "trash",
+ "vc-platform",
  "vc-protocol",
 ]
 
@@ -7020,6 +7023,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "vc-fs",
+ "vc-platform",
  "vc-protocol",
 ]
 
@@ -7050,6 +7054,7 @@ dependencies = [
  "vc-index",
  "vc-lsp",
  "vc-orchestrator",
+ "vc-platform",
  "vc-protocol",
  "vc-providers",
  "vc-pty",
@@ -7078,6 +7083,7 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-typescript",
  "vc-fs",
+ "vc-platform",
  "vc-protocol",
  "vc-search",
 ]
@@ -7091,6 +7097,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "vc-platform",
  "vc-protocol",
 ]
 
@@ -7107,8 +7114,17 @@ dependencies = [
  "vc-agents",
  "vc-fs",
  "vc-git",
+ "vc-platform",
  "vc-protocol",
  "vc-store",
+]
+
+[[package]]
+name = "vc-platform"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "dunce",
+ "tempfile",
 ]
 
 [[package]]
@@ -7151,6 +7167,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "uuid",
+ "vc-platform",
  "vc-protocol",
 ]
 
@@ -7173,6 +7190,7 @@ dependencies = [
  "tracing",
  "uuid",
  "vc-fs",
+ "vc-platform",
  "vc-protocol",
 ]
 
@@ -7219,6 +7237,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+ "vc-platform",
  "vc-protocol",
 ]
 

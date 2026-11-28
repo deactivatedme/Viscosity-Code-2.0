@@ -52,3 +52,10 @@ it as a helper resource. The desktop app uploads it only after the user confirms
 The Linux SSH integration tests and browser suite require OpenSSH server and client tools
 (`openssh-server`, `openssh-client`) and an existing `/run/sshd` directory. Fixtures start their own
 unprivileged listener on a high IPv4 loopback port with temporary keys, config and home.
+
+
+Linux Playwright uses Python 3 and local Git for its stand-in agent and repository fixtures.
+Claude Code is only required for the opt-in live agent test. The real TypeScript LSP test needs
+`typescript-language-server` and TypeScript 6 (`npm install -g typescript-language-server typescript@6`).
+Without the server, Playwright reports that test as skipped. The remote tests likewise report
+a skip when optional OpenSSH binaries are absent. CI installs both to exercise those paths.

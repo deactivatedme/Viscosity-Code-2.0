@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 import { startDaemon, stop } from "./daemon";
+import { unavailableSshFixture } from "./tools";
 import { PrivateSshd } from "./sshdFixture";
 
 export default async function setup() {
@@ -70,7 +71,7 @@ export default async function setup() {
       );
     });
 
-    if (process.platform === "linux" && process.arch === "x64") {
+    if (!unavailableSshFixture()) {
       const build = spawnSync(
         "cargo",
         ["build", "--release", "-p", "viscosityd"],

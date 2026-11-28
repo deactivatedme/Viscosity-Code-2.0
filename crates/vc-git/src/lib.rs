@@ -282,7 +282,8 @@ fn require_message(message: &str) -> Result<()> {
 }
 
 pub fn path_text(path: &Path) -> Result<String> {
-    path.to_str()
+    vc_platform::native_path(path)
+        .to_str()
         .map(str::to_owned)
         .ok_or_else(|| RpcError::unsupported("Git path is not valid UTF-8"))
 }

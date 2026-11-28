@@ -196,7 +196,6 @@ async fn accepts_a_frame_larger_than_the_default_frame_limit() {
     fixture.finish().await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn terminal_data_round_trip_over_websocket() {
     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -210,16 +209,21 @@ async fn terminal_data_round_trip_over_websocket() {
         json!({"path":fixture.workspace.path()}),
     )
     .await;
+    #[cfg(unix)]
+    let (program, args) = ("/bin/sh", Vec::<&str>::new());
+    #[cfg(windows)]
+    let (program, args) = ("cmd.exe", vec!["/d", "/q", "/k", "echo ws-42"]);
     let session = rpc(
         &mut client,
         "pty.spawn",
         json!({
-            "program":"/bin/sh", "cwd":workspace["result"]["rootPath"], "cols":80, "rows":24
+            "program":program, "args":args, "cwd":workspace["result"]["rootPath"], "cols":80, "rows":24
         }),
     )
     .await;
     assert_eq!(session["ok"], true);
     let id = &session["result"]["ptyId"];
+    #[cfg(unix)]
     send(
         &mut client,
         json!({"id":8,"method":"pty.write","params":{"ptyId":id,"data":"echo ws-$((40+2))\n"}}),

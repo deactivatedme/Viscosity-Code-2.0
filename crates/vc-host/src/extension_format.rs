@@ -49,8 +49,7 @@ fn collect(root: &Path) -> Result<Files, String> {
         bytes: &mut usize,
     ) -> Result<(), String> {
         let path = root.join(logical);
-        let physical = path
-            .canonicalize()
+        let physical = vc_platform::canonicalize(&path)
             .map_err(|error| format!("{}: {error}", logical.display()))?;
         if !physical.starts_with(root) {
             return Err(format!(
@@ -107,7 +106,7 @@ fn collect(root: &Path) -> Result<Files, String> {
         files.insert(name, data);
         Ok(())
     }
-    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let root = vc_platform::canonicalize(root).map_err(|error| error.to_string())?;
     if !root.is_dir() {
         return Err("Choose an extension folder".into());
     }

@@ -2,16 +2,19 @@ use std::{
     collections::HashSet,
     env,
     ffi::OsStr,
-    fs,
     path::{Path, PathBuf},
 };
 use vc_protocol::ShellInfo;
+
+#[cfg(windows)]
+use vc_platform::find_program;
+use vc_platform::is_executable;
 
 pub fn detect_shells() -> Vec<ShellInfo> {
     let mut seen = HashSet::new();
     let mut ids = HashSet::new();
     let shells = candidates().into_iter().filter_map(|(path, label, args)| {
-        if !is_executable(&path) || !seen.insert(path.canonicalize().ok()?) {
+        if !is_executable(&path) || !seen.insert(vc_platform::canonicalize(&path).ok()?) {
             return None;
         }
         let path_text = path.to_str()?.to_owned();
@@ -47,7 +50,7 @@ type Candidate = (PathBuf, Option<String>, Vec<String>);
 #[cfg(unix)]
 fn candidates() -> Vec<Candidate> {
     let shell = env::var_os("SHELL").map(PathBuf::from);
-    let list = match fs::read_to_string("/etc/shells") {
+    let list = match std::fs::read_to_string("/etc/shells") {
         Ok(list) => list,
         Err(error) => {
             tracing::debug!(%error, "Cannot read /etc/shells");
@@ -106,46 +109,6 @@ fn candidates() -> Vec<Candidate> {
         ))
     })
     .collect()
-}
-
-pub(crate) fn find_program(program: &Path, cwd: &Path, search: Option<&OsStr>) -> Option<PathBuf> {
-    if program.is_absolute() || program.components().count() > 1 {
-        return executable_candidate(cwd.join(program));
-    }
-    search
-        .into_iter()
-        .flat_map(env::split_paths)
-        .find_map(|dir| executable_candidate(cwd.join(dir).join(program)))
-}
-
-fn executable_candidate(path: PathBuf) -> Option<PathBuf> {
-    if is_executable(&path) {
-        return Some(path);
-    }
-    #[cfg(windows)]
-    if path.extension().is_none() {
-        let exe = path.with_extension("exe");
-        if is_executable(&exe) {
-            return Some(exe);
-        }
-    }
-    None
-}
-
-fn is_executable(path: &Path) -> bool {
-    let Ok(metadata) = fs::metadata(path) else {
-        return false;
-    };
-    if !metadata.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    true
 }
 
 #[cfg(all(test, windows))]

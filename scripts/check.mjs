@@ -1,13 +1,44 @@
 import { spawnSync } from "node:child_process";
 
 const commands = [
+  [process.execPath, "scripts/check-case-collisions.mjs"],
+  [
+    process.execPath,
+    "--test",
+    "scripts/check-case-collisions.test.mjs",
+    "scripts/ci-run.test.mjs",
+  ],
   ["cargo", "fmt", "--all", "--check"],
   ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
-  ["cargo", "test", "--workspace"],
-  ["npm", "run", "typecheck"],
-  ["npm", "run", "lint"],
-  ["npm", "test"],
-  ["npm", "run", "build"],
+  [
+    process.execPath,
+    "scripts/ci-run.mjs",
+    "Rust tests",
+    "--",
+    "cargo",
+    "test",
+    "--workspace",
+  ],
+  [
+    process.execPath,
+    "scripts/ci-run.mjs",
+    "typecheck",
+    "--",
+    "npm",
+    "run",
+    "typecheck",
+  ],
+  [process.execPath, "scripts/ci-run.mjs", "lint", "--", "npm", "run", "lint"],
+  [process.execPath, "scripts/ci-run.mjs", "Vitest", "--", "npm", "test"],
+  [
+    process.execPath,
+    "scripts/ci-run.mjs",
+    "build",
+    "--",
+    "npm",
+    "run",
+    "build",
+  ],
 ];
 
 for (const [program, ...args] of commands) {

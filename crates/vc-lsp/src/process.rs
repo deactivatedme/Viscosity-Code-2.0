@@ -120,7 +120,7 @@ impl Server {
 
     async fn start(self: &Arc<Self>) -> Result<ChildServer, RpcError> {
         self.state(LspState::Starting);
-        let mut child = Process::new(&self.executable)
+        let mut child = Process::from(vc_platform::command(&self.executable)?)
             .args(&self.spec.args)
             .current_dir(&self.root)
             .stdin(Stdio::piped())

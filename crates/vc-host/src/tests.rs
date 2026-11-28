@@ -49,7 +49,7 @@ async fn dispatch_checks_methods_params_and_paths() {
         .unwrap();
     assert_eq!(
         workspace["rootPath"],
-        json!(allowed.path().canonicalize().unwrap())
+        json!(vc_platform::canonicalize(allowed.path()).unwrap())
     );
     assert_eq!(
         host.dispatch("fs.readDir", json!({"path":allowed.path()}))
@@ -151,7 +151,6 @@ async fn read_overrides_and_byte_limits() {
     assert!(binary["mtimeMs"].is_number());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn terminal_requires_workspace_and_streams_through_dispatch() {
     let data = tempfile::tempdir().unwrap();
@@ -167,10 +166,24 @@ async fn terminal_requires_workspace_and_streams_through_dispatch() {
     host.dispatch("workspace.open", json!({"path":root.path()}))
         .await
         .unwrap();
+    #[cfg(unix)]
+    let (program, args, requested_cols, expected_cols) = (
+        "/bin/sh",
+        vec!["-c", r#"read word; printf 'result:%s' "$word"; exit 7"#],
+        0,
+        2,
+    );
+    #[cfg(windows)]
+    let (program, args, requested_cols, expected_cols) = (
+        "cmd.exe",
+        vec!["/d", "/c", "echo result:roundtrip & exit /b 7"],
+        80,
+        80,
+    );
     let error = host
         .dispatch(
             "pty.spawn",
-            json!({"program":"/bin/sh","cwd":data.path(),"cols":80,"rows":24}),
+            json!({"program":program,"cwd":data.path(),"cols":80,"rows":24}),
         )
         .await
         .unwrap_err();
@@ -180,23 +193,24 @@ async fn terminal_requires_workspace_and_streams_through_dispatch() {
         .dispatch(
             "pty.spawn",
             json!({
-                "program":"/bin/sh","args":["-c","read word; printf 'result:%s' \"$word\"; exit 7"],
-                "cwd":root.path(),"cols":0,"rows":1001
+                "program":program,"args":args,
+                "cwd":root.path(),"cols":requested_cols,"rows":1001
             }),
         )
         .await
         .unwrap();
     assert_eq!(
         (session["cols"].as_u64(), session["rows"].as_u64()),
-        (Some(2), Some(1000))
+        (Some(expected_cols), Some(1000))
     );
     let id = &session["ptyId"];
+    #[cfg(unix)]
     host.dispatch("pty.write", json!({"ptyId":id,"data":"roundtrip\n"}))
         .await
         .unwrap();
     let mut output = Vec::new();
     loop {
-        let frame = tokio::time::timeout(std::time::Duration::from_secs(3), events.recv())
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
             .await
             .unwrap()
             .unwrap();
@@ -240,7 +254,7 @@ async fn terminal_requires_workspace_and_streams_through_dispatch() {
 async fn hello_reports_launch_path_or_null() {
     let data = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().canonicalize().unwrap();
+    let path = vc_platform::canonicalize(root.path()).unwrap();
     for launch_path in [None, Some(path)] {
         let host = Host::new(HostConfig {
             launch_path: launch_path.clone(),
@@ -448,8 +462,14 @@ async fn managed_git_worktree_is_registered_revoked_and_restored_only_for_owner(
             .arg("-C")
             .arg(root.path())
             .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .env(
+                "GIT_CONFIG_SYSTEM",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
             .output()
             .unwrap();
         assert!(

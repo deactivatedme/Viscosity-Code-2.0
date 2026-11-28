@@ -5,7 +5,7 @@ use vc_protocol::SearchReplaceParams;
 
 fn root() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().canonicalize().unwrap();
+    let path = vc_platform::canonicalize(dir.path()).unwrap();
     (dir, path)
 }
 

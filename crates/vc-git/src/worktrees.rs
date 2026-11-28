@@ -21,7 +21,7 @@ impl Repo<'_> {
             for field in record.split_terminator('\0') {
                 let (key, value) = field.split_once(' ').unwrap_or((field, ""));
                 match key {
-                    "worktree" => tree.path = value.into(),
+                    "worktree" => tree.path = path_text(Path::new(value))?,
                     "HEAD" => tree.head = value.into(),
                     "branch" => tree.branch = value.strip_prefix("refs/heads/").map(str::to_owned),
                     "locked" => tree.locked = true,

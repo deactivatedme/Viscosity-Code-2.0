@@ -26,7 +26,9 @@ fn path_scope_and_traversal() {
     }
     assert_eq!(
         policy.resolve(root.path().join("missing/child")).unwrap(),
-        root.path().canonicalize().unwrap().join("missing/child")
+        vc_platform::canonicalize(root.path())
+            .unwrap()
+            .join("missing/child")
     );
 }
 
@@ -160,7 +162,7 @@ fn create_rename_and_permanent_delete() {
 #[test]
 fn watcher_batches_create_and_modify() {
     let (root, _) = fixture();
-    let root = root.path().canonicalize().unwrap();
+    let root = vc_platform::canonicalize(root.path()).unwrap();
     let path = root.join("watched.txt");
     let (tx, rx) = mpsc::channel();
     let mut watcher = Watcher::new(move |event| {
@@ -306,4 +308,40 @@ fn write_binary_preserves_bytes_and_requires_explicit_overwrite() {
         policy.write_binary(params).unwrap_err().code,
         ErrorCode::PathOutsideWorkspace
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_paths_round_trip_and_lock_preserves_the_original_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let mut policy = PathPolicy::default();
+    let root = policy.add_root(temp.path()).unwrap();
+    assert!(!root.to_string_lossy().starts_with(r"\\?\"));
+    let path = root.join("file.txt");
+    std::fs::write(&path, "original").unwrap();
+    let legacy = std::fs::canonicalize(&path).unwrap();
+    assert_eq!(policy.resolve(&legacy).unwrap(), path);
+    let current = policy.read_file(&path, None, None).unwrap();
+
+    // Share read/write, but prohibit replacement while the file is held open.
+    let locked = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(&path)
+        .unwrap();
+    let request = WriteFileParams {
+        path: path.to_string_lossy().into_owned(),
+        content: "replacement".into(),
+        encoding: None,
+        has_bom: None,
+        expected_hash: Some(current.hash.clone()),
+        force: None,
+    };
+    let error = policy.write_file(request.clone()).unwrap_err();
+    assert_eq!(error.code, vc_protocol::ErrorCode::PermissionDenied);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
+    drop(locked);
+    policy.write_file(request).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "replacement");
 }

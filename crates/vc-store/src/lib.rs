@@ -161,6 +161,19 @@ impl Store {
     }
 
     pub fn upsert_by_root(&self, root_path: &Path) -> Result<Workspace> {
+        let root_path = &vc_platform::native_path(root_path);
+        #[cfg(windows)]
+        if matches!(root_path.components().next(), Some(std::path::Component::Prefix(prefix))
+            if matches!(prefix.kind(), std::path::Prefix::Disk(_)))
+        {
+            let normalized = root_path.to_string_lossy();
+            let legacy = format!(r"\\?\{normalized}");
+            self.connection.execute(
+                "UPDATE workspaces SET root_path=?2 WHERE root_path=?1
+                 AND NOT EXISTS (SELECT 1 FROM workspaces WHERE root_path=?2)",
+                params![legacy, normalized],
+            )?;
+        }
         let name = root_path
             .file_name()
             .unwrap_or(root_path.as_os_str())
@@ -302,7 +315,9 @@ fn workspace_from_row(
 ) -> Result<Workspace> {
     Ok(Workspace {
         id,
-        root_path,
+        root_path: vc_platform::native_path(Path::new(&root_path))
+            .to_string_lossy()
+            .into_owned(),
         name,
         last_opened_at,
         state: serde_json::from_str(&json)?,

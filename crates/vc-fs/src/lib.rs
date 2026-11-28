@@ -67,7 +67,7 @@ impl PathPolicy {
                     {
                         return Err(outside());
                     }
-                    let canonical = ancestor.canonicalize().map_err(|error| {
+                    let canonical = vc_platform::canonicalize(ancestor).map_err(|error| {
                         if error.kind() == ErrorKind::NotFound {
                             outside()
                         } else {
@@ -77,7 +77,7 @@ impl PathPolicy {
                     let resolved = if remainder.as_os_str().is_empty() {
                         canonical
                     } else {
-                        canonical.join(remainder)
+                        canonical.join(vc_platform::native_path(remainder))
                     };
                     return self
                         .roots
@@ -97,7 +97,7 @@ impl PathPolicy {
     fn resolve_entry(&self, path: &Path) -> Result<PathBuf, RpcError> {
         let resolved = self.resolve(path)?;
         if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-            let entry = fs::canonicalize(parent).map(|parent| parent.join(name));
+            let entry = vc_platform::canonicalize(parent).map(|parent| parent.join(name));
             if let Ok(entry) = entry
                 && self.roots.iter().any(|root| entry.starts_with(root))
             {
@@ -261,7 +261,9 @@ impl PathPolicy {
             .parent()
             .ok_or_else(|| RpcError::invalid_params("Missing file parent"))?;
         fs::create_dir_all(parent)?;
-        let mut mode = tempfile::Builder::new();
+        let mode = tempfile::Builder::new();
+        #[cfg(unix)]
+        let mut mode = mode;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -290,7 +292,7 @@ impl PathPolicy {
         #[cfg(not(unix))]
         let _ = metadata;
         file.as_file().sync_all()?;
-        file.persist(entry).map_err(|error| error.error)?;
+        file.persist(entry).map_err(persist_error)?;
         Ok(())
     }
 
@@ -303,7 +305,11 @@ impl PathPolicy {
         let parent = path
             .parent()
             .ok_or_else(|| RpcError::invalid_params("File must have a parent directory"))?;
-        let mut builder = tempfile::Builder::new();
+        let builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        let mut builder = builder;
+        #[cfg(not(unix))]
+        let _ = metadata;
         #[cfg(unix)]
         if metadata.is_none() {
             use std::os::unix::fs::PermissionsExt;
@@ -325,7 +331,7 @@ impl PathPolicy {
             if !overwrite && error.error.kind() == ErrorKind::AlreadyExists {
                 RpcError::already_exists("File already exists")
             } else {
-                error.error.into()
+                persist_error(error)
             }
         })?;
         Ok(WriteFileResult {
@@ -413,7 +419,7 @@ impl PathPolicy {
 }
 
 pub fn canonical_directory(path: &Path) -> Result<PathBuf, RpcError> {
-    let path = path.canonicalize()?;
+    let path = vc_platform::canonicalize(path)?;
     if !fs::metadata(&path)?.is_dir() {
         return Err(RpcError::invalid_params("Path is not a directory"));
     }
@@ -462,3 +468,13 @@ fn too_large(size: u64) -> RpcError {
 
 #[cfg(test)]
 mod tests;
+
+fn persist_error(error: tempfile::PersistError) -> RpcError {
+    #[cfg(windows)]
+    if matches!(error.error.raw_os_error(), Some(32 | 33)) {
+        return RpcError::permission_denied(
+            "Another program has locked the file. Close it and try saving again.",
+        );
+    }
+    error.error.into()
+}

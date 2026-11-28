@@ -96,7 +96,7 @@ impl Services {
 
     fn managed(&self, id: &str, create: bool) -> Result<PathBuf> {
         uuid::Uuid::parse_str(id).map_err(|_| RpcError::invalid_params("Invalid workspace ID"))?;
-        let mut directory = self.deps.data_dir.canonicalize()?;
+        let mut directory = vc_platform::canonicalize(&self.deps.data_dir)?;
         for part in ["worktrees", id] {
             directory.push(part);
             match directory.symlink_metadata() {

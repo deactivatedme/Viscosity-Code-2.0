@@ -28,6 +28,13 @@ allowed roots. The host also registers managed Git worktrees
 rename. Editor saves support hash checks to detect changes. Workspace-root deletion and rename are
 blocked. File deletion uses the trash unless a caller explicitly requests permanent removal.
 
+Windows executable discovery respects `PATHEXT`. For recognized npm `.cmd` and `.bat` shims,
+the host resolves the underlying native executable or starts Node with the package script and
+an argument vector. Arbitrary batch wrappers and shims with custom interpreter flags are refused.
+Configure the underlying executable or interpreter and script for those programs. No user
+arguments are interpolated into a `cmd.exe` command line.
+See [Windows executable resolution](../crates/vc-platform/src/lib.rs).
+
 There is a time-of-check/time-of-use window between path validation and filesystem operations.
 PathPolicy is not a subprocess sandbox. Terminal shells and agents can use the host account's
 permissions, subject to their own settings and controls. The PTY host launches a program with

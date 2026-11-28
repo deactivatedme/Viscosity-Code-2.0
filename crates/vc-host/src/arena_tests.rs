@@ -1,3 +1,5 @@
+// This suite uses executable POSIX shell fixtures. Its process lifecycle remains
+// unverified on Windows. The product and portable unit tests still build there.
 #![cfg(unix)]
 use super::*;
 use serde_json::{Value, json};

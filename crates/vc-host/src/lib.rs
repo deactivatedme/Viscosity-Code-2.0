@@ -1093,6 +1093,8 @@ fn emit(events: &broadcast::Sender<EventEnvelope>, event: &str, payload: impl Se
 #[cfg(test)]
 mod tests;
 
+// The fixture uses a POSIX shebang and executable bits. The complete mission
+// integration is not exercised on Windows.
 #[cfg(all(test, unix))]
 mod mission_tests;
 

@@ -119,7 +119,10 @@ impl Drop for Harness {
 #[tokio::test]
 async fn fake_sync_requests_timeout_cancel_and_restart() {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_server.py");
-    let Some(mut server) = Harness::new("python3", vec![script.to_str().unwrap().into()]) else {
+    let Some(mut server) = Harness::new(
+        if cfg!(windows) { "python" } else { "python3" },
+        vec![script.to_str().unwrap().into()],
+    ) else {
         return;
     };
     let path = server.write("file.demo", "💡one");

@@ -117,8 +117,8 @@ impl Engine {
         let profile = self
             .data
             .parent()
-            .ok_or_else(|| RpcError::internal("Profile path is unavailable"))?
-            .canonicalize()?;
+            .ok_or_else(|| RpcError::internal("Profile path is unavailable"))?;
+        let profile = vc_platform::canonicalize(profile)?;
         if let Ok(relative) = profile.strip_prefix(&root) {
             if relative.as_os_str().is_empty() {
                 return Err(RpcError::invalid_params(

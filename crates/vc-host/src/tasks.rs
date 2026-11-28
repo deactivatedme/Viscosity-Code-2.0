@@ -119,7 +119,17 @@ impl Tasks {
             ));
         }
         let start = Instant::now();
-        let mut command = Command::new(&request.argv[0]);
+        let search = request
+            .env
+            .as_ref()
+            .and_then(|value| value.get("PATH"))
+            .map(std::ffi::OsString::from)
+            .or_else(|| std::env::var_os("PATH"));
+        let mut command = Command::from(vc_platform::command_in(
+            Path::new(&request.argv[0]),
+            &cwd,
+            search.as_deref(),
+        )?);
         command
             .args(&request.argv[1..])
             .envs(request.env.unwrap_or_default())

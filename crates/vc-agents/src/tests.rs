@@ -3,7 +3,9 @@ use crate::{
     adapters::{claude_code::ClaudeParser, codex::CodexParser},
     process::Parser,
 };
-use std::{path::Path, time::Duration};
+use std::path::Path;
+#[cfg(unix)]
+use std::time::Duration;
 use vc_protocol::*;
 
 fn read(mut parser: impl Parser, file: &str) -> Vec<AgentEvent> {

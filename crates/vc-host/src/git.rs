@@ -113,7 +113,7 @@ impl Host {
         if uuid::Uuid::parse_str(id).is_err() {
             return Err(RpcError::permission_denied("Invalid worktree workspace"));
         }
-        let mut dir = self.data_dir.canonicalize()?;
+        let mut dir = vc_platform::canonicalize(&self.data_dir)?;
         for part in ["worktrees", id] {
             dir.push(part);
             match dir.symlink_metadata() {
