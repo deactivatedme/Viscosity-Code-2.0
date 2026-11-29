@@ -69,6 +69,7 @@ impl AgentAdapter for HttpApi {
             Err(_) => problems.push("Credential lookup failed".into()),
         }
         AdapterStatus {
+            install_hint: None,
             installed: self.account.enabled,
             executable_path: None,
             version: None,

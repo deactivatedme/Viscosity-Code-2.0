@@ -299,6 +299,12 @@ test("chat streams with serif replies and opens, resizes and restores the workbe
   await expect(
     picker.getByRole("menuitemradio", { name: /Claude Code \(CLI\)/ }),
   ).toHaveAttribute("aria-checked", "true");
+  await expect(picker.getByText("Model", { exact: true })).toBeInViewport();
+  await page.waitForTimeout(250);
+  await screenshot(page, "mono-dark-agent-picker.png");
+  const more = picker.getByRole("button", { name: /More agents/ });
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await more.click();
   await expect(
     picker
       .locator("div")
@@ -306,8 +312,6 @@ test("chat streams with serif replies and opens, resizes and restores the workbe
       .getByRole("button", { name: "Install" })
       .first(),
   ).toBeVisible();
-  await page.waitForTimeout(250);
-  await screenshot(page, "mono-dark-agent-picker.png");
   await expect(composer).toHaveValue("A draft survives choosing an agent");
   await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();

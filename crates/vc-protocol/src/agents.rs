@@ -295,8 +295,23 @@ dto!(AdapterDescriptor {
     default_mode: String, capabilities: AdapterCapabilities, model_suggestions: Vec<String>,
 });
 dto!(AgentAuth { state: AuthState, method: Option<String>, plan: Option<String> });
+/// How the host can install a missing adapter. The UI branches on this, never on problem text.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, PartialEq, Eq)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export)]
+pub enum InstallHint {
+    NpmPackage {
+        package: String,
+        node_required: bool,
+    },
+}
 dto!(AdapterStatus {
     installed: bool, executable_path: Option<String>, version: Option<String>, auth: AgentAuth, problems: Vec<String>,
+    #[serde(default)] install_hint: Option<InstallHint>,
 });
 dto!(AgentAdapterInfo {
     descriptor: AdapterDescriptor,

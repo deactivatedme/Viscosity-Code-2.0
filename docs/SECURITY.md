@@ -100,6 +100,65 @@ that the reviewed memory still matches enabled records before sending. Saving a 
 item requires a user confirmation. See [attachment composition](../src/features/agents/AgentPanel.tsx)
 and [host verification](../crates/vc-host/src/agents.rs).
 
+## Codeshare
+
+Codeshare lets other people work in a workspace on this host ([design](CODESHARE.md)).
+
+What is enforced, and where:
+
+- **Policy before handlers.** Every request carries a principal. Owner requests (desktop shell,
+  daemon token) are unchanged. Guest requests go through
+  [the guest policy](../crates/vc-host/src/guest_policy.rs), which applies
+  [`guest-policy.json`](../crates/vc-protocol/guest-policy.json): each method is `denied`,
+  `allowed`, or `allowed_with:<permission>`, with named argument constraints. Unknown methods are
+  denied. A test fails if a method is unclassified or a guest-allowed method takes a path,
+  workspace, session, or terminal argument without a constraint
+  ([tests](../crates/vc-host/src/share_tests.rs)).
+- **Scope.** Guest paths must resolve (symlinks followed) inside the one shared root; the handler
+  then applies the owner's `PathPolicy` again. Workspace, session, and terminal ids must be the
+  shared workspace or ones the owner marked shared. Watches and searches belong to the guest
+  connection that started them. Permissions are read on every request, so changes apply at once.
+- **Events.** A guest connection receives only allow-listed events within scope
+  ([dispatch and filter](../crates/vc-host/src/share/mod.rs),
+  [connection loop](../crates/vc-host/src/share/serve.rs)). `host.hello` omits the data directory,
+  launch path, version, and machine name.
+- **Agents.** A guest request never reaches an agent session that is not an `http-api` adapter;
+  funded API sends are not implemented, so every guest `agents.send` is refused. Tool-permission
+  answers, session creation, and cancellation are owner-only.
+- **Audit.** Guest requests that need a permission, and refused requests, are recorded in the
+  share's in-memory audit log (`share.audit`).
+- **Transport.** `Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s` (`snow`), keyed by the invite's 32 random
+  bytes; ChaCha20-Poly1305 with implicit nonces, so tampered, truncated, replayed, or reordered
+  frames fail authentication and close the channel ([channel](../crates/vc-share/src/secure.rs)).
+  Frames are at most 1 MiB; larger messages are chunked. Idle channels close after 60 s.
+- **Invites and admission.** An invite admits one guest: it is consumed by the first successful
+  handshake and void after expiry (default 30 minutes) or revocation. Invite keys live only in
+  host memory in zeroizing buffers and are returned once by `share.createInvite`. After the
+  handshake the owner sees the guest's name and a fingerprint of the handshake transcript (the
+  guest sees the same fingerprint) and must accept within two minutes. Five failed handshakes in a
+  minute pause admission for that share ([acceptor](../crates/vc-share/src/acceptor.rs)).
+  Accepted guests receive a resumption key inside the channel; it is valid for five minutes after
+  a disconnect.
+- **Guest side.** The guest's own host exposes the channel on a loopback WebSocket that requires a
+  per-join random token and the same Origin allow-list as the daemon
+  ([guest side](../crates/vc-host/src/share/guest_side.rs)).
+- **Direct mode** listens on loopback unless the owner passes `allowNonLoopback`.
+
+What a relay can and cannot see: it forwards ciphertext. It cannot read or alter requests, files,
+or invite keys. It sees room ids, the ticket id at the start of each handshake, connection times,
+frame sizes and timing, and peer IP addresses. TLS (`wss://`) hides these from the network but not
+from the relay operator.
+
+Residual risks:
+
+- A guest with `edit` can change files that the host's tools later run: scripts, Git hooks, build
+  and editor configuration, package manifests. Review changes before running them.
+- A guest with `terminal` can type into shared terminals with the host user's privileges.
+- An invite is a bearer secret until a join is accepted. Anyone holding it can request to join;
+  the owner's approval and the fingerprint comparison are the remaining safeguards.
+- Path checks have the same time-of-check/time-of-use window as other file access.
+- Relays see metadata, as listed above.
+
 ## Known gaps
 
 - Windows installers and Windows-specific behavior are unverified. The macOS installer is also

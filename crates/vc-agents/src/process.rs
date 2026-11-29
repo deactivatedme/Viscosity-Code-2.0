@@ -69,6 +69,7 @@ pub async fn probe(
     map: impl Fn(&str, bool) -> AgentAuth,
 ) -> AdapterStatus {
     let mut status = AdapterStatus {
+        install_hint: None,
         installed: false,
         executable_path: None,
         version: None,

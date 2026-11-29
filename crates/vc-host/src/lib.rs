@@ -8,6 +8,7 @@ mod checkpoints;
 mod extension_format;
 mod extensions;
 mod git;
+mod guest_policy;
 mod health;
 mod index;
 mod lsp;
@@ -20,6 +21,8 @@ mod remote;
 pub use vc_ssh::Configuration as RemoteConfiguration;
 mod review;
 mod routing;
+pub mod share;
+pub use share::Principal;
 mod tasks;
 mod timeline;
 mod usage;
@@ -77,6 +80,8 @@ pub struct Host {
     allowed_roots: Option<Arc<Vec<PathBuf>>>,
     host_version: String,
     launch_path: Option<String>,
+    share: Arc<share::Shares>,
+    origins: Arc<Vec<String>>,
 }
 
 type Result<T> = std::result::Result<T, RpcError>;
@@ -282,6 +287,25 @@ handlers! {
     "arena.merge" => arena_merge,
     "arena.cleanup" => arena_cleanup,
     "arena.scoreboard" => arena_scoreboard,
+    "share.start" => share_start,
+    "share.stop" => share_stop,
+    "share.status" => share_status,
+    "share.update" => share_update,
+    "share.createInvite" => share_create_invite,
+    "share.revokeInvite" => share_revoke_invite,
+    "share.participants" => share_participants,
+    "share.acceptJoin" => share_accept_join,
+    "share.rejectJoin" => share_reject_join,
+    "share.setPermissions" => share_set_permissions,
+    "share.kick" => share_kick,
+    "share.audit" => share_audit,
+    "share.markSessionShared" => share_mark_session,
+    "share.markTerminalShared" => share_mark_terminal,
+    "share.chatSend" => share_chat_send,
+    "share.openFile" => share_open_file,
+    "share.join" => share_join,
+    "share.leave" => share_leave,
+    "share.reconnect" => share_reconnect,
 }
 
 const ACCOUNTS_CHANGED: &str = "accounts.changed";
@@ -428,6 +452,7 @@ impl Host {
                 vc_orchestrator::Event::Log(payload) => emit(&mission_events, MISSION_LOG, payload),
             },
         )?);
+        let origins = Arc::new(config.remote.origins.clone());
         let remote_events = events.clone();
         let remote_store = store.clone();
         let known = vc_ssh::KnownKeys::new(&config.data_dir, dirs::home_dir().as_deref());
@@ -501,6 +526,8 @@ impl Host {
             index_events: Arc::new(Mutex::new(Some(index_events))),
             index_watches: Default::default(),
             tasks: Arc::new(tasks::Tasks::new(events.clone())),
+            share: Arc::default(),
+            origins,
             events,
             allowed_roots,
             host_version: config.host_version,
@@ -543,6 +570,14 @@ impl Host {
             "memory.changed",
             "extensions.changed",
             "arena.changed",
+            "share.state",
+            "share.participantsChanged",
+            "share.joinRequested",
+            "share.audit",
+            "share.chat",
+            "share.guestState",
+            "share.guestScope",
+            "share.ended",
         ]
     }
 
@@ -564,6 +599,16 @@ impl Host {
     }
 
     pub async fn dispatch(&self, method: &str, params: Value) -> Result<Value> {
+        self.dispatch_as(&Principal::Owner, method, params).await
+    }
+
+    /// Dispatches for a principal. Guest requests pass the guest policy before any handler.
+    pub async fn dispatch_as(
+        &self,
+        principal: &Principal,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
         // Tauri creates the host on its main thread, before entering Tokio.
         self.health_listener.call_once(|| {
             if let Some(host) = self.weak.upgrade() {
@@ -575,7 +620,10 @@ impl Host {
             .iter()
             .find(|(name, _)| *name == method)
             .ok_or_else(|| RpcError::method_not_found(format!("Unknown method: {method}")))?;
-        handler(self, params).await
+        match principal {
+            Principal::Owner => handler(self, params).await,
+            Principal::Guest(guest) => self.dispatch_guest(guest, method, params, *handler).await,
+        }
     }
 
     async fn typed<P, R>(&self, params: Value, handler: fn(&Self, P) -> Result<R>) -> Result<Value>
@@ -613,9 +661,9 @@ impl Host {
             .collect();
         Ok(HelloResult {
             protocol_version: PROTOCOL_VERSION,
-            host_version: self.host_version.clone(),
+            host_version: Some(self.host_version.clone()),
             launch_path: self.launch_path.clone(),
-            data_dir: self.data_dir.to_string_lossy().into_owned(),
+            data_dir: Some(self.data_dir.to_string_lossy().into_owned()),
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
             hostname,
@@ -1144,3 +1192,9 @@ mod review_tests;
 
 #[cfg(test)]
 mod arena_tests;
+
+#[cfg(test)]
+mod share_tests;
+
+#[cfg(test)]
+mod share_net_tests;

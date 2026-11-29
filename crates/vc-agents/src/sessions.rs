@@ -1142,6 +1142,7 @@ async fn probe(adapter: Box<dyn AgentAdapter>) -> AgentAdapterInfo {
     let status = tokio::time::timeout(Duration::from_secs(10), adapter.probe())
         .await
         .unwrap_or_else(|_| AdapterStatus {
+            install_hint: None,
             installed: false,
             executable_path: None,
             version: None,

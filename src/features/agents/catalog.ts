@@ -28,9 +28,6 @@ export function resolveAdapterId(id: string, showCli: boolean) {
   return !showCli && isCliIntegration(id) ? cliIntegrations[id] : id;
 }
 
-/** Problem text the host reports when an npm-distributed adapter cannot be installed. */
-export const npmMissingProblem = "npm is not available on the host PATH";
-
 export type Availability =
   | { kind: "ready"; text: string }
   | { kind: "signIn"; text: string }
@@ -44,8 +41,9 @@ export function availability({
   status,
 }: AgentAdapterInfo): Availability {
   if (!status.installed) {
-    if (descriptor.npmPackage) {
-      if (status.problems.includes(npmMissingProblem))
+    const hint = status.installHint;
+    if (hint?.kind === "npm_package") {
+      if (hint.nodeRequired)
         return {
           kind: "needsNode",
           text: "Adapter not installed · Node.js is required to install it",
@@ -53,9 +51,15 @@ export function availability({
       return {
         kind: "install",
         text: "Adapter not installed",
-        packageName: descriptor.npmPackage,
+        packageName: hint.package,
       };
     }
+    if (descriptor.npmPackage)
+      return {
+        kind: "install",
+        text: "Adapter not installed",
+        packageName: descriptor.npmPackage,
+      };
     return { kind: "missing", text: "Not installed" };
   }
   if (status.auth.state === "authenticated")
@@ -69,4 +73,31 @@ export function availability({
     kind: "ready",
     text: status.version ? `Installed · ${status.version}` : "Installed",
   };
+}
+
+/**
+ * Picker order: signed in first, then installed with unknown or missing sign-in.
+ * Agents whose adapter or CLI is not installed go to `more`, except the
+ * session's current agent, which always stays in the main list.
+ */
+export function groupAgents<T extends AgentAdapterInfo>(
+  agents: readonly T[],
+  currentId?: string,
+) {
+  const rank = ({ status }: T) =>
+    status.auth.state === "authenticated" ? 0 : 1;
+  const usable = agents
+    .filter((item) => item.status.installed || item.descriptor.id === currentId)
+    .map((item, index) => ({ item, index }))
+    .sort(
+      (a, b) =>
+        Number(!a.item.status.installed) - Number(!b.item.status.installed) ||
+        rank(a.item) - rank(b.item) ||
+        a.index - b.index,
+    )
+    .map(({ item }) => item);
+  const more = agents.filter(
+    (item) => !item.status.installed && item.descriptor.id !== currentId,
+  );
+  return { usable, more };
 }

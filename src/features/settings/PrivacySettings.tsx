@@ -15,7 +15,7 @@ export function PrivacySettings({ host }: { host: HostConnection }) {
     void host
       .call("host.hello", {})
       .then(({ dataDir }) => {
-        if (current) setDirectory(dataDir);
+        if (current) setDirectory(dataDir ?? "Unavailable");
       })
       .catch(showError);
     return () => {

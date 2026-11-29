@@ -12,6 +12,7 @@ vc-protocol = { path = "crates/vc-protocol" }
 vc-store = { path = "crates/vc-store" }
 vc-checkpoints = { path = "crates/vc-checkpoints" }
 vc-ssh = { path = "crates/vc-ssh" }
+vc-share = { path = "crates/vc-share" }
 vc-secrets = { path = "crates/vc-secrets" }
 vc-providers = { path = "crates/vc-providers" }
 vc-routing = { path = "crates/vc-routing" }

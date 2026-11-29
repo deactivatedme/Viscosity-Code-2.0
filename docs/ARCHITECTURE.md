@@ -146,6 +146,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | Unordered (timeline) | `timeline.query` |
 | Unordered (review) | `review.start` |
 | Unordered (arena) | `arena.create`, `arena.list`, `arena.get`, `arena.scoreboard` |
+| Unordered (share) | `share.start`, `share.stop`, `share.status`, `share.update`, `share.createInvite`, `share.revokeInvite`, `share.participants`, `share.acceptJoin`, `share.rejectJoin`, `share.setPermissions`, `share.kick`, `share.audit`, `share.markSessionShared`, `share.markTerminalShared`, `share.chatSend`, `share.openFile`, `share.join`, `share.leave`, `share.reconnect` |
 
 ### Method inventory
 

@@ -57,6 +57,31 @@ import type { ArenaSummary } from "./generated/ArenaSummary";
 import type { ReviewStart } from "./generated/ReviewStart";
 import type { ReviewStarted } from "./generated/ReviewStarted";
 import type { TimelineQuery } from "./generated/TimelineQuery";
+import type { ShareStart } from "./generated/ShareStart";
+import type { ShareState } from "./generated/ShareState";
+import type { ShareStatus } from "./generated/ShareStatus";
+import type { ShareUpdate } from "./generated/ShareUpdate";
+import type { ShareCreateInvite } from "./generated/ShareCreateInvite";
+import type { ShareInvite } from "./generated/ShareInvite";
+import type { ShareInviteId } from "./generated/ShareInviteId";
+import type { ShareParticipants } from "./generated/ShareParticipants";
+import type { ShareAcceptJoin } from "./generated/ShareAcceptJoin";
+import type { ShareJoinRequestId } from "./generated/ShareJoinRequestId";
+import type { ShareSetPermissions } from "./generated/ShareSetPermissions";
+import type { ShareGuestId } from "./generated/ShareGuestId";
+import type { ShareIdParams } from "./generated/ShareIdParams";
+import type { ShareAudit } from "./generated/ShareAudit";
+import type { ShareMarkSession } from "./generated/ShareMarkSession";
+import type { ShareMarkTerminal } from "./generated/ShareMarkTerminal";
+import type { ShareChatSend } from "./generated/ShareChatSend";
+import type { ShareOpenFile } from "./generated/ShareOpenFile";
+import type { ShareJoin } from "./generated/ShareJoin";
+import type { ShareJoined } from "./generated/ShareJoined";
+import type { ShareJoinRequested } from "./generated/ShareJoinRequested";
+import type { ShareAuditAppended } from "./generated/ShareAuditAppended";
+import type { ShareChat } from "./generated/ShareChat";
+import type { ShareGuestState } from "./generated/ShareGuestState";
+import type { ShareGuestScope } from "./generated/ShareGuestScope";
 import type { TimelineResult } from "./generated/TimelineResult";
 import type { Checkpoint } from "./generated/Checkpoint";
 import type { CheckpointChanges } from "./generated/CheckpointChanges";
@@ -462,6 +487,28 @@ export interface Methods {
   "arena.merge": { params: ArenaMerge; result: GitSha };
   "arena.cleanup": { params: ArenaCleanup; result: ArenaDetails };
   "arena.scoreboard": { params: ArenaScoreQuery; result: ArenaScore[] };
+  "share.start": { params: ShareStart; result: ShareState };
+  "share.stop": { params: Empty; result: Empty };
+  "share.status": { params: Empty; result: ShareStatus };
+  "share.update": { params: ShareUpdate; result: ShareState };
+  "share.createInvite": { params: ShareCreateInvite; result: ShareInvite };
+  "share.revokeInvite": { params: ShareInviteId; result: Empty };
+  "share.participants": { params: Empty; result: ShareParticipants };
+  "share.acceptJoin": { params: ShareAcceptJoin; result: Empty };
+  "share.rejectJoin": { params: ShareJoinRequestId; result: Empty };
+  "share.setPermissions": {
+    params: ShareSetPermissions;
+    result: ShareParticipants;
+  };
+  "share.kick": { params: ShareGuestId; result: Empty };
+  "share.audit": { params: ShareIdParams; result: ShareAudit };
+  "share.markSessionShared": { params: ShareMarkSession; result: Empty };
+  "share.markTerminalShared": { params: ShareMarkTerminal; result: Empty };
+  "share.chatSend": { params: ShareChatSend; result: Empty };
+  "share.openFile": { params: ShareOpenFile; result: Empty };
+  "share.join": { params: ShareJoin; result: ShareJoined };
+  "share.leave": { params: Empty; result: Empty };
+  "share.reconnect": { params: Empty; result: ShareJoined };
 }
 
 export interface Events {
@@ -493,4 +540,12 @@ export interface Events {
   "extensions.changed": Empty;
   "checkpoints.changed": CheckpointsChanged;
   "arena.changed": ArenaChanged;
+  "share.state": ShareStatus;
+  "share.participantsChanged": ShareParticipants;
+  "share.joinRequested": ShareJoinRequested;
+  "share.audit": ShareAuditAppended;
+  "share.chat": ShareChat;
+  "share.guestState": ShareGuestState;
+  "share.guestScope": ShareGuestScope;
+  "share.ended": ShareIdParams;
 }

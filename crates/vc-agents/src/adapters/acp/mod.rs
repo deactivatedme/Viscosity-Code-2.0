@@ -260,11 +260,13 @@ impl AgentAdapter for AcpAdapter {
             ProbeStrategy::Npm => {
                 let Some(path) = path else {
                     let package = self.npm_package.unwrap_or_default();
-                    let mut problems = vec![format!("npm install -g {package}")];
-                    if process::executable("npm", None).is_none() {
-                        problems.push("npm is not available on the host PATH".into());
-                    }
+                    let problems = vec![format!("npm install -g {package}")];
+                    let node_required = process::executable("npm", None).is_none();
                     return AdapterStatus {
+                        install_hint: Some(InstallHint::NpmPackage {
+                            package: package.to_owned(),
+                            node_required,
+                        }),
                         installed: false,
                         executable_path: None,
                         version: None,
@@ -288,6 +290,7 @@ impl AgentAdapter for AcpAdapter {
                 process::probe(path, &self.name, &[], |_, _| process::unknown_auth()).await
             }
             ProbeStrategy::ExecutableOnly => AdapterStatus {
+                install_hint: None,
                 installed: path.is_some(),
                 executable_path: path.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 version: None,

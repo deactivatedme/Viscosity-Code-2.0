@@ -1,6 +1,10 @@
 # Codeshare — design
 
-Status: **design, not implemented**. `docs/ROADMAP.md` records what exists.
+Status: **partly implemented.** Implemented and tested: the guest policy and principals in the
+dispatcher (§2), the encrypted transport, invites, the join/accept flow, resumption, and the relay
+(§2, §5), and the `share.*` RPC methods. Not implemented yet: co-editing and presence (§3),
+shared-session proposals and funded `metered_direct` sends (§4; guests are refused on every agent
+send), and the user interface. `docs/ROADMAP.md` records what exists.
 
 Codeshare lets two to four people work in the same project at the same time. One person hosts: the
 project, the files, the terminals, and the agents all live on the host's machine. Guests join from
@@ -99,6 +103,32 @@ the host and each guest, size and rate limits, idle timeouts, no persistence, no
 terminate TLS itself (certificate files) or sit behind a reverse proxy. Because traffic is
 end-to-end encrypted, a relay operator cannot read or alter it; TLS is still recommended to hide
 metadata. Running a relay opens a public port on that server and is the operator's decision.
+
+## Running a relay
+
+`viscosity-relay` is built with the workspace (`cargo build --release -p viscosity-relay`); Linux
+release builds publish it with an example systemd unit (`packaging/relay/viscosity-relay.service`).
+
+```sh
+viscosity-relay --listen 0.0.0.0:8787 \
+  --tls-cert /etc/viscosity-relay/fullchain.pem --tls-key /etc/viscosity-relay/privkey.pem
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--listen` | `127.0.0.1:8787` | Address and port. Use a public address only on a server you intend to expose. |
+| `--tls-cert`, `--tls-key` | none | PEM files; with both, the relay serves `wss://`. Without them, terminate TLS in a reverse proxy or use `ws://` on a trusted network. |
+| `--max-rooms` | 256 | Open rooms (one per running share). |
+| `--max-frame` | 1 MiB + 4 bytes | Largest frame accepted; larger frames close the sender's connection. |
+| `--idle-timeout` | 600 s | Rooms without traffic are closed. Peers send a ping every 20 s, so only dead rooms idle. |
+| `--max-connections-per-ip` | 16 | Simultaneous connections from one address. |
+
+A room is one host and up to four guest connections. On start the relay prints
+`{"type":"listening","url":…}`. It logs room open and close counts and byte totals only: no room
+ids, addresses, or frame contents. It keeps nothing on disk. `SIGINT`/`SIGTERM` stop accepting,
+close every room, and exit within five seconds. Hosts give the relay URL when starting a share
+(`share.start` with `relayUrl`); a host whose relay connection drops re-registers its room every five seconds,
+and guests reconnect within the five-minute resumption window.
 
 ## 6. Not in the first version
 

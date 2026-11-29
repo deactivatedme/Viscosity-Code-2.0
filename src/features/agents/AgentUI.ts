@@ -1,11 +1,6 @@
 import { activeEnvironment } from "../environments/settings";
 import { defaultAdapter } from "./defaultAdapter";
-import {
-  isCliIntegration,
-  npmMissingProblem,
-  resolveAdapterId,
-  visibleAdapters,
-} from "./catalog";
+import { isCliIntegration, resolveAdapterId, visibleAdapters } from "./catalog";
 import type { RoutingPolicy } from "../../protocol/generated/RoutingPolicy";
 import type { TaskKind } from "../../protocol/generated/TaskKind";
 import { usd } from "../stack/usageModel";
@@ -553,8 +548,12 @@ export class AgentUI {
 
   async installAdapter(adapter: AgentAdapterInfo) {
     const terminal = this.terminal();
-    const packageName = adapter.descriptor.npmPackage;
-    if (adapter.status.problems.includes(npmMissingProblem))
+    const hint = adapter.status.installHint;
+    const packageName =
+      hint?.kind === "npm_package"
+        ? hint.package
+        : adapter.descriptor.npmPackage;
+    if (hint?.kind === "npm_package" && hint.nodeRequired)
       throw new Error(
         "Node.js is required to install this adapter. Install Node.js (it includes npm), then refresh the agents.",
       );

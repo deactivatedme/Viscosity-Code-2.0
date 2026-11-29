@@ -193,6 +193,25 @@ const methods = {
   "arena.merge": true,
   "arena.cleanup": true,
   "arena.scoreboard": true,
+  "share.start": true,
+  "share.stop": true,
+  "share.status": true,
+  "share.update": true,
+  "share.createInvite": true,
+  "share.revokeInvite": true,
+  "share.participants": true,
+  "share.acceptJoin": true,
+  "share.rejectJoin": true,
+  "share.setPermissions": true,
+  "share.kick": true,
+  "share.audit": true,
+  "share.markSessionShared": true,
+  "share.markTerminalShared": true,
+  "share.chatSend": true,
+  "share.openFile": true,
+  "share.join": true,
+  "share.leave": true,
+  "share.reconnect": true,
 } satisfies Record<keyof Methods, true>;
 
 const events = {
@@ -224,6 +243,14 @@ const events = {
   "memory.changed": true,
   "extensions.changed": true,
   "arena.changed": true,
+  "share.state": true,
+  "share.participantsChanged": true,
+  "share.joinRequested": true,
+  "share.audit": true,
+  "share.chat": true,
+  "share.guestState": true,
+  "share.guestScope": true,
+  "share.ended": true,
 } satisfies Record<keyof Events, true>;
 
 test("the client and host expose the same protocol inventory", () => {

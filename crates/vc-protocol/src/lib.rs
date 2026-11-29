@@ -18,9 +18,11 @@ pub use intelligence::*;
 pub use lsp::*;
 mod remote;
 mod secret;
+mod share;
 pub use agents::*;
 pub use remote::*;
 pub use secret::Secret;
+pub use share::*;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -149,9 +151,11 @@ payload!(Empty {});
 payload!(ConfirmParams { confirm: bool });
 payload!(HelloResult {
     launch_path: Option<String>,
-    data_dir: String,
+    /// Absent for Codeshare guests.
+    data_dir: Option<String>,
     protocol_version: u32,
-    host_version: String,
+    /// Absent for Codeshare guests.
+    host_version: Option<String>,
     os: String,
     arch: String,
     hostname: String,

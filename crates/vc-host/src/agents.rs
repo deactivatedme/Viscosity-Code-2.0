@@ -18,7 +18,9 @@ impl Host {
             .into_os_string()
             .into_string()
             .map_err(|_| RpcError::invalid_params("Workspace path is not valid UTF-8"))?;
-        self.agents.create(params, cwd)
+        let session = self.agents.create(params, cwd)?;
+        self.share_new_session(&session);
+        Ok(session)
     }
     pub(super) fn agents_handoff(&self, req: AgentHandoffParams) -> Result<AgentSession> {
         let session = self.agents.session(&req.session_id)?;

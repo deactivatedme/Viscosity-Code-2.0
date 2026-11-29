@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { AgentAdapterInfo } from "../../protocol/generated/AgentAdapterInfo";
 import {
   availability,
-  npmMissingProblem,
+  groupAgents,
   resolveAdapterId,
   visibleAdapters,
 } from "./catalog";
@@ -35,6 +35,7 @@ function info(
       version: null,
       auth: { state: "unknown", method: null, plan: null },
       problems: [],
+      installHint: null,
       ...status,
     },
   };
@@ -60,9 +61,24 @@ test("missing ACP adapters offer installation, or say Node.js is required", () =
   ).toMatchObject({ kind: "install", text: "Adapter not installed" });
   expect(
     availability(
+      info("claude-acp", {
+        installed: false,
+        installHint: { kind: "npm_package", package: pkg, nodeRequired: false },
+      }),
+    ),
+  ).toMatchObject({ kind: "install", packageName: pkg });
+  expect(
+    availability(
       info(
         "claude-acp",
-        { installed: false, problems: [npmMissingProblem] },
+        {
+          installed: false,
+          installHint: {
+            kind: "npm_package",
+            package: pkg,
+            nodeRequired: true,
+          },
+        },
         pkg,
       ),
     ),
@@ -81,4 +97,27 @@ test("missing ACP adapters offer installation, or say Node.js is required", () =
       }),
     ).kind,
   ).toBe("signIn");
+});
+
+test("picker lists signed-in agents first and collapses missing ones", () => {
+  const signedIn = {
+    auth: { state: "authenticated" as const, method: null, plan: null },
+  };
+  const items = [
+    info("a-acp", { installed: false }),
+    info("b-acp"),
+    info("c-acp", signedIn),
+    info("d-acp", {
+      auth: { state: "unauthenticated", method: null, plan: null },
+    }),
+    info("e-acp", { installed: false }),
+  ];
+  const ids = (list: AgentAdapterInfo[]) =>
+    list.map(({ descriptor }) => descriptor.id);
+  const grouped = groupAgents(items);
+  expect(ids(grouped.usable)).toEqual(["c-acp", "b-acp", "d-acp"]);
+  expect(ids(grouped.more)).toEqual(["a-acp", "e-acp"]);
+  const current = groupAgents(items, "e-acp");
+  expect(ids(current.usable)).toEqual(["c-acp", "b-acp", "d-acp", "e-acp"]);
+  expect(ids(current.more)).toEqual(["a-acp"]);
 });

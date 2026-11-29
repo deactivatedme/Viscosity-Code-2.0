@@ -121,6 +121,19 @@ impl ConnectionOrder {
             host.dispatch(&method, params).await
         })
     }
+
+    pub fn dispatch_as(
+        &self,
+        host: Arc<Host>,
+        principal: crate::Principal,
+        method: String,
+        params: Value,
+    ) -> impl Future<Output = Result<Value, RpcError>> + Send + use<> {
+        let ordering_params = key(&method, &params);
+        self.schedule_key(ordering_params, async move {
+            host.dispatch_as(&principal, &method, params).await
+        })
+    }
 }
 
 #[cfg(test)]

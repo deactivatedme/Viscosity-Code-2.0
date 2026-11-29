@@ -20,6 +20,12 @@ vc-secrets.workspace = true
 vc-store.workspace = true
 vc-checkpoints.workspace = true
 vc-ssh.workspace = true
+vc-share.workspace = true
+tokio-tungstenite = "0.30"
+futures-util = "0.3"
+rand = "0.10"
+zeroize = "1.9"
+subtle = "2.6.1"
 vc-fs.workspace = true
 vc-git.workspace = true
 vc-lsp.workspace = true
@@ -39,3 +45,6 @@ tracing.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["process", "signal"] }
+
+[dev-dependencies]
+viscosity-relay = { path = "../viscosity-relay" }

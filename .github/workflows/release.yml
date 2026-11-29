@@ -44,6 +44,17 @@ jobs:
           sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2
       - run: npm ci
       - run: node scripts/ci-run.mjs "Installer build" -- npm run dist
+      - name: Build the Codeshare relay
+        run: node scripts/ci-run.mjs "Relay build" -- cargo build --release --locked -p viscosity-relay
+      - name: Upload the Codeshare relay
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: viscosity-relay-linux-x64
+          path: |
+            target/release/viscosity-relay
+            packaging/relay/viscosity-relay.service
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: viscosity-code-${{ matrix.os }}

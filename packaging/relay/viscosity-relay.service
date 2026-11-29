@@ -1,0 +1,30 @@
+# Example systemd unit for the Codeshare relay. Adjust the paths and the listen address.
+# Install: copy the binary to /usr/local/bin, this file to /etc/systemd/system/, then
+#   systemctl daemon-reload && systemctl enable --now viscosity-relay
+[Unit]
+Description=Viscosity Code Codeshare relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/viscosity-relay --listen 0.0.0.0:8787 \
+  --tls-cert /etc/viscosity-relay/fullchain.pem --tls-key /etc/viscosity-relay/privkey.pem
+Restart=on-failure
+RestartSec=5
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+ReadOnlyPaths=/etc/viscosity-relay
+
+[Install]
+WantedBy=multi-user.target

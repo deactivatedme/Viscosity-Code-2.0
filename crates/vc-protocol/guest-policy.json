@@ -1,0 +1,842 @@
+{
+  "version": 1,
+  "comment": "Guest access for Codeshare. Every method in methods.json is classified; unknown methods are denied. Owner requests are not affected. See docs/CODESHARE.md.",
+  "permissions": [
+    "edit",
+    "propose",
+    "terminal",
+    "git",
+    "metered_direct"
+  ],
+  "constraints": {
+    "path_in_shared_root": "Absolute path, or array of absolute paths, each resolving (symlinks followed) inside the share's root.",
+    "path_relative_to_shared_root": "Relative path, or array of relative paths, each resolving (symlinks followed) inside the share's root when joined to it.",
+    "path_is_shared_root": "Resolves to exactly the share's root.",
+    "git_root_is_shared_root": "Resolves to exactly the share's root, and that root is the repository's top level (contains .git), so repository-relative paths stay inside it.",
+    "workspace_is_shared": "Equals the shared workspace id.",
+    "session_is_shared": "An agent session the owner marked shared.",
+    "terminal_is_shared": "A terminal the owner marked shared.",
+    "watch_owned_by_guest": "A watch this guest connection created.",
+    "search_owned_by_guest": "A search this guest connection started.",
+    "absent_or_false": "Missing, null, or false."
+  },
+  "methods": {
+    "host.hello": {
+      "access": "allowed"
+    },
+    "workspace.open": {
+      "access": "allowed",
+      "params": {
+        "path": "path_is_shared_root"
+      }
+    },
+    "workspace.recent": {
+      "access": "denied"
+    },
+    "workspace.saveState": {
+      "access": "denied"
+    },
+    "workspace.forget": {
+      "access": "denied"
+    },
+    "workspace.forgetAll": {
+      "access": "denied"
+    },
+    "settings.getAll": {
+      "access": "denied"
+    },
+    "settings.set": {
+      "access": "denied"
+    },
+    "settings.remove": {
+      "access": "denied"
+    },
+    "fs.readDir": {
+      "access": "allowed",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "fs.stat": {
+      "access": "allowed",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "fs.readFile": {
+      "access": "allowed",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "fs.readBinary": {
+      "access": "allowed",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "fs.writeFile": {
+      "access": "allowed_with:edit",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "fs.writeBinary": {
+      "access": "allowed_with:edit",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "fs.createFile": {
+      "access": "allowed_with:edit",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "fs.createDir": {
+      "access": "allowed_with:edit",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "fs.rename": {
+      "access": "allowed_with:edit",
+      "params": {
+        "from": "path_in_shared_root",
+        "to": "path_in_shared_root"
+      }
+    },
+    "fs.copy": {
+      "access": "allowed_with:edit",
+      "params": {
+        "from": "path_in_shared_root",
+        "to": "path_in_shared_root"
+      }
+    },
+    "fs.delete": {
+      "access": "allowed_with:edit",
+      "params": {
+        "path": "path_in_shared_root",
+        "permanent": "absent_or_false"
+      }
+    },
+    "fs.watch": {
+      "access": "allowed",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "fs.unwatch": {
+      "access": "allowed",
+      "params": {
+        "watchId": "watch_owned_by_guest"
+      }
+    },
+    "recovery.put": {
+      "access": "denied"
+    },
+    "recovery.get": {
+      "access": "denied"
+    },
+    "recovery.list": {
+      "access": "denied"
+    },
+    "recovery.delete": {
+      "access": "denied"
+    },
+    "pty.shells": {
+      "access": "denied"
+    },
+    "pty.spawn": {
+      "access": "denied"
+    },
+    "pty.write": {
+      "access": "allowed_with:terminal",
+      "params": {
+        "ptyId": "terminal_is_shared"
+      }
+    },
+    "pty.resize": {
+      "access": "allowed_with:terminal",
+      "params": {
+        "ptyId": "terminal_is_shared"
+      }
+    },
+    "pty.kill": {
+      "access": "denied"
+    },
+    "pty.close": {
+      "access": "denied"
+    },
+    "pty.list": {
+      "access": "allowed"
+    },
+    "pty.attach": {
+      "access": "allowed",
+      "params": {
+        "ptyId": "terminal_is_shared"
+      }
+    },
+    "search.listFiles": {
+      "access": "allowed",
+      "params": {
+        "root": "path_in_shared_root"
+      }
+    },
+    "search.start": {
+      "access": "allowed",
+      "params": {
+        "root": "path_in_shared_root"
+      }
+    },
+    "search.cancel": {
+      "access": "allowed",
+      "params": {
+        "searchId": "search_owned_by_guest"
+      }
+    },
+    "search.replace": {
+      "access": "allowed_with:edit",
+      "params": {
+        "root": "path_in_shared_root",
+        "paths": "path_in_shared_root"
+      }
+    },
+    "backgrounds.list": {
+      "access": "denied"
+    },
+    "backgrounds.add": {
+      "access": "denied"
+    },
+    "backgrounds.get": {
+      "access": "denied"
+    },
+    "backgrounds.remove": {
+      "access": "denied"
+    },
+    "agents.adapters": {
+      "access": "denied"
+    },
+    "agents.createSession": {
+      "access": "denied"
+    },
+    "agents.listSessions": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared"
+      }
+    },
+    "agents.getSession": {
+      "access": "allowed",
+      "params": {
+        "sessionId": "session_is_shared"
+      }
+    },
+    "agents.send": {
+      "access": "allowed_with:metered_direct",
+      "params": {
+        "sessionId": "session_is_shared"
+      }
+    },
+    "agents.cancel": {
+      "access": "denied"
+    },
+    "agents.respondPermission": {
+      "access": "denied"
+    },
+    "agents.updateSession": {
+      "access": "denied"
+    },
+    "agents.deleteSession": {
+      "access": "denied"
+    },
+    "agents.deleteAllSessions": {
+      "access": "denied"
+    },
+    "agents.exportSession": {
+      "access": "denied"
+    },
+    "agents.searchSessions": {
+      "access": "denied"
+    },
+    "git.info": {
+      "access": "allowed",
+      "params": {
+        "root": "git_root_is_shared_root"
+      }
+    },
+    "git.status": {
+      "access": "allowed",
+      "params": {
+        "root": "git_root_is_shared_root"
+      }
+    },
+    "git.diffFile": {
+      "access": "allowed",
+      "params": {
+        "root": "git_root_is_shared_root",
+        "path": "path_relative_to_shared_root"
+      }
+    },
+    "git.stage": {
+      "access": "allowed_with:git",
+      "params": {
+        "root": "git_root_is_shared_root",
+        "paths": "path_relative_to_shared_root"
+      }
+    },
+    "git.unstage": {
+      "access": "allowed_with:git",
+      "params": {
+        "root": "git_root_is_shared_root",
+        "paths": "path_relative_to_shared_root"
+      }
+    },
+    "git.discard": {
+      "access": "denied"
+    },
+    "git.commit": {
+      "access": "allowed_with:git",
+      "params": {
+        "root": "git_root_is_shared_root"
+      }
+    },
+    "git.branches": {
+      "access": "allowed",
+      "params": {
+        "root": "git_root_is_shared_root"
+      }
+    },
+    "git.checkout": {
+      "access": "denied"
+    },
+    "git.log": {
+      "access": "allowed",
+      "params": {
+        "root": "git_root_is_shared_root",
+        "path": "path_relative_to_shared_root"
+      }
+    },
+    "git.diffRefs": {
+      "access": "allowed",
+      "params": {
+        "root": "git_root_is_shared_root"
+      }
+    },
+    "git.fileAtRef": {
+      "access": "allowed",
+      "params": {
+        "root": "git_root_is_shared_root",
+        "path": "path_relative_to_shared_root"
+      }
+    },
+    "git.worktrees": {
+      "access": "denied"
+    },
+    "git.worktreeAdd": {
+      "access": "denied"
+    },
+    "git.worktreeRemove": {
+      "access": "denied"
+    },
+    "git.mergeCheck": {
+      "access": "denied"
+    },
+    "git.merge": {
+      "access": "denied"
+    },
+    "git.commitAll": {
+      "access": "allowed_with:git",
+      "params": {
+        "root": "git_root_is_shared_root"
+      }
+    },
+    "crews.list": {
+      "access": "denied"
+    },
+    "crews.save": {
+      "access": "denied"
+    },
+    "crews.delete": {
+      "access": "denied"
+    },
+    "missions.create": {
+      "access": "denied"
+    },
+    "missions.list": {
+      "access": "denied"
+    },
+    "missions.get": {
+      "access": "denied"
+    },
+    "missions.updatePlan": {
+      "access": "denied"
+    },
+    "missions.approvePlan": {
+      "access": "denied"
+    },
+    "missions.pause": {
+      "access": "denied"
+    },
+    "missions.resume": {
+      "access": "denied"
+    },
+    "missions.cancel": {
+      "access": "denied"
+    },
+    "missions.approveMerge": {
+      "access": "denied"
+    },
+    "missions.rejectTask": {
+      "access": "denied"
+    },
+    "missions.retryTask": {
+      "access": "denied"
+    },
+    "missions.passport": {
+      "access": "denied"
+    },
+    "missions.finish": {
+      "access": "denied"
+    },
+    "missions.delete": {
+      "access": "denied"
+    },
+    "accounts.providers": {
+      "access": "denied"
+    },
+    "accounts.secretStore": {
+      "access": "denied"
+    },
+    "accounts.list": {
+      "access": "denied"
+    },
+    "accounts.create": {
+      "access": "denied"
+    },
+    "accounts.update": {
+      "access": "denied"
+    },
+    "accounts.delete": {
+      "access": "denied"
+    },
+    "accounts.check": {
+      "access": "denied"
+    },
+    "accounts.models": {
+      "access": "denied"
+    },
+    "accounts.envVarPresent": {
+      "access": "denied"
+    },
+    "usage.summary": {
+      "access": "denied"
+    },
+    "usage.daily": {
+      "access": "denied"
+    },
+    "usage.activeSessions": {
+      "access": "denied"
+    },
+    "usage.limits": {
+      "access": "denied"
+    },
+    "usage.clear": {
+      "access": "denied"
+    },
+    "routing.getPolicy": {
+      "access": "denied"
+    },
+    "routing.setPolicy": {
+      "access": "denied"
+    },
+    "routing.recommend": {
+      "access": "denied"
+    },
+    "agents.handoff": {
+      "access": "denied"
+    },
+    "servers.list": {
+      "access": "denied"
+    },
+    "servers.create": {
+      "access": "denied"
+    },
+    "servers.update": {
+      "access": "denied"
+    },
+    "servers.delete": {
+      "access": "denied"
+    },
+    "servers.connect": {
+      "access": "denied"
+    },
+    "servers.disconnect": {
+      "access": "denied"
+    },
+    "servers.connections": {
+      "access": "denied"
+    },
+    "servers.probe": {
+      "access": "denied"
+    },
+    "servers.forgetHostKey": {
+      "access": "denied"
+    },
+    "servers.log": {
+      "access": "denied"
+    },
+    "servers.terminal.spawn": {
+      "access": "denied"
+    },
+    "servers.terminal.write": {
+      "access": "denied"
+    },
+    "servers.terminal.resize": {
+      "access": "denied"
+    },
+    "servers.terminal.close": {
+      "access": "denied"
+    },
+    "servers.terminal.attach": {
+      "access": "denied"
+    },
+    "tunnels.add": {
+      "access": "denied"
+    },
+    "tunnels.list": {
+      "access": "denied"
+    },
+    "tunnels.check": {
+      "access": "denied"
+    },
+    "tunnels.remove": {
+      "access": "denied"
+    },
+    "servers.helperStatus": {
+      "access": "denied"
+    },
+    "servers.helperInstall": {
+      "access": "denied"
+    },
+    "servers.helperUninstall": {
+      "access": "denied"
+    },
+    "servers.attach": {
+      "access": "denied"
+    },
+    "servers.detach": {
+      "access": "denied"
+    },
+    "checkpoints.create": {
+      "access": "denied"
+    },
+    "checkpoints.list": {
+      "access": "denied"
+    },
+    "checkpoints.rename": {
+      "access": "denied"
+    },
+    "checkpoints.pin": {
+      "access": "denied"
+    },
+    "checkpoints.delete": {
+      "access": "denied"
+    },
+    "checkpoints.diff": {
+      "access": "denied"
+    },
+    "checkpoints.fileContent": {
+      "access": "denied"
+    },
+    "checkpoints.restore": {
+      "access": "denied"
+    },
+    "checkpoints.turns": {
+      "access": "denied"
+    },
+    "health.run": {
+      "access": "denied"
+    },
+    "health.history": {
+      "access": "denied"
+    },
+    "health.latest": {
+      "access": "denied"
+    },
+    "tasks.run": {
+      "access": "denied"
+    },
+    "tasks.cancel": {
+      "access": "denied"
+    },
+    "memory.list": {
+      "access": "denied"
+    },
+    "memory.save": {
+      "access": "denied"
+    },
+    "memory.delete": {
+      "access": "denied"
+    },
+    "memory.clear": {
+      "access": "denied"
+    },
+    "memory.import": {
+      "access": "denied"
+    },
+    "extensions.list": {
+      "access": "denied"
+    },
+    "extensions.inspect": {
+      "access": "denied"
+    },
+    "extensions.install": {
+      "access": "denied"
+    },
+    "extensions.setEnabled": {
+      "access": "denied"
+    },
+    "extensions.uninstall": {
+      "access": "denied"
+    },
+    "extensions.contributions": {
+      "access": "denied"
+    },
+    "index.status": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared"
+      }
+    },
+    "index.rebuild": {
+      "access": "denied"
+    },
+    "index.symbols": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared"
+      }
+    },
+    "index.fileSymbols": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared",
+        "path": "path_relative_to_shared_root"
+      }
+    },
+    "index.dependencies": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared",
+        "path": "path_relative_to_shared_root"
+      }
+    },
+    "index.graph": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared"
+      }
+    },
+    "index.context": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared"
+      }
+    },
+    "lsp.status": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared"
+      }
+    },
+    "lsp.open": {
+      "access": "denied"
+    },
+    "lsp.change": {
+      "access": "denied"
+    },
+    "lsp.save": {
+      "access": "denied"
+    },
+    "lsp.close": {
+      "access": "denied"
+    },
+    "lsp.stop": {
+      "access": "denied"
+    },
+    "lsp.completion": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared",
+        "path": "path_in_shared_root"
+      }
+    },
+    "lsp.resolveCompletion": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared",
+        "path": "path_in_shared_root"
+      }
+    },
+    "lsp.hover": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared",
+        "path": "path_in_shared_root"
+      }
+    },
+    "lsp.signatureHelp": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared",
+        "path": "path_in_shared_root"
+      }
+    },
+    "lsp.definition": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared",
+        "path": "path_in_shared_root"
+      }
+    },
+    "lsp.references": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared",
+        "path": "path_in_shared_root"
+      }
+    },
+    "lsp.documentSymbols": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared",
+        "path": "path_in_shared_root"
+      }
+    },
+    "lsp.prepareRename": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared",
+        "path": "path_in_shared_root"
+      }
+    },
+    "lsp.rename": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared",
+        "path": "path_in_shared_root"
+      }
+    },
+    "lsp.format": {
+      "access": "allowed",
+      "params": {
+        "workspaceId": "workspace_is_shared",
+        "path": "path_in_shared_root"
+      }
+    },
+    "lsp.restart": {
+      "access": "denied"
+    },
+    "timeline.query": {
+      "access": "denied"
+    },
+    "review.start": {
+      "access": "denied"
+    },
+    "arena.create": {
+      "access": "denied"
+    },
+    "arena.list": {
+      "access": "denied"
+    },
+    "arena.get": {
+      "access": "denied"
+    },
+    "arena.cancel": {
+      "access": "denied"
+    },
+    "arena.pick": {
+      "access": "denied"
+    },
+    "arena.merge": {
+      "access": "denied"
+    },
+    "arena.cleanup": {
+      "access": "denied"
+    },
+    "arena.scoreboard": {
+      "access": "denied"
+    },
+    "share.start": {
+      "access": "denied"
+    },
+    "share.stop": {
+      "access": "denied"
+    },
+    "share.status": {
+      "access": "denied"
+    },
+    "share.update": {
+      "access": "denied"
+    },
+    "share.createInvite": {
+      "access": "denied"
+    },
+    "share.revokeInvite": {
+      "access": "denied"
+    },
+    "share.participants": {
+      "access": "allowed"
+    },
+    "share.acceptJoin": {
+      "access": "denied"
+    },
+    "share.rejectJoin": {
+      "access": "denied"
+    },
+    "share.setPermissions": {
+      "access": "denied"
+    },
+    "share.kick": {
+      "access": "denied"
+    },
+    "share.audit": {
+      "access": "denied"
+    },
+    "share.markSessionShared": {
+      "access": "denied"
+    },
+    "share.markTerminalShared": {
+      "access": "denied"
+    },
+    "share.chatSend": {
+      "access": "allowed"
+    },
+    "share.openFile": {
+      "access": "allowed",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "share.join": {
+      "access": "denied"
+    },
+    "share.leave": {
+      "access": "denied"
+    },
+    "share.reconnect": {
+      "access": "denied"
+    }
+  },
+  "events": {
+    "fs.changed": "watch_owned_by_guest",
+    "pty.data": "terminal_is_shared",
+    "pty.exit": "terminal_is_shared",
+    "search.matches": "search_owned_by_guest",
+    "search.done": "search_owned_by_guest",
+    "agents.event": "session_is_shared",
+    "agents.sessionChanged": "session_is_shared",
+    "lsp.diagnostics": "workspace_is_shared"
+  }
+}

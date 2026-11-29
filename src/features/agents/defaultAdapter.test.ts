@@ -25,6 +25,7 @@ function adapter(id: string, installed = true): AgentAdapterInfo {
       version: null,
       auth: { state: "unknown", method: null, plan: null },
       problems: [],
+      installHint: null,
     },
   };
 }

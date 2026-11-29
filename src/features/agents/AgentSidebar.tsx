@@ -17,7 +17,7 @@ import { Switch } from "../../design/primitives/settingsControls";
 import { missionStore } from "../missions/MissionUI";
 import { agentStore } from "./AgentUI";
 import { useSetting } from "../settings/settingsStore";
-import { availability, npmMissingProblem, visibleAdapters } from "./catalog";
+import { availability, visibleAdapters } from "./catalog";
 import type { AgentUI } from "./AgentUI";
 import styles from "./agents.module.css";
 
@@ -138,15 +138,9 @@ export function AgentSidebar({
                 {state.kind === "install" && (
                   <InstallAdapter ui={ui} item={{ descriptor, status }} />
                 )}
-                {status.problems
-                  .filter(
-                    (problem) =>
-                      state.kind !== "needsNode" ||
-                      problem !== npmMissingProblem,
-                  )
-                  .map((problem) => (
-                    <div key={problem}>{problem}</div>
-                  ))}
+                {status.problems.map((problem) => (
+                  <div key={problem}>{problem}</div>
+                ))}
                 {status.installed &&
                   status.auth.state !== "authenticated" &&
                   (descriptor.kind !== "acp" ||

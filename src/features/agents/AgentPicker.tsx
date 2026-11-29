@@ -1,6 +1,13 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
-import { Bot, Check, ChevronDown, Search, TriangleAlert } from "lucide-react";
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Search,
+  TriangleAlert,
+} from "lucide-react";
 import {
   Popover,
   returnFocusFrom,
@@ -12,7 +19,7 @@ import type { AgentSession } from "../../protocol/generated/AgentSession";
 import type { PermissionMode } from "../../protocol/generated/PermissionMode";
 import { showError } from "../../shell/toasts";
 import { useSetting } from "../settings/settingsStore";
-import { availability, visibleAdapters } from "./catalog";
+import { availability, groupAgents, visibleAdapters } from "./catalog";
 import { agentStore } from "./AgentUI";
 import type { AgentUI } from "./AgentUI";
 import { RoutingHint } from "./RoutingActions";
@@ -105,6 +112,7 @@ export function AgentPicker({
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [filter, setFilter] = useState("");
   const [custom, setCustom] = useState<string>();
+  const [showMore, setShowMore] = useState(false);
   const surface = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   // Opened by the "Agent Options" command rather than a click.
@@ -121,7 +129,7 @@ export function AgentPicker({
     const list = visibleAdapters(adapters, showCli);
     // A session on a hidden CLI integration keeps its own row.
     if (adapter && !list.includes(adapter)) list.unshift(adapter);
-    return list;
+    return groupAgents(list, adapter?.descriptor.id);
   }, [adapters, showCli, adapter]);
   const models = isAcp
     ? (sessionOptions?.models ?? []).map((model) => ({
@@ -159,6 +167,46 @@ export function AgentPicker({
     onOpenChange(false);
     if (model !== (session.model ?? ""))
       void update({ sessionId: session.id, model });
+  }
+
+  function agentRow(item: AgentAdapterInfo) {
+    if (!session) return null;
+    const state = availability(item);
+    const current = item.descriptor.id === session.adapterId;
+    const usable = item.status.installed && (fresh || current);
+    return (
+      <Row
+        key={item.descriptor.id}
+        icon={<Bot size={16} />}
+        label={item.descriptor.name}
+        description={state.text}
+        selected={current}
+        disabled={!usable}
+        onChoose={() => chooseAgent(item)}
+        trail={
+          state.kind === "install" ? (
+            <button
+              type="button"
+              className={menu.inlineAction}
+              onClick={() => void ui.installAdapter(item).catch(showError)}
+            >
+              Install
+            </button>
+          ) : state.kind === "signIn" &&
+            ["cursor-acp", "devin-acp", "claude-code", "codex"].includes(
+              item.descriptor.id,
+            ) ? (
+            <button
+              type="button"
+              className={menu.inlineAction}
+              onClick={() => void ui.signIn(item).catch(showError)}
+            >
+              Sign in
+            </button>
+          ) : undefined
+        }
+      />
+    );
   }
 
   function keys(event: KeyboardEvent<HTMLDivElement>) {
@@ -201,6 +249,7 @@ export function AgentPicker({
           setAnchor(event.currentTarget);
           setFilter("");
           setCustom(undefined);
+          setShowMore(false);
           onOpenChange(!open);
         }}
       >
@@ -228,49 +277,37 @@ export function AgentPicker({
         {session && (
           <ScrollArea className={styles.body}>
             <div className={menu.section}>Agent</div>
-            {agents.map((item) => {
-              const state = availability(item);
-              const current = item.descriptor.id === session.adapterId;
-              const usable = item.status.installed && (fresh || current);
-              return (
-                <Row
-                  key={item.descriptor.id}
-                  icon={<Bot size={16} />}
-                  label={item.descriptor.name}
-                  description={state.text}
-                  selected={current}
-                  disabled={!usable}
-                  onChoose={() => chooseAgent(item)}
-                  trail={
-                    state.kind === "install" ? (
-                      <button
-                        type="button"
-                        className={menu.inlineAction}
-                        onClick={() =>
-                          void ui.installAdapter(item).catch(showError)
-                        }
-                      >
-                        Install
-                      </button>
-                    ) : state.kind === "signIn" &&
-                      [
-                        "cursor-acp",
-                        "devin-acp",
-                        "claude-code",
-                        "codex",
-                      ].includes(item.descriptor.id) ? (
-                      <button
-                        type="button"
-                        className={menu.inlineAction}
-                        onClick={() => void ui.signIn(item).catch(showError)}
-                      >
-                        Sign in
-                      </button>
-                    ) : undefined
+            {agents.usable.map(agentRow)}
+            {agents.more.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className={menu.item}
+                  data-picker-item=""
+                  aria-expanded={showMore}
+                  tabIndex={-1}
+                  onPointerMove={(event) =>
+                    event.currentTarget.focus({ preventScroll: true })
                   }
-                />
-              );
-            })}
+                  onClick={() => setShowMore((value) => !value)}
+                >
+                  <span className={menu.icon} aria-hidden="true">
+                    {showMore ? (
+                      <ChevronDown size={16} />
+                    ) : (
+                      <ChevronRight size={16} />
+                    )}
+                  </span>
+                  <span className={menu.text}>
+                    <span className={menu.label}>More agents</span>
+                    <span className={menu.description}>
+                      {agents.more.length} not installed
+                    </span>
+                  </span>
+                </button>
+                {showMore && agents.more.map(agentRow)}
+              </>
+            )}
             {!fresh && (
               <p className={styles.note}>
                 The agent is fixed once a conversation has started.
