@@ -6,6 +6,7 @@ import { readFile, writeFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createFixture } from "./smoke-fixture.mjs";
+import { startWindowManager } from "./window-manager.mjs";
 
 const windows = process.platform === "win32";
 const os = windows ? "win" : "linux";
@@ -13,6 +14,9 @@ const output = resolve(process.env.VC_SMOKE_ARTIFACTS ?? "tmp/shots");
 const { profile, app, fixture, env, source, executable } =
   await createFixture(output);
 const planPath = join(profile, "plan.json");
+const windowManager = windows ? null : await startWindowManager();
+// Windows maximizes natively; Linux needs a window manager on the Xvfb display.
+const canMaximize = windows || !!windowManager;
 const mark = (number, name) =>
   `${os}-${String(number).padStart(2, "0")}-${name}`;
 const states = [
@@ -20,6 +24,7 @@ const states = [
     name: mark(1, "greeting"),
     before: [
       { waitForSelector: 'nav[aria-label="Views"]' },
+      { waitForSelector: "[data-titlebar]" },
       { waitForText: "Good ", selector: "h1", timeoutMs: 90_000 },
     ],
   },
@@ -104,6 +109,8 @@ const states = [
       { setSetting: ["layout.mode", "ide"] },
       { setSetting: ["appearance.theme", "ink"] },
       { waitForSelector: 'nav[aria-label="Activity"]' },
+      // Let colour transitions from the theme switch settle before capture.
+      { delayMs: 500 },
     ],
   },
   {
@@ -111,7 +118,7 @@ const states = [
     before: [
       { setSetting: ["agents.claude.executable", executable] },
       { setSetting: ["agents.defaultAdapter", "claude-code"] },
-      { setSetting: ["agents.preferAcp", false] },
+      { setSetting: ["agents.showCliIntegrations", true] },
       { setSetting: ["layout.mode", "chat"] },
       { command: "view.showAgents" },
       {
@@ -140,6 +147,27 @@ const states = [
       { waitForText: "Write", selector: "details summary" },
     ],
   },
+  {
+    name: mark(9, "maximized"),
+    before: [
+      { click: '[data-titlebar] button[aria-label="Maximize"]' },
+      ...(canMaximize
+        ? [
+            {
+              waitForSelector: '[data-titlebar] button[aria-label="Restore"]',
+            },
+          ]
+        : []),
+      { delayMs: 600 },
+    ],
+    after: canMaximize
+      ? [
+          { click: '[data-titlebar] button[aria-label="Restore"]' },
+          { waitForSelector: '[data-titlebar] button[aria-label="Maximize"]' },
+          { delayMs: 600 },
+        ]
+      : undefined,
+  },
 ];
 const marks = states.flatMap(({ name, after }) =>
   after ? [name, `${name}-after`] : [name],
@@ -166,6 +194,7 @@ child.on("error", (error) => {
 const stages = [];
 const report = {
   platform: os,
+  windowManager: windows ? "native" : (windowManager?.name ?? null),
   webview2Version: process.env.VC_WEBVIEW2_VERSION ?? null,
   stages,
   nativeWindow: null,
@@ -289,6 +318,29 @@ try {
           assert.equal(snapshot.sourceControl.detected, true);
         if (name === mark(6, "femboy"))
           assert.equal(snapshot.accent, "#ff4f9a");
+        if (name === mark(1, "greeting")) {
+          assert(snapshot.window?.titleBar, "No custom title bar");
+          assert.deepEqual(snapshot.window.controls, [
+            "Minimize",
+            "Maximize",
+            "Close",
+          ]);
+        }
+        if (name === mark(9, "maximized") && canMaximize) {
+          assert.equal(snapshot.window.maximized, "true");
+          assert.equal(snapshot.window.frame, "false");
+          const before = stages.find(
+            (item) => item.mark === mark(8, "chat"),
+          )?.innerSize;
+          assert(
+            before &&
+              snapshot.innerSize[0] * snapshot.innerSize[1] >
+                before[0] * before[1],
+            "Maximize did not enlarge the window",
+          );
+        }
+        if (name === `${mark(9, "maximized")}-after`)
+          assert.equal(snapshot.window.maximized, "false");
         if (name === mark(7, "ide-ink")) {
           assert.equal(snapshot.layout, "ide");
           assert.equal(snapshot.accent, "#e8e8ea");
@@ -325,6 +377,7 @@ try {
     child.kill();
     await exited;
   }
+  windowManager?.stop();
   await rm(profile, {
     recursive: true,
     force: true,

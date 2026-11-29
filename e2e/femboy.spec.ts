@@ -139,7 +139,7 @@ test("Femboy Mode animates, persists, changes variant and restores the previous 
     .getByRole("navigation", { name: "Settings categories" })
     .getByRole("button", { name: "Appearance", exact: true });
   await appearance.click();
-  await choose(page, "Femboy Variant", "night");
+  await choose(page, "Femboy Variant", "Night");
   await expect.poll(() => token(page, "--vc-accent")).toBe("#ff6fb1");
   await expect.poll(() => token(page, "--vc-bg-0-solid")).toBe("#1a0b14");
   await page.getByRole("tab", { name: "index.ts" }).click();
@@ -151,7 +151,7 @@ test("Femboy Mode animates, persists, changes variant and restores the previous 
 
   await page.getByRole("tab", { name: /Settings/ }).click();
   await appearance.click();
-  await choose(page, "Motion", "off");
+  await choose(page, "Motion", "Off");
   await expect.poll(async () => (await canvasSample(canvas)).pixels).toBe(0);
   await mode.click();
   await expect(mode).toHaveAttribute("aria-checked", "false");

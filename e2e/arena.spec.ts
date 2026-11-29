@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { chooseOption } from "./select";
 import { execFile } from "node:child_process";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -99,9 +100,10 @@ test("compares isolated contestants, merges a user pick and displays recorded co
   await expect(second.getByText("Exit 0", { exact: true })).toBeVisible();
   expect(await readFile(join(workspace, "shared.txt"), "utf8")).toBe("base\n");
   await page.screenshot({ path: "tmp/shots/p6a-arena.png" });
-  await arena
-    .getByLabel("File changed by multiple contestants")
-    .selectOption("shared.txt");
+  await chooseOption(
+    arena.getByLabel("File changed by multiple contestants"),
+    "shared.txt",
+  );
   await arena
     .getByRole("button", {
       name: "Compare Claude Code (CLI) 1 ↔ Codex (CLI) 2",

@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { chooseOption } from "./select";
 import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { workspaceTest } from "./workspace-fixture";
@@ -88,7 +89,7 @@ test("reviews the recorded turn with a different adapter and prefills findings",
   await composer.press("Enter");
   await page.getByRole("button", { name: "Shadow Review…" }).click();
   const dialog = page.getByRole("dialog", { name: "Shadow Review" });
-  await dialog.getByLabel("Reviewer").selectOption("codex");
+  await chooseOption(dialog.getByLabel("Reviewer"), "Codex (CLI)");
   await dialog.getByLabel("Focus note").fill("Check tests");
   await dialog.getByRole("button", { name: "Start Review" }).click();
   const review = page.getByRole("region", { name: "Shadow Review result" });

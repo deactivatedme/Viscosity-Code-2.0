@@ -29,15 +29,13 @@
   flex: 0 0 var(--vc-tab-h);
   min-width: 0;
   align-items: stretch;
+  gap: var(--vc-space-1);
+  padding-inline-start: var(--vc-space-2);
   background: var(--vc-bg-1);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-}
-.tabs::after {
-  content: "";
-  flex: 1;
-  border-bottom: var(--vc-border);
+  box-shadow: inset 0 calc(var(--vc-border-width) * -1) 0 var(--vc-line-1);
 }
 .tab {
   flex: none;
@@ -46,28 +44,34 @@
   gap: var(--vc-space-3);
   position: relative;
   height: var(--vc-tab-h);
-  padding-inline-end: var(--vc-space-5);
+  padding-inline-end: var(--vc-space-4);
   color: var(--vc-fg-2);
-  border-bottom: var(--vc-border);
-  border-right: var(--vc-border);
+  border-radius: min(var(--vc-radius-1), 8px) min(var(--vc-radius-1), 8px) 0 0;
+  transition:
+    background-color var(--vc-motion-hover) var(--vc-ease),
+    color var(--vc-motion-hover) var(--vc-ease);
 }
 .tab:hover {
   color: var(--vc-fg-0);
+  background: var(--vc-bg-2);
 }
 .tab[data-selected="true"] {
   background: var(--vc-bg-0);
   color: var(--vc-fg-0);
-  border-bottom-color: transparent;
+  box-shadow:
+    inset var(--vc-border-width) 0 0 var(--vc-line-1),
+    inset calc(var(--vc-border-width) * -1) 0 0 var(--vc-line-1);
 }
 .tab[data-selected="true"]::before {
   content: "";
   position: absolute;
   inset: 0 0 auto;
-  height: var(--vc-border-width);
+  height: 2px;
+  border-radius: inherit;
   background: var(--vc-line-2);
 }
 .group[data-active="true"] .tab[data-selected="true"]::before {
-  background: var(--vc-accent);
+  background: var(--vc-fg-0);
 }
 .tab[data-external="true"] {
   color: var(--vc-warn);
@@ -80,6 +84,9 @@
   border: 0;
   white-space: nowrap;
   font-size: var(--vc-text-sm);
+}
+.tabLabel:focus-visible {
+  outline-offset: calc(var(--vc-focus-width) * -1);
 }
 .tabSlot {
   width: var(--vc-icon);

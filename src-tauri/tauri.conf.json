@@ -15,7 +15,7 @@
         "label": "main",
         "title": "Viscosity Code",
         "create": false,
-        "backgroundColor": "#262624",
+        "backgroundColor": "#0b0b0b",
         "width": 1280,
         "height": 800,
         "minWidth": 880,

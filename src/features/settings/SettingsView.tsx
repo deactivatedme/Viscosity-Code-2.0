@@ -17,6 +17,7 @@ import {
   NumberInput,
   SegmentedControl,
   Select,
+  sentenceCase,
   Switch,
 } from "../../design/primitives/settingsControls";
 import { HostError } from "../../host/connection";
@@ -249,6 +250,7 @@ function SettingRow({
             label={entry.title}
             value={String(value)}
             options={entry.enumValues}
+            format={sentenceCase}
             onChange={(next) => void set(next)}
           />
         ) : entry.type === "string[]" ? (

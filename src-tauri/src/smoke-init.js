@@ -95,6 +95,14 @@
       background: styles.getPropertyValue("--vc-bg-0").trim(),
       accent: styles.getPropertyValue("--vc-accent").trim(),
       themeType: root.dataset.themeType,
+      window: {
+        titleBar: !!document.querySelector("[data-titlebar]"),
+        maximized: root.dataset.windowMaximized ?? null,
+        frame: root.dataset.windowFrame ?? null,
+        controls: [
+          ...document.querySelectorAll('[data-titlebar] [role="group"] button'),
+        ].map((button) => button.getAttribute("aria-label")),
+      },
       layout: document.querySelector('nav[aria-label="Views"]')
         ? "chat"
         : document.querySelector('nav[aria-label="Activity"]')

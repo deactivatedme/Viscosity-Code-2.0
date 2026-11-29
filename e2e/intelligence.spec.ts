@@ -40,8 +40,8 @@ printf '%s\\n' '{"type":"system","subtype":"init","session_id":"fixture"}' '{"ty
       });
       await host.call("settings.set", {
         scope: "user",
-        key: "agents.preferAcp",
-        value: false,
+        key: "agents.showCliIntegrations",
+        value: true,
       });
     } finally {
       host.close();

@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as wait } from "node:timers/promises";
 import webdriver from "selenium-webdriver";
+import { startWindowManager } from "./window-manager.mjs";
 
 const { By, Builder, Key, until } = webdriver;
 const timeout = 15_000;
@@ -35,6 +36,7 @@ const dbPath = join(
 );
 let stage = "initialize";
 let driver;
+const windowManager = await startWindowManager();
 
 async function reserve() {
   const server = createServer().listen(0, "127.0.0.1");
@@ -324,6 +326,84 @@ try {
     console.log(
       "PASS relaunch restored the workspace, README tab, and saved line with no empty terminal panel",
     );
+
+    stage = "maximize and restore through the custom title bar";
+    const bar = await driver.wait(
+      until.elementLocated(By.css("[data-titlebar]")),
+      timeout,
+    );
+    const controls = await bar.findElements(
+      By.css('[role="group"][aria-label="Window"] button'),
+    );
+    assert.deepEqual(
+      await Promise.all(
+        controls.map((item) => item.getAttribute("aria-label")),
+      ),
+      ["Minimize", "Maximize", "Close"],
+    );
+    if (!windowManager) {
+      console.log(
+        "SKIP maximize/restore: no window manager is installed for this Xvfb display",
+      );
+    } else {
+      const size = async () => {
+        const [width, height] = await driver.executeScript(
+          "return [innerWidth, innerHeight]",
+        );
+        return width * height;
+      };
+      const restored = await size();
+      await bar.findElement(By.css('button[aria-label="Maximize"]')).click();
+      await poll(async () => (await size()) > restored, "a larger window");
+      await driver.wait(
+        until.elementLocated(
+          By.css('[data-titlebar] button[aria-label="Restore"]'),
+        ),
+        timeout,
+      );
+      assert.equal(
+        await driver.executeScript(
+          "return document.documentElement.dataset.windowMaximized",
+        ),
+        "true",
+      );
+      await screenshot(`${screenshotPrefix}-desktop-maximized`);
+      await driver
+        .findElement(By.css('[data-titlebar] button[aria-label="Restore"]'))
+        .click();
+      await poll(
+        async () => (await size()) === restored,
+        "the restored window size",
+      );
+      await driver.wait(
+        until.elementLocated(
+          By.css('[data-titlebar] button[aria-label="Maximize"]'),
+        ),
+        timeout,
+      );
+      console.log(
+        `PASS title bar Maximize grew the window and Restore returned it (${windowManager.name})`,
+      );
+    }
+
+    stage = "close through the custom title bar";
+    // The window closes while WebDriver waits for the click reply.
+    await driver
+      .findElement(By.css('[data-titlebar] button[aria-label="Close"]'))
+      .click()
+      .catch((error) => {
+        if (
+          !/Session terminated|no such window|disconnected/i.test(error.message)
+        )
+          throw error;
+      });
+    await poll(
+      async () => (await appProcesses()).roots === 0,
+      "the app to exit after Close",
+    );
+    await driver.quit().catch(() => {});
+    driver = undefined;
+    console.log("PASS title bar Close exited the app");
   }
 } catch (error) {
   console.error(`FAIL desktop step: ${stage}`, error);
@@ -336,6 +416,7 @@ try {
       console.error(error);
       process.exitCode = 1;
     });
+  windowManager?.stop();
   if (
     driverProcess.exitCode === null &&
     driverProcess.signalCode === null &&

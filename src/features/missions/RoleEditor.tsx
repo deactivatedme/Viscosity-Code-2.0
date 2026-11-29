@@ -65,45 +65,43 @@ export function RoleEditor({
       return;
     change({ ...value, permissionMode: id });
   }
+  const roleAdapters = adapters.filter(
+    ({ descriptor }) => !editing || descriptor.kind !== "http-api",
+  );
   return (
     <fieldset className={styles.role}>
       <legend>{label}</legend>
-      <label>
-        Adapter
-        <select
-          className={styles.select}
-          aria-label={`${label} adapter`}
+      <div>
+        <span>Adapter</span>
+        <Select
+          label={`${label} adapter`}
           value={value.adapterId}
-          onChange={(event) =>
+          placeholder="Choose an installed adapter"
+          options={roleAdapters.map(({ descriptor }) => descriptor.id)}
+          format={(id) =>
+            roleAdapters.find(({ descriptor }) => descriptor.id === id)
+              ?.descriptor.name ?? id
+          }
+          describe={(id) =>
+            roleAdapters.find(({ descriptor }) => descriptor.id === id)?.status
+              .installed
+              ? undefined
+              : "Not installed"
+          }
+          isDisabled={(id) =>
+            !roleAdapters.find(({ descriptor }) => descriptor.id === id)?.status
+              .installed
+          }
+          onChange={(id) =>
             change(
               missionRole(
-                adapters.find(
-                  ({ descriptor }) => descriptor.id === event.target.value,
-                ),
+                adapters.find(({ descriptor }) => descriptor.id === id),
                 editing,
               ),
             )
           }
-        >
-          <option value="" disabled>
-            Choose an installed adapter
-          </option>
-          {adapters
-            .filter(
-              ({ descriptor }) => !editing || descriptor.kind !== "http-api",
-            )
-            .map(({ descriptor, status }) => (
-              <option
-                key={descriptor.id}
-                value={descriptor.id}
-                disabled={!status.installed}
-              >
-                {descriptor.name}
-                {status.installed ? "" : " · Not installed"}
-              </option>
-            ))}
-        </select>
-      </label>
+        />
+      </div>
       <label>
         Model
         <TextInput

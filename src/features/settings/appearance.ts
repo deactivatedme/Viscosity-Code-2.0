@@ -53,7 +53,7 @@ export function applyInterfaceAppearance(
 }
 
 export function resolveThemeId(id: string, dark: boolean) {
-  return id === "auto" ? (dark ? "clay-dark" : "clay") : id;
+  return id === "auto" ? (dark ? "mono-dark" : "mono-light") : id;
 }
 
 export function connectAppearance() {
@@ -110,7 +110,6 @@ export function connectAppearance() {
             }
           : selected,
         opacity,
-        auto ? null : selected.type,
       );
       lastAuto = auto;
       lastTheme = selected;

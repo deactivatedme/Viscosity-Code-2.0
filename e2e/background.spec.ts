@@ -20,8 +20,8 @@ const test = workspaceTest((root) =>
 test("Ink stars really animate in the editor", async ({ page, workspace }) => {
   expect(workspace).toBeTruthy();
   await openSettings(page, "Background");
-  await choose(page, "Animation", "stars");
-  await choose(page, "Animation Density", "high");
+  await choose(page, "Animation", "Stars");
+  await choose(page, "Animation Density", "High");
   await page.getByRole("treeitem", { name: "index.ts" }).click();
   await expect(page.locator(".monaco-editor .view-lines")).toContainText(
     "Ink background test",
@@ -83,11 +83,11 @@ test("explains system-reduced motion and starts petals when asked", async ({
     .getByRole("group", { name: "Settings scope" })
     .getByRole("button", { name: "Workspace" })
     .click();
-  await choose(page, "Motion", "off");
+  await choose(page, "Motion", "Off");
   await expect(page.locator("html")).toHaveAttribute("data-motion", "off");
-  await choose(page, "Motion", "system");
+  await choose(page, "Motion", "System");
   await openSettings(page, "Background");
-  await choose(page, "Animation", "petals");
+  await choose(page, "Animation", "Petals");
   const paused = page.getByText(
     "Animation paused: your system asks for reduced motion",
   );

@@ -9,6 +9,7 @@ import { confirm } from "../../design/primitives/Dialog";
 import {
   NumberInput,
   Select,
+  sentenceCase,
   Switch,
 } from "../../design/primitives/settingsControls";
 import { Slider } from "../../design/primitives/Slider";
@@ -197,6 +198,7 @@ export function BackgroundSettings({ host }: { host: HostConnection }) {
             label="Animation"
             value={animation}
             options={["none", "petals", "stars"]}
+            format={sentenceCase}
             onChange={(value) =>
               void setSetting(
                 "background.animation",
@@ -219,6 +221,7 @@ export function BackgroundSettings({ host }: { host: HostConnection }) {
             label="Animation Density"
             value={density}
             options={["low", "medium", "high"]}
+            format={sentenceCase}
             onChange={(value) =>
               void setSetting(
                 "background.animationDensity",
@@ -420,6 +423,7 @@ export function BackgroundSettings({ host }: { host: HostConnection }) {
             label="Wallpaper Fit"
             value={fit}
             options={["cover", "contain"]}
+            format={sentenceCase}
             onChange={(next) =>
               void setSetting(
                 "background.wallpaperFit",
@@ -434,6 +438,7 @@ export function BackgroundSettings({ host }: { host: HostConnection }) {
             label="Wallpaper Position"
             value={position}
             options={["left", "center", "right"]}
+            format={sentenceCase}
             onChange={(next) =>
               void setSetting(
                 "background.wallpaperPosition",

@@ -1,3 +1,6 @@
+import { useSetting } from "../settings/settingsStore";
+import { visibleAdapters } from "../agents/catalog";
+import { Select } from "../../design/primitives/settingsControls";
 import { useEffect, useState } from "react";
 import { Button, TextInput } from "../../design/primitives/controls";
 import { ModalFrame } from "../../design/primitives/Dialog";
@@ -55,7 +58,7 @@ export function ShadowReviewLauncher({
   if (!selected || !(reportedChange || (latest && changed))) return null;
   return (
     <>
-      <Button size="sm" onClick={launch}>
+      <Button size="sm" variant="ghost" onClick={launch}>
         Shadow Review…
       </Button>
       {open && (
@@ -86,9 +89,10 @@ function ReviewDialog({
   sequence: number;
   close(): void;
 }) {
-  const options = agentStore((state) => state.adapters).filter(
-    (item) => item.descriptor.id !== adapter && item.status.installed,
-  );
+  const options = visibleAdapters(
+    agentStore((state) => state.adapters),
+    useSetting("agents.showCliIntegrations"),
+  ).filter((item) => item.descriptor.id !== adapter && item.status.installed);
   const [reviewer, setReviewer] = useState(options[0]?.descriptor.id ?? "");
   const [model, setModel] = useState("");
   const [note, setNote] = useState("");
@@ -149,22 +153,21 @@ function ReviewDialog({
       >
         <h2>Shadow Review</h2>
         <p>The reviewer receives the original request and working-tree diff.</p>
-        <label>
-          Reviewer
-          <select
+        <div className={styles.field}>
+          <span>Reviewer</span>
+          <Select
+            label="Reviewer"
             value={reviewer}
-            onChange={(event) => setReviewer(event.target.value)}
-          >
-            {!options.length && (
-              <option value="">No other installed adapters</option>
-            )}
-            {options.map(({ descriptor }) => (
-              <option key={descriptor.id} value={descriptor.id}>
-                {descriptor.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            placeholder="No other installed adapters"
+            disabled={!options.length}
+            options={options.map(({ descriptor }) => descriptor.id)}
+            format={(id) =>
+              options.find(({ descriptor }) => descriptor.id === id)?.descriptor
+                .name ?? id
+            }
+            onChange={setReviewer}
+          />
+        </div>
         <label>
           Model
           <TextInput

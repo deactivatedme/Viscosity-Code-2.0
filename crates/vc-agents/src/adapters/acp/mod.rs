@@ -69,7 +69,7 @@ impl AcpAdapter {
             ),
             Self::builtin(
                 "claude-acp",
-                "Claude Code (ACP)",
+                "Claude Code",
                 "claude-agent-acp",
                 &[],
                 ProbeStrategy::Npm,
@@ -81,7 +81,7 @@ impl AcpAdapter {
             ),
             Self::builtin(
                 "codex-acp",
-                "Codex (ACP)",
+                "Codex",
                 "codex-acp",
                 &[],
                 ProbeStrategy::Npm,

@@ -371,7 +371,7 @@ fn usage_preserves_null_zero_provenance_and_prunes_local_days() {
     }
     assert_eq!(
         store.active_usage_sessions().unwrap().sessions[0].adapter_name,
-        "Claude Code"
+        "Claude Code (CLI)"
     );
     store.agent_delete("session").unwrap();
     let total = store

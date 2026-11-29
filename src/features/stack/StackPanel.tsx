@@ -1,3 +1,5 @@
+import { useSetting } from "../settings/settingsStore";
+import { visibleAdapters } from "../agents/catalog";
 import { toolName } from "../agents/defaultAdapter";
 import { UsagePanel } from "./UsagePanel";
 import { RoutingPanel } from "./RoutingPanel";
@@ -57,8 +59,9 @@ export function StackSidebar() {
 }
 function Tools({ ui }: { ui: StackUI }) {
   const { adapters, limits } = stackStore();
+  const showCli = useSetting("agents.showCliIntegrations");
   const groups = new Map<string, typeof adapters>();
-  for (const item of adapters.filter(
+  for (const item of visibleAdapters(adapters, showCli).filter(
     ({ descriptor }) => descriptor.kind !== "http-api",
   )) {
     const name = toolName(item.descriptor.id, item.descriptor.name);
@@ -105,7 +108,7 @@ function Tools({ ui }: { ui: StackUI }) {
                   <h3>
                     {descriptor.name}{" "}
                     <span className={styles.muted}>
-                      {descriptor.kind === "acp" ? "ACP" : "Native CLI"}
+                      {descriptor.kind === "acp" ? "ACP" : "CLI"}
                     </span>
                   </h3>
                   <p>

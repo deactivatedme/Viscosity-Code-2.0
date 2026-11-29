@@ -77,7 +77,7 @@ test("reports TypeScript diagnostics, jumps to a definition and renames across f
   await problems.getByRole("tab", { name: "Output" }).click();
   const output = page.getByRole("region", { name: "Output panel" });
   await output.getByRole("button", { name: "Output channel" }).click();
-  await output
+  await page
     .getByRole("option", { name: "typescript-language-server" })
     .click();
   await expect(

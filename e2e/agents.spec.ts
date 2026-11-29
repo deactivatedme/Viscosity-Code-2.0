@@ -191,7 +191,7 @@ test("a missing executable is reported and sending is blocked inline", async ({
   const panel = page.getByRole("region", { name: "Agent panel" });
   const adapter = panel.getByRole("button", { name: "Adapter", exact: true });
   await adapter.click();
-  await panel
+  await page
     .getByRole("option", { name: "Claude Code (CLI)", exact: true })
     .click();
   await expect(adapter).toHaveText("Claude Code (CLI)");
@@ -234,12 +234,12 @@ test("a custom ACP agent streams a plan and tool diff with vendor permission opt
   const sidebar = page.getByRole("region", { name: "Agents view" });
   await expect(
     sidebar.getByRole("region", { name: "Fixture ACP" }),
-  ).toContainText("Unknown");
+  ).toContainText("Installed");
   await sidebar.getByRole("button", { name: "New Chat", exact: true }).click();
   const panel = page.getByRole("region", { name: "Agent panel" });
   const adapter = panel.getByRole("button", { name: "Adapter", exact: true });
   await adapter.click();
-  await panel.getByRole("option", { name: "Fixture ACP", exact: true }).click();
+  await page.getByRole("option", { name: "Fixture ACP", exact: true }).click();
   await expect(panel.getByPlaceholder("Agent default")).toBeDisabled();
   const composer = panel.getByRole("textbox", { name: "Message the agent" });
   await composer.fill("Update the fixture");

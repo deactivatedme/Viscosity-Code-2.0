@@ -3,6 +3,8 @@ import { useMemory } from "../intelligence/Memory";
 import { renderMemory } from "../intelligence/model";
 import { useEnvironment } from "../environments/settings";
 import { defaultAdapter } from "./defaultAdapter";
+import { visibleAdapters } from "./catalog";
+import { AgentPicker } from "./AgentPicker";
 import { useSetting } from "../settings/settingsStore";
 import { Greeting } from "../chat/ChatChrome";
 import { useAction } from "../../shell/useAction";
@@ -10,7 +12,7 @@ import { ReplayDialog } from "../replay/ReplayDialog";
 import { HandoffCard, RoutingHint, SwitchAgent } from "./RoutingActions";
 import type { RoutingResult } from "../../protocol/generated/RoutingResult";
 import { stackStore } from "../stack/StackUI";
-import { ArrowUp, ChevronDown, Ellipsis, Plus, Square, X } from "lucide-react";
+import { ArrowUp, Ellipsis, Plus, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   Button,
@@ -48,9 +50,12 @@ export function AgentStatusBar() {
     state.limits.find((item) => item.adapterId === selected?.adapterId),
   );
   if (!selected) return null;
-  const label =
-    adapters.find(({ descriptor }) => descriptor.id === selected.adapterId)
-      ?.descriptor.name ?? selected.adapterId;
+  const descriptor = adapters.find(
+    ({ descriptor }) => descriptor.id === selected.adapterId,
+  )?.descriptor;
+  const label = descriptor?.name ?? selected.adapterId;
+  // ACP adapters report no usage or limits; never show another adapter's numbers.
+  const acp = descriptor?.kind === "acp";
   return (
     <>
       <span>
@@ -58,12 +63,16 @@ export function AgentStatusBar() {
       </span>
       <span>{statusLabels[selected.status]}</span>
       <span>ctx {contextUsage(events)}</span>
-      {limit && (
-        <span
-          title={`Utilization: ${limit.utilization === null ? "Unavailable" : Math.round(limit.utilization * 100) + "%"} · Reset: ${limit.resetsAt === null ? "Unavailable" : new Date(limit.resetsAt * 1000).toLocaleString()} · reported by ${label}`}
-        >
-          {limit.window}: {limit.status ?? "Unavailable"}
-        </span>
+      {acp ? (
+        <span>Usage unavailable for this agent</span>
+      ) : (
+        limit && (
+          <span
+            title={`Utilization: ${limit.utilization === null ? "Unavailable" : Math.round(limit.utilization * 100) + "%"} · Reset: ${limit.resetsAt === null ? "Unavailable" : new Date(limit.resetsAt * 1000).toLocaleString()} · reported by ${label}`}
+          >
+            {limit.window}: {limit.status ?? "Unavailable"}
+          </span>
+        )
       )}
     </>
   );
@@ -118,31 +127,11 @@ export function AgentPanel({
   const chatPlaceholder = useText("chat.composer.placeholder");
   const placeholder = chat ? chatPlaceholder : idePlaceholder;
   const [picker, setPicker] = useState(false);
-  const pickerRoot = useRef<HTMLDivElement>(null);
   const running =
     selected?.status === "running" || selected?.status === "awaitingPermission";
   const greeting =
     chat &&
     (!selected || (!events.length && selected.lastSeq === 0 && !running));
-  useEffect(() => {
-    if (!picker) return;
-    const outside = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !pickerRoot.current?.contains(event.target)
-      )
-        setPicker(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) setPicker(false);
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [picker]);
   const adapter = adapters.find(
     ({ descriptor }) => descriptor.id === selected?.adapterId,
   )?.descriptor;
@@ -155,8 +144,8 @@ export function AgentPanel({
   const configuredAdapter = useSetting("agents.defaultAdapter");
   const preferredAdapter =
     useEnvironment()?.preferredAgent ?? configuredAdapter;
-  const preferAcp = useSetting("agents.preferAcp");
-  const draftAdapter = defaultAdapter(adapters, preferredAdapter, preferAcp)
+  const showCli = useSetting("agents.showCliIntegrations");
+  const draftAdapter = defaultAdapter(adapters, preferredAdapter, showCli)
     ?.descriptor.name;
   const isAcp = adapter?.kind === "acp" || sessionOptions !== undefined;
   const modes =
@@ -369,7 +358,7 @@ export function AgentPanel({
     () => ui.cancel(),
     !running,
   );
-  const chooseAgent = useAction(
+  useAction(
     "agents.chooseOptions",
     "Agent Options",
     "Agents",
@@ -378,6 +367,15 @@ export function AgentPanel({
       setPicker(!picker);
     },
   );
+  const currentAdapter = adapters.find(
+    ({ descriptor }) => descriptor.id === selected?.adapterId,
+  );
+  const adapterChoices = [
+    ...(currentAdapter ? [currentAdapter] : []),
+    ...visibleAdapters(adapters, showCli).filter(
+      (item) => item !== currentAdapter,
+    ),
+  ];
   const options = selected ? (
     <div className={styles.options}>
       <div
@@ -392,7 +390,7 @@ export function AgentPanel({
           <Select
             label="Adapter"
             value={selected.adapterId}
-            options={adapters.map(({ descriptor }) => descriptor.id)}
+            options={adapterChoices.map(({ descriptor }) => descriptor.id)}
             format={adapterLabel}
             onChange={(adapterId) =>
               void update({ sessionId: selected.id, adapterId })
@@ -582,32 +580,22 @@ export function AgentPanel({
               >
                 <Plus size={16} />
               </IconButton>
-              <div className={styles.pickerRoot} ref={pickerRoot}>
-                <button
-                  type="button"
-                  className={styles.pickerButton}
-                  aria-expanded={picker}
-                  onClick={chooseAgent}
-                >
-                  {adapter?.name ?? draftAdapter ?? "Agent"} ·{" "}
-                  {selected?.model || "Default"} <ChevronDown size={14} />
-                </button>
-                {picker && selected && (
-                  <div
-                    className={styles.agentPopover}
-                    aria-label="Agent options"
-                  >
-                    {options}
-                    {!running && selected.lastSeq === 0 && (
-                      <RoutingHint
-                        key={selected.id}
-                        ui={ui}
-                        session={selected}
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
+              <AgentPicker
+                ui={ui}
+                session={selected}
+                running={!!running}
+                draftLabel={draftAdapter ?? "Agent"}
+                open={picker}
+                onOpenChange={(next) => {
+                  if (next && !selected)
+                    void ui
+                      .create()
+                      .then(() => setPicker(true))
+                      .catch(showError);
+                  else setPicker(next);
+                }}
+                setMode={setMode}
+              />
             </div>
           )}
           {!chat && error && (
@@ -615,29 +603,23 @@ export function AgentPanel({
               {error}
             </p>
           )}
-          {running ? (
-            <Button
-              size="sm"
-              className={styles.send}
-              aria-label="Stop"
-              title="Stop"
-              onClick={stop}
-            >
-              <Square size={14} fill="currentColor" aria-hidden="true" />
-            </Button>
-          ) : (
-            <Button
-              variant="primary"
-              size="sm"
-              className={styles.send}
-              aria-label="Send"
-              title="Send"
-              type="submit"
-              disabled={sending || !prompt.trim()}
-            >
-              <ArrowUp size={18} aria-hidden="true" />
-            </Button>
-          )}
+          <button
+            type={running ? "button" : "submit"}
+            className={styles.send}
+            data-running={!!running}
+            aria-label={running ? "Stop" : "Send"}
+            data-tooltip={running ? "Stop" : "Send"}
+            disabled={!running && (sending || !prompt.trim())}
+            onClick={running ? stop : undefined}
+          >
+            <ArrowUp className={styles.sendIcon} size={16} aria-hidden="true" />
+            <Square
+              className={styles.stopIcon}
+              size={12}
+              fill="currentColor"
+              aria-hidden="true"
+            />
+          </button>
         </div>
       </form>
       {chat && (error || notices) && (
@@ -795,7 +777,7 @@ export function AgentPanel({
             />
           )}
           {composer}
-          {greeting && !running && (
+          {greeting && !running && !chat && (
             <div className={styles.greetingHint}>
               <RoutingHint key={selected.id} ui={ui} session={selected} />
             </div>

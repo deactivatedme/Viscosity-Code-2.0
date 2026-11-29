@@ -16,6 +16,8 @@ import { useText } from "../voice/strings";
 import { Switch } from "../../design/primitives/settingsControls";
 import { missionStore } from "../missions/MissionUI";
 import { agentStore } from "./AgentUI";
+import { useSetting } from "../settings/settingsStore";
+import { availability, npmMissingProblem, visibleAdapters } from "./catalog";
 import type { AgentUI } from "./AgentUI";
 import styles from "./agents.module.css";
 
@@ -48,6 +50,7 @@ export function AgentSidebar({
   const [editing, setEditing] = useState<string>();
   const target = useRef<AgentSession | undefined>(undefined);
   const newChat = useText("agents.newChat");
+  const showCli = useSetting("agents.showCliIntegrations");
   useEffect(() => {
     const timer = setTimeout(() => void ui.list(search).catch(showError), 250);
     return () => clearTimeout(timer);
@@ -114,55 +117,53 @@ export function AgentSidebar({
       </header>
       <div className={styles.adapters}>
         {probing && !adapters.length && <p>Checking installed agents…</p>}
-        {adapters
+        {visibleAdapters(adapters, showCli)
           .filter(({ descriptor }) => descriptor.kind !== "http-api")
-          .map(({ descriptor, status }) => (
-            <section
-              className={styles.adapter}
-              key={descriptor.id}
-              aria-label={descriptor.name}
-            >
-              <div className={styles.adapterName}>
-                {descriptor.name}
-                <span>{descriptor.kind === "acp" ? "ACP" : "native CLI"}</span>
-              </div>
-              <div>
-                {status.installed
-                  ? (status.version ?? "Version unavailable")
-                  : descriptor.npmPackage
-                    ? "Adapter not installed"
-                    : "Not installed"}
-              </div>
-              <div>
-                {status.auth.state === "authenticated"
-                  ? `Signed in${status.auth.plan ? " · " + status.auth.plan : ""}`
-                  : status.auth.state === "unauthenticated"
-                    ? "Not signed in"
-                    : "Unknown"}
-              </div>
-              {descriptor.note && <div>{descriptor.note}</div>}
-              {!status.installed && descriptor.npmPackage && (
-                <InstallAdapter ui={ui} item={{ descriptor, status }} />
-              )}
-              {status.problems.map((problem) => (
-                <div key={problem}>{problem}</div>
-              ))}
-              {status.installed &&
-                status.auth.state !== "authenticated" &&
-                (descriptor.kind !== "acp" ||
-                  (["cursor-acp", "devin-acp"].includes(descriptor.id) &&
-                    status.auth.state === "unauthenticated")) && (
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      void ui.signIn({ descriptor, status }).catch(showError)
-                    }
-                  >
-                    Sign In in Terminal
-                  </Button>
+          .map(({ descriptor, status }) => {
+            const state = availability({ descriptor, status });
+            return (
+              <section
+                className={styles.adapter}
+                key={descriptor.id}
+                aria-label={descriptor.name}
+              >
+                <div className={styles.adapterName}>{descriptor.name}</div>
+                <div>{state.text}</div>
+                {status.installed &&
+                  status.version &&
+                  !state.text.includes(status.version) && (
+                    <div>{status.version}</div>
+                  )}
+                {descriptor.note && <div>{descriptor.note}</div>}
+                {state.kind === "install" && (
+                  <InstallAdapter ui={ui} item={{ descriptor, status }} />
                 )}
-            </section>
-          ))}
+                {status.problems
+                  .filter(
+                    (problem) =>
+                      state.kind !== "needsNode" ||
+                      problem !== npmMissingProblem,
+                  )
+                  .map((problem) => (
+                    <div key={problem}>{problem}</div>
+                  ))}
+                {status.installed &&
+                  status.auth.state !== "authenticated" &&
+                  (descriptor.kind !== "acp" ||
+                    (["cursor-acp", "devin-acp"].includes(descriptor.id) &&
+                      status.auth.state === "unauthenticated")) && (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        void ui.signIn({ descriptor, status }).catch(showError)
+                      }
+                    >
+                      Sign In in Terminal
+                    </Button>
+                  )}
+              </section>
+            );
+          })}
       </div>
     </>
   );

@@ -102,7 +102,9 @@ import type { HelloResult } from "../protocol/generated/HelloResult";
 import type { SettingsResult } from "../protocol/generated/SettingsResult";
 import { registerCommand, runCommand } from "./commands";
 import { installKeybindings } from "./keybindings";
-import { registerPalette } from "./palette";
+import { registerPalette, setPaletteFiles } from "./palette";
+import { TitleBar } from "./TitleBar";
+import { TooltipHost } from "../design/primitives/Tooltip";
 import { showError, ToastList } from "./toasts";
 import styles from "./shell.module.css";
 
@@ -361,6 +363,7 @@ export function AppShell({
     });
     const searchSession = new SearchSession(host, next);
     searchRef.current = searchSession;
+    const stopPaletteFiles = setPaletteFiles(searchSession);
     setSearch(searchSession);
     const terminal = new TerminalSession(
       host,
@@ -398,6 +401,7 @@ export function AppShell({
       agentRef.current = undefined;
       terminal.dispose();
       terminalRef.current = undefined;
+      stopPaletteFiles();
       searchSession.dispose();
       searchRef.current = undefined;
       languageClient?.dispose();
@@ -1056,6 +1060,7 @@ export function AppShell({
   function startDrag(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
     drag.current = { x: event.clientX, width: layout.current.width };
+    document.documentElement.classList.add("vc-resizing");
     event.currentTarget.setPointerCapture(event.pointerId);
   }
   function moveDrag(event: PointerEvent<HTMLDivElement>) {
@@ -1071,547 +1076,587 @@ export function AppShell({
 
   const sidebarVisible =
     chat || !!workspace || (hasRemote && activeView === "remote");
+  const sidebarShown = sidebarVisible && !collapsed;
+  // The title bar's left segment continues the sidebar column(s) beneath it.
+  const titleBarLeft = chat
+    ? sidebarShown
+      ? "calc(var(--sidebar-width) + 4px)"
+      : "var(--vc-rail-w)"
+    : sidebarShown
+      ? "calc(var(--vc-rail-w) + var(--sidebar-width) + var(--vc-space-2))"
+      : "var(--vc-rail-w)";
   return (
     <div
-      className={styles.shell}
-      data-collapsed={collapsed || !sidebarVisible}
-      data-agent={!!workspace && agentVisible}
-      data-layout={chat ? "chat" : "ide"}
-      data-workbench={chat && workbench.visible}
-      data-maximized={chat && workbench.maximized}
+      className={styles.window}
       style={
         {
           "--sidebar-width": `${width}px`,
-          "--agent-width": `${agentWidth}px`,
-          "--workbench-width": `${workbenchWidth}px`,
+          "--titlebar-left": titleBarLeft,
         } as CSSProperties
       }
     >
-      {!chat && (
-        <nav className={styles.rail} aria-label="Activity">
-          <IconButton
-            className={styles.railButton}
-            label="Explorer"
-            aria-pressed={
-              !!workspace && !collapsed && activeView === "explorer"
-            }
-            disabled={!workspace}
-            onClick={() =>
-              void runCommand(
-                activeView === "explorer"
-                  ? "view.toggleSidebar"
-                  : "view.showExplorer",
-              )
-            }
-          >
-            <Files size={18} />
-          </IconButton>
-          <IconButton
-            className={styles.railButton}
-            label="Search"
-            disabled={!workspace}
-            aria-pressed={!!workspace && !collapsed && activeView === "search"}
-            onClick={() =>
-              void runCommand(
-                activeView === "search" && !collapsed
-                  ? "view.toggleSidebar"
-                  : "search.focus",
-              )
-            }
-          >
-            <Search size={18} />
-          </IconButton>
-          {hasIndex && (
-            <IconButton
-              label="Project Intelligence"
-              className={styles.railButton}
-              disabled={!workspace}
-              aria-pressed={
-                !!workspace && !collapsed && activeView === "intelligence"
-              }
-              onClick={() =>
-                void runCommand(
-                  activeView === "intelligence" && !collapsed
-                    ? "view.toggleSidebar"
-                    : "view.showIntelligence",
-                )
-              }
-            >
-              <Network size={18} />
-            </IconButton>
-          )}
-          {hasGit && (
-            <IconButton
-              className={styles.railButton}
-              label="Source Control"
-              disabled={!workspace}
-              aria-pressed={!!workspace && !collapsed && activeView === "git"}
-              onClick={() =>
-                void runCommand(
-                  activeView === "git" && !collapsed
-                    ? "view.toggleSidebar"
-                    : "view.showSourceControl",
-                )
-              }
-            >
-              <GitBranch size={18} />
-              {gitCount > 0 && (
-                <span
-                  className={styles.railBadge}
-                  aria-label={`${gitCount} changed files`}
-                >
-                  {gitCount}
-                </span>
-              )}
-            </IconButton>
-          )}
-          <IconButton
-            className={styles.railButton}
-            label="Agents"
-            disabled={!workspace}
-            aria-pressed={!!workspace && !collapsed && activeView === "agents"}
-            onClick={() =>
-              void runCommand(
-                activeView === "agents" && !collapsed
-                  ? "view.toggleSidebar"
-                  : "view.showAgents",
-              )
-            }
-          >
-            <Bot size={18} />
-          </IconButton>
-          {hasMissions && (
-            <IconButton
-              className={styles.railButton}
-              label="Missions"
-              disabled={!workspace}
-              aria-pressed={
-                !!workspace && !collapsed && activeView === "missions"
-              }
-              onClick={() =>
-                void runCommand(
-                  activeView === "missions" && !collapsed
-                    ? "view.toggleSidebar"
-                    : "view.showMissions",
-                )
-              }
-            >
-              <Workflow size={18} />
-            </IconButton>
-          )}
-          {hasStack && (
-            <IconButton
-              className={styles.railButton}
-              label="Subscription Stack"
-              aria-pressed={
-                (!!workspace && !collapsed && activeView === "stack") ||
-                (!workspace && standaloneStack)
-              }
-              onClick={() => void runCommand("view.showStack")}
-            >
-              <Layers size={18} />
-            </IconButton>
-          )}
-          {hasRemote && (
-            <IconButton
-              className={styles.railButton}
-              label="Remote Servers"
-              aria-pressed={!collapsed && activeView === "remote"}
-              onClick={() => void runCommand("view.showRemote")}
-            >
-              <Server size={18} />
-            </IconButton>
-          )}
-        </nav>
-      )}
-      {sidebarVisible && (
-        <aside
-          className={styles.sidebar}
-          aria-label={
-            activeView === "remote"
-              ? "Remote Servers"
-              : activeView === "explorer"
-                ? "Explorer"
-                : activeView === "agents"
-                  ? "Agents"
-                  : activeView === "git"
-                    ? "Source Control"
-                    : activeView === "missions"
-                      ? "Missions"
-                      : activeView === "stack"
-                        ? "Subscription Stack"
-                        : "Search"
-          }
-          hidden={!chat && collapsed}
-        >
-          {chat && (
-            <ChatNav
-              collapsed={collapsed}
-              view={activeView}
-              workspace={!!workspace}
-              hasIndex={hasIndex}
-              hasGit={hasGit}
-              hasMissions={hasMissions}
-              hasStack={hasStack}
-              hasRemote={hasRemote}
-              count={gitCount}
-            />
-          )}
-          {(!chat || !collapsed) && (
-            <div
-              className={
-                chat ? styles.chatSidebarContent : styles.sidebarContent
-              }
-            >
-              {hasRemote && remote && (
-                <div
-                  className={styles.sidebarView}
-                  hidden={activeView !== "remote"}
-                >
-                  <RemoteSidebar ui={remote.local} open={openServer} />
-                </div>
-              )}
-              {workspace && (
-                <div
-                  hidden={activeView !== "explorer"}
-                  className={styles.sidebarView}
-                >
-                  <Explorer
-                    key={workspace.id}
-                    workspace={workspace}
-                    host={host}
-                    os={hello.os}
-                    openFile={openFile}
-                    diskChange={diskChange}
-                    movePath={movePath}
-                    deletedPath={deletedPath}
-                  />
-                </div>
-              )}
-              {workspace && session && hasIndex && (
-                <div
-                  className={styles.sidebarView}
-                  hidden={activeView !== "intelligence"}
-                >
-                  <IntelligenceSidebar editor={session} />
-                </div>
-              )}
-              {workspace && search && (
-                <div
-                  hidden={activeView !== "search"}
-                  className={styles.sidebarView}
-                >
-                  <SearchView
-                    key={workspace.id}
-                    session={search}
-                    focus={searchFocus}
-                  />
-                </div>
-              )}
-              {workspace && git && (
-                <div
-                  hidden={activeView !== "git"}
-                  className={styles.sidebarView}
-                >
-                  <GitView key={workspace.id} session={git} editor={session} />
-                </div>
-              )}
-              {workspace && agentUI && (
-                <div
-                  hidden={activeView !== "agents"}
-                  className={styles.sidebarView}
-                >
-                  <AgentSidebar key={workspace.id} ui={agentUI} chat={chat} />
-                </div>
-              )}
-              {workspace && missions && (
-                <div
-                  hidden={activeView !== "missions"}
-                  className={styles.sidebarView}
-                >
-                  <MissionSidebar key={workspace.id} ui={missions} />
-                </div>
-              )}
-              {workspace && stack && (
-                <div
-                  hidden={activeView !== "stack"}
-                  className={styles.sidebarView}
-                >
-                  <StackSidebar />
-                </div>
-              )}
-            </div>
-          )}
-          {chat && !collapsed && <ChatFooter workspace={workspace?.name} />}
-        </aside>
-      )}
-      {sidebarVisible && !collapsed && (
-        <div
-          className={styles.splitter}
-          role="separator"
-          aria-label="Resize sidebar"
-          aria-orientation="vertical"
-          aria-valuenow={width}
-          aria-valuemin={180}
-          aria-valuemax={520}
-          tabIndex={0}
-          onPointerDown={startDrag}
-          onPointerMove={moveDrag}
-          onLostPointerCapture={() => {
-            drag.current = null;
-          }}
-          onKeyDown={(event) => {
-            const target = {
-              ArrowLeft: width - 10,
-              ArrowRight: width + 10,
-              Home: chat ? 220 : 180,
-              End: chat ? 420 : 520,
-            }[event.key];
-            if (target !== undefined) {
-              event.preventDefault();
-              resize(target);
-            }
-          }}
-        />
-      )}
-      {chat && workbench.visible && !workbench.maximized && (
-        <div
-          className={styles.workbenchSplitter}
-          role="separator"
-          tabIndex={0}
-          aria-label="Resize workbench"
-          aria-orientation="vertical"
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            workbenchDrag.current = {
-              x: event.clientX,
-              width: workbenchWidth,
-              target: workbenchWidth,
-            };
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={(event) => {
-            const drag = workbenchDrag.current;
-            if (!drag) return;
-            drag.target = workbenchPixels(
-              ((drag.width + drag.x - event.clientX) / viewport) * 100,
-              viewport,
-            );
-            setDragWidth(drag.target);
-          }}
-          onLostPointerCapture={() => {
-            if (workbenchDrag.current)
-              void setSetting(
-                "layout.workbenchWidth",
-                Math.round((workbenchDrag.current.target / viewport) * 100),
-              ).catch(showError);
-            workbenchDrag.current = undefined;
-            setDragWidth(undefined);
-          }}
-          onKeyDown={(event) => {
-            const next =
-              event.key === "ArrowLeft"
-                ? workbenchWidth + 16
-                : event.key === "ArrowRight"
-                  ? workbenchWidth - 16
-                  : undefined;
-            if (next === undefined) return;
-            event.preventDefault();
-            void setSetting(
-              "layout.workbenchWidth",
-              Math.round(
-                (workbenchPixels((next / viewport) * 100, viewport) /
-                  viewport) *
-                  100,
-              ),
-            ).catch(showError);
-          }}
-        />
-      )}
-      <main
-        className={styles.main}
-        hidden={chat && !workbench.visible}
-        aria-label={chat ? "Workbench" : undefined}
-        data-editor={
-          !!workspace ||
-          standaloneSettings ||
-          !!standaloneServer ||
-          showRemoteTerminals
+      <TitleBar
+        sidebarCollapsed={collapsed || !sidebarVisible}
+        sidebarAvailable={sidebarVisible}
+      />
+      <div
+        className={styles.shell}
+        data-collapsed={collapsed || !sidebarVisible}
+        data-agent={!!workspace && agentVisible}
+        data-layout={chat ? "chat" : "ide"}
+        data-workbench={chat && workbench.visible}
+        data-maximized={chat && workbench.maximized}
+        style={
+          {
+            "--sidebar-width": `${width}px`,
+            "--agent-width": `${agentWidth}px`,
+            "--workbench-width": `${workbenchWidth}px`,
+          } as CSSProperties
         }
       >
-        {chat && workbench.visible && (
-          <div className={styles.workbenchControls}>
+        {!chat && (
+          <nav className={styles.rail} aria-label="Activity">
             <IconButton
-              label={
-                workbench.maximized ? "Restore workbench" : "Maximize workbench"
+              className={styles.railButton}
+              label="Explorer"
+              aria-pressed={
+                !!workspace && !collapsed && activeView === "explorer"
               }
-              onClick={() => void runCommand("view.toggleWorkbenchMaximized")}
+              disabled={!workspace}
+              onClick={() =>
+                void runCommand(
+                  activeView === "explorer"
+                    ? "view.toggleSidebar"
+                    : "view.showExplorer",
+                )
+              }
             >
-              {workbench.maximized ? (
-                <Minimize2 size={15} />
-              ) : (
-                <Maximize2 size={15} />
-              )}
+              <Files size={18} />
             </IconButton>
             <IconButton
-              label="Close workbench"
-              onClick={() => void runCommand("view.toggleWorkbench")}
+              className={styles.railButton}
+              label="Search"
+              disabled={!workspace}
+              aria-pressed={
+                !!workspace && !collapsed && activeView === "search"
+              }
+              onClick={() =>
+                void runCommand(
+                  activeView === "search" && !collapsed
+                    ? "view.toggleSidebar"
+                    : "search.focus",
+                )
+              }
             >
-              <X size={15} />
+              <Search size={18} />
             </IconButton>
-          </div>
+            {hasIndex && (
+              <IconButton
+                label="Project Intelligence"
+                className={styles.railButton}
+                disabled={!workspace}
+                aria-pressed={
+                  !!workspace && !collapsed && activeView === "intelligence"
+                }
+                onClick={() =>
+                  void runCommand(
+                    activeView === "intelligence" && !collapsed
+                      ? "view.toggleSidebar"
+                      : "view.showIntelligence",
+                  )
+                }
+              >
+                <Network size={18} />
+              </IconButton>
+            )}
+            {hasGit && (
+              <IconButton
+                className={styles.railButton}
+                label="Source Control"
+                disabled={!workspace}
+                aria-pressed={!!workspace && !collapsed && activeView === "git"}
+                onClick={() =>
+                  void runCommand(
+                    activeView === "git" && !collapsed
+                      ? "view.toggleSidebar"
+                      : "view.showSourceControl",
+                  )
+                }
+              >
+                <GitBranch size={18} />
+                {gitCount > 0 && (
+                  <span
+                    className={styles.railBadge}
+                    aria-label={`${gitCount} changed files`}
+                  >
+                    {gitCount}
+                  </span>
+                )}
+              </IconButton>
+            )}
+            <IconButton
+              className={styles.railButton}
+              label="Agents"
+              disabled={!workspace}
+              aria-pressed={
+                !!workspace && !collapsed && activeView === "agents"
+              }
+              onClick={() =>
+                void runCommand(
+                  activeView === "agents" && !collapsed
+                    ? "view.toggleSidebar"
+                    : "view.showAgents",
+                )
+              }
+            >
+              <Bot size={18} />
+            </IconButton>
+            {hasMissions && (
+              <IconButton
+                className={styles.railButton}
+                label="Missions"
+                disabled={!workspace}
+                aria-pressed={
+                  !!workspace && !collapsed && activeView === "missions"
+                }
+                onClick={() =>
+                  void runCommand(
+                    activeView === "missions" && !collapsed
+                      ? "view.toggleSidebar"
+                      : "view.showMissions",
+                  )
+                }
+              >
+                <Workflow size={18} />
+              </IconButton>
+            )}
+            {hasStack && (
+              <IconButton
+                className={styles.railButton}
+                label="Subscription Stack"
+                aria-pressed={
+                  (!!workspace && !collapsed && activeView === "stack") ||
+                  (!workspace && standaloneStack)
+                }
+                onClick={() => void runCommand("view.showStack")}
+              >
+                <Layers size={18} />
+              </IconButton>
+            )}
+            {hasRemote && (
+              <IconButton
+                className={styles.railButton}
+                label="Remote Servers"
+                aria-pressed={!collapsed && activeView === "remote"}
+                onClick={() => void runCommand("view.showRemote")}
+              >
+                <Server size={18} />
+              </IconButton>
+            )}
+          </nav>
         )}
-        {workspace ? (
-          <div className={styles.workspaceMain}>
-            <div className={styles.editorArea}>
-              {session ? (
-                <EditorArea
-                  session={session}
-                  missions={missions}
-                  agents={agentUI}
-                  stack={stack}
-                  remote={remote}
-                  attachRemote={attachRemote}
-                />
-              ) : (
-                <EmptyEditor />
-              )}
-            </div>
-            {!showRemoteTerminals && terminalMounted && terminalSession && (
-              <Suspense fallback={null}>
-                <TerminalPanel
-                  key={workspace.id}
-                  session={terminalSession}
-                  extraTabs={hasLsp}
-                  otherPanel={!!auxiliaryPanel}
-                />
-              </Suspense>
-            )}
-            {session && hasLsp && auxiliaryPanel && (
-              <ProblemsOutput session={session} terminal={terminalSession} />
-            )}
-          </div>
-        ) : hasRemote && remote && activeView === "remote" ? (
-          <div className={styles.workspaceMain}>
-            {standaloneServer && (
-              <ServerView
-                id={standaloneServer}
-                navigation={remote}
-                attach={attachRemote}
-                close={() => setStandaloneServer(undefined)}
+        {sidebarVisible && (
+          <aside
+            className={styles.sidebar}
+            aria-label={
+              activeView === "remote"
+                ? "Remote Servers"
+                : activeView === "explorer"
+                  ? "Explorer"
+                  : activeView === "agents"
+                    ? "Agents"
+                    : activeView === "git"
+                      ? "Source Control"
+                      : activeView === "missions"
+                        ? "Missions"
+                        : activeView === "stack"
+                          ? "Subscription Stack"
+                          : "Search"
+            }
+            hidden={!chat && collapsed}
+          >
+            {chat && (
+              <ChatNav
+                collapsed={collapsed}
+                view={activeView}
+                workspace={!!workspace}
+                hasIndex={hasIndex}
+                hasGit={hasGit}
+                hasMissions={hasMissions}
+                hasStack={hasStack}
+                hasRemote={hasRemote}
+                count={gitCount}
               />
             )}
-          </div>
-        ) : standaloneUtility === "workflows" ? (
-          <WorkflowsPanel host={host} />
-        ) : standaloneUtility === "theme-studio" ? (
-          <ThemeStudio />
-        ) : standaloneUtility === "stats-card" ? (
-          <StatsCard host={host} />
-        ) : standaloneStack && stack ? (
-          <StackPanel ui={stack} />
-        ) : standaloneSettings ? (
-          <StandaloneSettings host={host} />
-        ) : chat ? null : (
-          <Welcome host={host} open={openRecent} />
+            {(!chat || !collapsed) && (
+              <div
+                className={
+                  chat ? styles.chatSidebarContent : styles.sidebarContent
+                }
+              >
+                {hasRemote && remote && (
+                  <div
+                    className={styles.sidebarView}
+                    hidden={activeView !== "remote"}
+                  >
+                    <RemoteSidebar ui={remote.local} open={openServer} />
+                  </div>
+                )}
+                {workspace && (
+                  <div
+                    hidden={activeView !== "explorer"}
+                    className={styles.sidebarView}
+                  >
+                    <Explorer
+                      key={workspace.id}
+                      workspace={workspace}
+                      host={host}
+                      os={hello.os}
+                      openFile={openFile}
+                      diskChange={diskChange}
+                      movePath={movePath}
+                      deletedPath={deletedPath}
+                    />
+                  </div>
+                )}
+                {workspace && session && hasIndex && (
+                  <div
+                    className={styles.sidebarView}
+                    hidden={activeView !== "intelligence"}
+                  >
+                    <IntelligenceSidebar editor={session} />
+                  </div>
+                )}
+                {workspace && search && (
+                  <div
+                    hidden={activeView !== "search"}
+                    className={styles.sidebarView}
+                  >
+                    <SearchView
+                      key={workspace.id}
+                      session={search}
+                      focus={searchFocus}
+                    />
+                  </div>
+                )}
+                {workspace && git && (
+                  <div
+                    hidden={activeView !== "git"}
+                    className={styles.sidebarView}
+                  >
+                    <GitView
+                      key={workspace.id}
+                      session={git}
+                      editor={session}
+                    />
+                  </div>
+                )}
+                {workspace && agentUI && (
+                  <div
+                    hidden={activeView !== "agents"}
+                    className={styles.sidebarView}
+                  >
+                    <AgentSidebar key={workspace.id} ui={agentUI} chat={chat} />
+                  </div>
+                )}
+                {workspace && missions && (
+                  <div
+                    hidden={activeView !== "missions"}
+                    className={styles.sidebarView}
+                  >
+                    <MissionSidebar key={workspace.id} ui={missions} />
+                  </div>
+                )}
+                {workspace && stack && (
+                  <div
+                    hidden={activeView !== "stack"}
+                    className={styles.sidebarView}
+                  >
+                    <StackSidebar />
+                  </div>
+                )}
+              </div>
+            )}
+            {chat && !collapsed && <ChatFooter workspace={workspace?.name} />}
+          </aside>
         )}
-        {showRemoteTerminals && remote && (
-          <Suspense fallback={null}>
-            <RemoteTerminalPanel session={remote.local.terminals} />
-          </Suspense>
-        )}
-      </main>
-      {chat && (
-        <section
-          className={styles.chatCenter}
-          hidden={workbench.maximized}
-          aria-label="Chat"
-        >
-          {workspace ? (
-            agentUI && <AgentPanel ui={agentUI} chat />
-          ) : (
-            <Welcome host={host} open={openRecent} chat />
-          )}
-        </section>
-      )}
-      {!chat && workspace && agentUI && agentVisible && (
-        <aside className={styles.agentSlot}>
+        {sidebarVisible && !collapsed && (
           <div
+            className={styles.splitter}
             role="separator"
-            aria-label="Resize agent panel"
+            aria-label="Resize sidebar"
             aria-orientation="vertical"
-            aria-valuenow={agentWidth}
-            aria-valuemin={320}
-            aria-valuemax={760}
-            className={styles.agentSplitter}
+            aria-valuenow={width}
+            aria-valuemin={180}
+            aria-valuemax={520}
+            tabIndex={0}
+            onPointerDown={startDrag}
+            onPointerMove={moveDrag}
+            onLostPointerCapture={() => {
+              drag.current = null;
+              document.documentElement.classList.remove("vc-resizing");
+            }}
+            onKeyDown={(event) => {
+              const target = {
+                ArrowLeft: width - 10,
+                ArrowRight: width + 10,
+                Home: chat ? 220 : 180,
+                End: chat ? 420 : 520,
+              }[event.key];
+              if (target !== undefined) {
+                event.preventDefault();
+                resize(target);
+              }
+            }}
+          />
+        )}
+        {chat && workbench.visible && !workbench.maximized && (
+          <div
+            className={styles.workbenchSplitter}
+            role="separator"
+            tabIndex={0}
+            aria-label="Resize workbench"
+            aria-orientation="vertical"
             onPointerDown={(event) => {
               if (event.button !== 0) return;
-              agentDrag.current = { x: event.clientX, width: agentWidth };
+              workbenchDrag.current = {
+                x: event.clientX,
+                width: workbenchWidth,
+                target: workbenchWidth,
+              };
+              document.documentElement.classList.add("vc-resizing");
               event.currentTarget.setPointerCapture(event.pointerId);
             }}
             onPointerMove={(event) => {
-              const drag = agentDrag.current;
+              const drag = workbenchDrag.current;
               if (!drag) return;
-              const next = Math.max(
-                320,
-                Math.min(760, Math.round(drag.width + drag.x - event.clientX)),
+              drag.target = workbenchPixels(
+                ((drag.width + drag.x - event.clientX) / viewport) * 100,
+                viewport,
               );
-              agentWidthRef.current = next;
-              setAgentWidth(next);
+              setDragWidth(drag.target);
             }}
             onLostPointerCapture={() => {
-              if (agentDrag.current)
+              if (workbenchDrag.current)
                 void setSetting(
-                  "layout.agentPanelWidth",
-                  agentWidthRef.current,
+                  "layout.workbenchWidth",
+                  Math.round((workbenchDrag.current.target / viewport) * 100),
                 ).catch(showError);
-              agentDrag.current = null;
+              workbenchDrag.current = undefined;
+              document.documentElement.classList.remove("vc-resizing");
+              setDragWidth(undefined);
+            }}
+            onKeyDown={(event) => {
+              const next =
+                event.key === "ArrowLeft"
+                  ? workbenchWidth + 16
+                  : event.key === "ArrowRight"
+                    ? workbenchWidth - 16
+                    : undefined;
+              if (next === undefined) return;
+              event.preventDefault();
+              void setSetting(
+                "layout.workbenchWidth",
+                Math.round(
+                  (workbenchPixels((next / viewport) * 100, viewport) /
+                    viewport) *
+                    100,
+                ),
+              ).catch(showError);
             }}
           />
-          <AgentPanel ui={agentUI} />
-        </aside>
-      )}
-      <footer className={styles.status}>
-        <div className={styles.statusWorkspace}>
-          {remote?.attached && (
-            <button
-              type="button"
-              className={remoteStyles.indicator}
-              onClick={(event) =>
-                showMenu({ anchor: event.currentTarget }, [
-                  { command: "remote.closeRemote" },
-                  { command: "remote.showServer" },
-                ])
-              }
-            >
-              ⇄ {remote.attached.profile.options.name}
-            </button>
+        )}
+        <main
+          className={styles.main}
+          hidden={chat && !workbench.visible}
+          aria-label={chat ? "Workbench" : undefined}
+          data-editor={
+            !!workspace ||
+            standaloneSettings ||
+            !!standaloneServer ||
+            showRemoteTerminals
+          }
+        >
+          {chat && workbench.visible && (
+            <div className={styles.workbenchControls}>
+              <IconButton
+                label={
+                  workbench.maximized
+                    ? "Restore workbench"
+                    : "Maximize workbench"
+                }
+                onClick={() => void runCommand("view.toggleWorkbenchMaximized")}
+              >
+                {workbench.maximized ? (
+                  <Minimize2 size={15} />
+                ) : (
+                  <Maximize2 size={15} />
+                )}
+              </IconButton>
+              <IconButton
+                label="Close workbench"
+                onClick={() => void runCommand("view.toggleWorkbench")}
+              >
+                <X size={15} />
+              </IconButton>
+            </div>
           )}
-          <span>{workspace?.name}</span>
-          {git && <GitBranchStatus />}
-          {workspace && hasTasks && <EnvironmentStatus />}
-          {workspace && hasHealth && <HealthStatus />}
-        </div>
-        <div>
-          {workspace && session && <EditorStatus />}
-          {session?.languageClient && (
-            <LanguageStatus client={session.languageClient} />
+          {workspace ? (
+            <div className={styles.workspaceMain}>
+              <div className={styles.editorArea}>
+                {session ? (
+                  <EditorArea
+                    session={session}
+                    missions={missions}
+                    agents={agentUI}
+                    stack={stack}
+                    remote={remote}
+                    attachRemote={attachRemote}
+                  />
+                ) : (
+                  <EmptyEditor />
+                )}
+              </div>
+              {!showRemoteTerminals && terminalMounted && terminalSession && (
+                <Suspense fallback={null}>
+                  <TerminalPanel
+                    key={workspace.id}
+                    session={terminalSession}
+                    extraTabs={hasLsp}
+                    otherPanel={!!auxiliaryPanel}
+                  />
+                </Suspense>
+              )}
+              {session && hasLsp && auxiliaryPanel && (
+                <ProblemsOutput session={session} terminal={terminalSession} />
+              )}
+            </div>
+          ) : hasRemote && remote && activeView === "remote" ? (
+            <div className={styles.workspaceMain}>
+              {standaloneServer && (
+                <ServerView
+                  id={standaloneServer}
+                  navigation={remote}
+                  attach={attachRemote}
+                  close={() => setStandaloneServer(undefined)}
+                />
+              )}
+            </div>
+          ) : standaloneUtility === "workflows" ? (
+            <WorkflowsPanel host={host} />
+          ) : standaloneUtility === "theme-studio" ? (
+            <ThemeStudio />
+          ) : standaloneUtility === "stats-card" ? (
+            <StatsCard host={host} />
+          ) : standaloneStack && stack ? (
+            <StackPanel ui={stack} />
+          ) : standaloneSettings ? (
+            <StandaloneSettings host={host} />
+          ) : chat ? null : (
+            <Welcome host={host} open={openRecent} />
           )}
-          {workspace && agentUI && <AgentStatusBar />}
-          <span>{summary}</span>
-          <span>protocol v{hello.protocolVersion}</span>
-        </div>
-      </footer>
-      {modal && <FolderDialog open={openWorkspace} dismiss={dismiss} />}
-      {git && <GitBranchDialog session={git} />}
-      <DialogHost />
-      {hasRemote && <RemoteSecretPrompt />}
-      <ShareHost host={host} />
-      <NotificationHost host={host} open={setUsageSession} />
-      {session && hasIndex && <FileDependencies editor={session} />}
-      <QuickPickHost />
-      <MenuHost />
-      <ToastList />
+          {showRemoteTerminals && remote && (
+            <Suspense fallback={null}>
+              <RemoteTerminalPanel session={remote.local.terminals} />
+            </Suspense>
+          )}
+        </main>
+        {chat && (
+          <section
+            className={styles.chatCenter}
+            hidden={workbench.maximized}
+            aria-label="Chat"
+          >
+            {workspace ? (
+              agentUI && <AgentPanel ui={agentUI} chat />
+            ) : (
+              <Welcome host={host} open={openRecent} chat />
+            )}
+          </section>
+        )}
+        {!chat && workspace && agentUI && agentVisible && (
+          <aside className={styles.agentSlot}>
+            <div
+              role="separator"
+              aria-label="Resize agent panel"
+              aria-orientation="vertical"
+              aria-valuenow={agentWidth}
+              aria-valuemin={320}
+              aria-valuemax={760}
+              className={styles.agentSplitter}
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                agentDrag.current = { x: event.clientX, width: agentWidth };
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={(event) => {
+                const drag = agentDrag.current;
+                if (!drag) return;
+                const next = Math.max(
+                  320,
+                  Math.min(
+                    760,
+                    Math.round(drag.width + drag.x - event.clientX),
+                  ),
+                );
+                agentWidthRef.current = next;
+                setAgentWidth(next);
+              }}
+              onLostPointerCapture={() => {
+                if (agentDrag.current)
+                  void setSetting(
+                    "layout.agentPanelWidth",
+                    agentWidthRef.current,
+                  ).catch(showError);
+                agentDrag.current = null;
+              }}
+            />
+            <AgentPanel ui={agentUI} />
+          </aside>
+        )}
+        <footer className={styles.status}>
+          <div className={styles.statusWorkspace}>
+            {remote?.attached && (
+              <button
+                type="button"
+                className={remoteStyles.indicator}
+                onClick={(event) =>
+                  showMenu({ anchor: event.currentTarget }, [
+                    { command: "remote.closeRemote" },
+                    { command: "remote.showServer" },
+                  ])
+                }
+              >
+                ⇄ {remote.attached.profile.options.name}
+              </button>
+            )}
+            <span>{workspace?.name}</span>
+            {git && <GitBranchStatus />}
+            {workspace && hasTasks && <EnvironmentStatus />}
+            {workspace && hasHealth && <HealthStatus />}
+          </div>
+          <div>
+            {workspace && session && <EditorStatus />}
+            {session?.languageClient && (
+              <LanguageStatus client={session.languageClient} />
+            )}
+            {workspace && agentUI && <AgentStatusBar />}
+            <span>{summary}</span>
+            <span>protocol v{hello.protocolVersion}</span>
+          </div>
+        </footer>
+        {modal && <FolderDialog open={openWorkspace} dismiss={dismiss} />}
+        {git && <GitBranchDialog session={git} />}
+        <DialogHost />
+        {hasRemote && <RemoteSecretPrompt />}
+        <ShareHost host={host} />
+        <NotificationHost host={host} open={setUsageSession} />
+        {session && hasIndex && <FileDependencies editor={session} />}
+        <QuickPickHost />
+        <MenuHost />
+        <TooltipHost />
+        <ToastList />
+      </div>
     </div>
   );
 }

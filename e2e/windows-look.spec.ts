@@ -21,7 +21,7 @@ const cases = [
   { name: "scale-125", width: 1536, height: 864, scale: 1.25, dark: false },
   { name: "scale-150", width: 1280, height: 720, scale: 1.5, dark: true },
   {
-    name: "review-clay-dark-720",
+    name: "review-mono-dark-720",
     width: 1280,
     height: 720,
     scale: 1,
@@ -35,19 +35,28 @@ for (const { name, width, height, scale, dark } of cases) {
       deviceScaleFactor: scale,
       colorScheme: dark ? "dark" : "light",
     });
-    test("captures the default greeting and app mark", async ({
+    test("captures the default greeting and title-bar mark", async ({
       page,
       workspace,
     }) => {
       expect(workspace).toBeTruthy();
-      await expect(page.locator('img[src="/logo.svg"]')).toBeVisible();
+      // The greeting has no mark; the mark lives in the title bar.
+      const greeting = page
+        .getByRole("heading", { name: /^Good / })
+        .locator("..");
+      await expect(greeting).toBeVisible();
+      await expect(greeting.locator("svg, img, [data-app-mark]")).toHaveCount(
+        0,
+      );
+      const bar = page.getByRole("banner", { name: "Title bar" });
+      await expect(bar.locator("[data-app-mark]")).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute(
         "data-theme-type",
         dark ? "dark" : "light",
       );
       await page.evaluate(() => document.fonts.ready.then(() => true));
       if (name === "logo-sidebar")
-        await page
+        await bar
           .getByText("Viscosity Code", { exact: true })
           .locator("..")
           .screenshot({ path: `tmp/shots/${name}.png` });

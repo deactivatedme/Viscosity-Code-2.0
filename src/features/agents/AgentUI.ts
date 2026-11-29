@@ -1,5 +1,11 @@
 import { activeEnvironment } from "../environments/settings";
 import { defaultAdapter } from "./defaultAdapter";
+import {
+  isCliIntegration,
+  npmMissingProblem,
+  resolveAdapterId,
+  visibleAdapters,
+} from "./catalog";
 import type { RoutingPolicy } from "../../protocol/generated/RoutingPolicy";
 import type { TaskKind } from "../../protocol/generated/TaskKind";
 import { usd } from "../stack/usageModel";
@@ -246,12 +252,20 @@ export class AgentUI {
     );
     const profile = activeEnvironment()?.preferredAgent;
     let adapter = adapters.find(
-      ({ descriptor, status }) => descriptor.id === profile && status.installed,
+      ({ descriptor, status }) =>
+        descriptor.id ===
+          resolveAdapterId(
+            profile ?? "",
+            getSetting("agents.showCliIntegrations"),
+          ) && status.installed,
     );
     if (!adapter && api.length) {
       adapter = await pick({
         placeholder: "Choose an agent",
-        items: adapters
+        items: visibleAdapters(
+          adapters,
+          getSetting("agents.showCliIntegrations"),
+        )
           .filter(({ status }) => status.installed)
           .map((item) => {
             const account = stackStore
@@ -275,7 +289,7 @@ export class AgentUI {
       adapter = defaultAdapter(
         adapters,
         preferred,
-        getSetting("agents.preferAcp"),
+        getSetting("agents.showCliIntegrations"),
       );
     }
     if (!adapter) throw new Error("No agent adapters are available");
@@ -328,11 +342,19 @@ export class AgentUI {
     if (this.alive) agentStore.setState({ policy });
   }
 
-  recommend(kind: TaskKind, workspaceId = this.editor.workspace.id) {
-    return this.host.call("routing.recommend", {
+  async recommend(kind: TaskKind, workspaceId = this.editor.workspace.id) {
+    const result = await this.host.call("routing.recommend", {
       workspaceId,
       task: { kind, needsFileAccess: kind === "edit" },
     });
+    if (getSetting("agents.showCliIntegrations")) return result;
+    // ACP-first: the CLI integrations are not offered unless they are enabled.
+    return {
+      ranked: result.ranked.filter((row) => !isCliIntegration(row.adapterId)),
+      excluded: result.excluded.filter(
+        (row) => !isCliIntegration(row.adapterId),
+      ),
+    };
   }
 
   async switchOffer(source: AgentSession, manual: boolean) {
@@ -532,6 +554,10 @@ export class AgentUI {
   async installAdapter(adapter: AgentAdapterInfo) {
     const terminal = this.terminal();
     const packageName = adapter.descriptor.npmPackage;
+    if (adapter.status.problems.includes(npmMissingProblem))
+      throw new Error(
+        "Node.js is required to install this adapter. Install Node.js (it includes npm), then refresh the agents.",
+      );
     if (!terminal || !packageName)
       throw new Error("Open a workspace terminal to install this adapter.");
     try {

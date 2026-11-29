@@ -30,41 +30,42 @@ function adapter(id: string, installed = true): AgentAdapterInfo {
 }
 
 test.each(["claude-code", "codex"])(
-  "defaults resolve both preference and installation for %s",
+  "a stored CLI default resolves to ACP unless CLI integrations are shown (%s)",
   (native) => {
     const acp = native === "claude-code" ? "claude-acp" : "codex-acp";
     for (const installed of [true, false]) {
-      for (const preferAcp of [true, false]) {
-        const items = [adapter(native), adapter(acp, installed)];
-        expect(defaultAdapter(items, native, preferAcp)?.descriptor.id).toBe(
-          preferAcp && installed ? acp : native,
-        );
-        expect(
-          defaultAdapter(items, native, preferAcp, native)?.descriptor.id,
-        ).toBe(native);
-        expect(
-          defaultAdapter(items, native, preferAcp, acp)?.descriptor.id,
-        ).toBe(acp);
-      }
+      const items = [adapter(native), adapter(acp, installed)];
+      // CLI hidden: never fall back to the CLI integration, even if the adapter is missing.
+      expect(defaultAdapter(items, native, false)?.descriptor.id).toBe(acp);
+      // CLI shown: the stored choice is honoured.
+      expect(defaultAdapter(items, native, true)?.descriptor.id).toBe(native);
+      expect(defaultAdapter(items, native, false, native)?.descriptor.id).toBe(
+        native,
+      );
+      expect(defaultAdapter(items, native, true, acp)?.descriptor.id).toBe(acp);
     }
   },
 );
-test("unset starts with Claude and Arena prefers distinct tool families", () => {
+test("unset starts with Claude Code over ACP and Arena prefers distinct tool families", () => {
   const items = ["claude-code", "codex", "claude-acp", "codex-acp"].map((id) =>
     adapter(id),
   );
+  expect(defaultAdapter(items, "", false)?.descriptor.id).toBe("claude-acp");
   expect(defaultAdapter(items, "", true)?.descriptor.id).toBe("claude-acp");
   expect(defaultAdapter(items, "codex-acp", false)?.descriptor.id).toBe(
     "codex-acp",
   );
   expect(
-    arenaDefaults(items, "", true)
+    arenaDefaults(items, "", false).map(({ descriptor }) => descriptor.id),
+  ).toEqual(["claude-acp", "codex-acp"]);
+  expect(
+    arenaDefaults(items, "codex", false)
       .slice(0, 2)
       .map(({ descriptor }) => descriptor.id),
-  ).toEqual(["claude-acp", "codex-acp"]);
+  ).toEqual(["codex-acp", "claude-acp"]);
   expect(
     arenaDefaults(items, "codex", true)
       .slice(0, 2)
       .map(({ descriptor }) => descriptor.id),
-  ).toEqual(["codex-acp", "claude-acp"]);
+  ).toEqual(["codex", "claude-acp"]);
 });

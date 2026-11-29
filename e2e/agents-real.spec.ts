@@ -44,7 +44,7 @@ test("real Claude manages files and requests interactive permission", async ({
   const panel = page.getByRole("region", { name: "Agent panel" });
   const mode = panel.getByRole("button", { name: "Permission mode" });
   await mode.click();
-  await panel.getByRole("option", { name: "Accept Edits" }).click();
+  await page.getByRole("option", { name: "Accept Edits" }).click();
   await expect(mode).toHaveText("Accept Edits");
   const model = panel.getByRole("combobox", { name: "Model" });
   await model.fill("haiku");
@@ -85,7 +85,7 @@ test("real Claude manages files and requests interactive permission", async ({
   await expect(mode).toBeEnabled();
   await page.screenshot({ path: "tmp/shots/p2a-agents-conversation.png" });
   await mode.click();
-  await panel.getByRole("option", { name: "Ask", exact: true }).click();
+  await page.getByRole("option", { name: "Ask", exact: true }).click();
   await expect(mode).toHaveText("Ask");
   await input.fill(
     "Use Bash to run exactly echo vc-ui-perm. If denied, stop. Do not use other tools or agents.",

@@ -5,22 +5,16 @@ export const markPaths = [
   { d: "M104 120 L200 120 L304 311.6 L256 400 Z", opacity: 1 },
 ] as const;
 
-export function AppMark({
-  size,
-  tile = false,
-}: {
-  size: number;
-  tile?: boolean;
-}) {
-  return tile ? (
-    <img alt="" src="/logo.svg" width={size} height={size} />
-  ) : (
+/** The monochrome mark. It draws in the primary text colour of the active theme. */
+export function AppMark({ size }: { size: number }) {
+  return (
     <svg
       aria-hidden="true"
+      data-app-mark=""
       width={size}
       height={size}
       viewBox={markViewBox}
-      style={{ color: "var(--vc-accent)", flexShrink: 0 }}
+      style={{ color: "var(--vc-fg-0)", flexShrink: 0 }}
     >
       {markPaths.map(({ d, opacity }) => (
         <path

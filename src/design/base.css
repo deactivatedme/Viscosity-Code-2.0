@@ -27,9 +27,18 @@
   width: 8px;
   height: 8px;
 }
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
 ::-webkit-scrollbar-thumb {
   background: var(--vc-line-2);
-  border-radius: var(--vc-radius-1);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: var(--vc-radius-pill);
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--vc-fg-3);
 }
 
 body {
@@ -52,8 +61,8 @@ button:disabled {
 }
 
 :focus-visible {
-  outline: none;
-  box-shadow: var(--vc-focus-ring);
+  outline: var(--vc-focus-width) solid var(--vc-focus);
+  outline-offset: var(--vc-focus-offset);
 }
 
 ::selection {
@@ -65,4 +74,15 @@ h1,
 h2,
 p {
   margin: 0;
+}
+
+a {
+  color: var(--vc-fg-0);
+  text-decoration: underline;
+  text-decoration-color: var(--vc-fg-3);
+  text-underline-offset: 0.18em;
+  transition: text-decoration-color var(--vc-motion-hover) var(--vc-ease);
+}
+a:hover {
+  text-decoration-color: var(--vc-fg-0);
 }

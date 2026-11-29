@@ -3,13 +3,24 @@ import clayDark from "../../design/themes/clay-dark.json";
 import femboy from "../../design/themes/femboy.json";
 import femboyNight from "../../design/themes/femboy-night.json";
 import ink from "../../design/themes/ink.json";
+import monoDark from "../../design/themes/mono-dark.json";
+import monoLight from "../../design/themes/mono-light.json";
 import paper from "../../design/themes/paper.json";
 import { parseTheme } from "../../design/theme";
 import type { Theme } from "../../design/theme";
 
 export const maxThemes = 50;
 export const maxThemeBytes = 64 * 1024;
-const embedded = [ink, paper, femboy, femboyNight, clay, clayDark];
+const embedded = [
+  monoLight,
+  monoDark,
+  ink,
+  paper,
+  femboy,
+  femboyNight,
+  clay,
+  clayDark,
+];
 export const builtinThemeCount = embedded.length;
 const builtinIds = new Set(["auto", ...embedded.map(({ id }) => id)]);
 

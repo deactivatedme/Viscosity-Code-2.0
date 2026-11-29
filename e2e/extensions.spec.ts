@@ -36,8 +36,8 @@ esac
       });
       await host.call("settings.set", {
         scope: "user",
-        key: "agents.preferAcp",
-        value: false,
+        key: "agents.showCliIntegrations",
+        value: true,
       });
     } finally {
       host.close();

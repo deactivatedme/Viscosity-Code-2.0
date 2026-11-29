@@ -23,6 +23,7 @@ import { useEffect, useRef } from "react";
 import type { PointerEvent } from "react";
 import { Button, IconButton } from "../../design/primitives/controls";
 import { registerCommand, runCommand } from "../../shell/commands";
+import { showMenu } from "../../design/primitives/Menu";
 import { useShortcut } from "../../shell/keybindings";
 import { editorStore } from "./documents";
 import type { Document, ReadyDocument } from "./documents";
@@ -151,6 +152,18 @@ function Tab({
           event.preventDefault();
           void runCommand(close);
         }
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        void runCommand(select);
+        tab.current?.focus();
+        showMenu({ x: event.clientX, y: event.clientY }, [
+          { command: close, label: "Close" },
+          { command: "editor.closeAllTabs" },
+          { command: "editor.reopenClosedTab" },
+          { separator: true },
+          { command: "editor.splitRight" },
+        ]);
       }}
     >
       <button

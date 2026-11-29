@@ -1,9 +1,5 @@
 import type { AgentAdapterInfo } from "../../protocol/generated/AgentAdapterInfo";
-
-const variants: Record<string, string> = {
-  "claude-code": "claude-acp",
-  codex: "codex-acp",
-};
+import { resolveAdapterId, visibleAdapters } from "./catalog";
 
 export function toolName(id: string, name: string) {
   if (id === "claude-code" || id === "claude-acp") return "Claude Code";
@@ -11,44 +7,49 @@ export function toolName(id: string, name: string) {
   return name;
 }
 
+/**
+ * The adapter for a new chat. ACP-first: a stored CLI preference resolves to the
+ * ACP counterpart, and CLI integrations are never chosen unless they are enabled.
+ */
 export function defaultAdapter(
   adapters: readonly AgentAdapterInfo[],
   preferred: string,
-  preferAcp: boolean,
+  showCli: boolean,
   explicit?: string,
 ) {
+  const pool = visibleAdapters(adapters, showCli);
   const find = (id: string, installed = true) =>
-    adapters.find(
+    pool.find(
       (item) =>
         item.descriptor.id === id && (!installed || item.status.installed),
     );
-  if (explicit) return find(explicit, false);
-  const id = preferred || "claude-code";
+  if (explicit) return adapters.find((item) => item.descriptor.id === explicit);
+  const id = resolveAdapterId(preferred || "claude-acp", showCli);
   return (
-    (preferAcp && variants[id] ? find(variants[id]) : undefined) ??
     find(id) ??
-    adapters.find((item) => item.status.installed) ??
+    pool.find((item) => item.status.installed) ??
     find(id, false) ??
-    adapters[0]
+    pool[0]
   );
 }
 
 export function arenaDefaults(
   adapters: readonly AgentAdapterInfo[],
   preferred: string,
-  preferAcp: boolean,
+  showCli: boolean,
 ) {
-  const first = defaultAdapter(adapters, preferred, preferAcp);
+  const pool = visibleAdapters(adapters, showCli);
+  const first = defaultAdapter(pool, preferred, showCli);
   if (!first) return [];
   const family = toolName(first.descriptor.id, first.descriptor.name);
-  const other = adapters.filter(
+  const other = pool.filter(
     (item) => toolName(item.descriptor.id, item.descriptor.name) !== family,
   );
   const second = defaultAdapter(
     other,
-    family === "Codex" ? "claude-code" : "codex",
-    preferAcp,
+    family === "Codex" ? "claude-acp" : "codex-acp",
+    showCli,
   );
   const ordered = [first, ...(second ? [second] : [])];
-  return [...ordered, ...adapters.filter((item) => !ordered.includes(item))];
+  return [...ordered, ...pool.filter((item) => !ordered.includes(item))];
 }

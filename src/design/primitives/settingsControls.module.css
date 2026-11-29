@@ -1,5 +1,7 @@
 .switch {
+  flex: none;
   display: inline-flex;
+  transition: background-color var(--vc-motion-hover) var(--vc-ease);
   align-items: center;
   padding: var(--vc-space-1);
   width: var(--vc-space-8);
@@ -10,6 +12,7 @@
 }
 .switch span {
   display: block;
+  transition: transform var(--vc-motion-hover) var(--vc-ease-out);
   width: var(--vc-space-5);
   height: var(--vc-space-5);
   border-radius: 50%;
@@ -17,7 +20,15 @@
 }
 .switch[aria-checked="true"] {
   background: var(--vc-accent);
-  justify-content: flex-end;
+  border-color: var(--vc-accent);
+}
+.switch[aria-checked="true"] span {
+  transform: translateX(
+    calc(
+      var(--vc-space-8) - var(--vc-space-5) - var(--vc-space-1) * 2 -
+        var(--vc-border-width) * 2
+    )
+  );
 }
 .switch[aria-checked="true"] span {
   background: var(--vc-accent-fg);
@@ -25,10 +36,36 @@
 .select {
   position: relative;
   width: 100%;
+  min-width: 0;
 }
 .selectTrigger {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: var(--vc-space-4);
   width: 100%;
+  height: var(--vc-menu-item-h);
+  padding: 0 var(--vc-space-4) 0 10px;
+  border: var(--vc-border-width) solid var(--vc-line-2);
+  border-radius: var(--vc-radius-1);
+  background: var(--vc-bg-2);
+  color: var(--vc-fg-0);
+  font: inherit;
+  font-size: var(--vc-text-md);
+  text-align: start;
+  transition:
+    border-color var(--vc-motion-hover) var(--vc-ease),
+    background-color var(--vc-motion-hover) var(--vc-ease);
+}
+.selectTrigger:hover:not(:disabled) {
+  border-color: var(--vc-fg-3);
+}
+.selectTrigger:disabled {
+  color: var(--vc-fg-3);
+  cursor: default;
+}
+.selectTrigger[data-placeholder] span {
+  color: var(--vc-fg-3);
 }
 .selectTrigger span {
   min-width: 0;
@@ -38,34 +75,11 @@
 }
 .selectTrigger svg {
   flex: none;
+  color: var(--vc-fg-2);
+  transition: transform var(--vc-motion-pop-in) var(--vc-ease-out);
 }
-.options {
-  position: absolute;
-  inset-inline: 0;
-  z-index: var(--vc-z-popover);
-  margin-top: var(--vc-space-1);
-  max-height: min(40vh, calc(var(--vc-row-h) * 12));
-  overflow-y: auto;
-  padding: var(--vc-space-2);
-  background: var(--vc-bg-1-solid, var(--vc-bg-1));
-  border: var(--vc-border-strong);
-  border-radius: var(--vc-radius-2);
-  box-shadow: var(--vc-elev-pop);
-}
-.options button {
-  width: 100%;
-  display: block;
-  padding-inline: var(--vc-space-3);
-  min-height: var(--vc-row-h);
-  text-align: start;
-  color: var(--vc-fg-1);
-  border: 0;
-  background: transparent;
-}
-.options button[aria-selected="true"],
-.options button:focus {
-  background: var(--vc-bg-4);
-  color: var(--vc-fg-0);
+.selectTrigger[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 .segmented {
   display: inline-flex;

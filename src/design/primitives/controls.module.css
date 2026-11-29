@@ -10,6 +10,10 @@
 
 .button,
 .icon {
+  transition:
+    background-color var(--vc-motion-hover) var(--vc-ease),
+    border-color var(--vc-motion-hover) var(--vc-ease),
+    color var(--vc-motion-hover) var(--vc-ease);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -35,7 +39,19 @@
 }
 .button.primary:hover:not(:disabled) {
   color: var(--vc-accent-fg);
-  background: var(--vc-fg-0);
+  background: color-mix(in srgb, var(--vc-accent) 86%, var(--vc-bg-0));
+}
+.button.primary:disabled {
+  color: var(--vc-fg-3);
+  background: var(--vc-bg-3);
+  border-color: var(--vc-bg-3);
+}
+.button:active:not(:disabled),
+.icon:active:not(:disabled) {
+  background: var(--vc-bg-4);
+}
+.button.primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--vc-accent) 76%, var(--vc-bg-0));
 }
 .button.ghost,
 .icon {
@@ -60,5 +76,15 @@
   padding: var(--vc-space-2) var(--vc-space-4);
 }
 .input::placeholder {
-  color: var(--vc-fg-2);
+  color: var(--vc-fg-3);
+}
+.input {
+  transition: border-color var(--vc-motion-hover) var(--vc-ease);
+}
+.input:hover:not(:disabled):not(:focus) {
+  border-color: var(--vc-fg-3);
+}
+.input:focus-visible {
+  outline-offset: 0;
+  border-color: var(--vc-focus);
 }

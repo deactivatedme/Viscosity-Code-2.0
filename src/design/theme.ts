@@ -1,5 +1,4 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import ink from "./themes/ink.json";
 
@@ -126,13 +125,10 @@ export function subscribeTheme(listener: () => void) {
   return () => themeListeners.delete(listener);
 }
 
-export function applyTheme(
-  theme: Theme,
-  opacity?: number,
-  nativeTheme: Theme["type"] | null = theme.type,
-) {
+export function applyTheme(theme: Theme, opacity?: number) {
   if (isTauri()) {
-    void getCurrentWindow().setTheme(nativeTheme).catch(console.warn);
+    // Keeps the pre-paint window background in step with the theme. The title bar is
+    // drawn by the UI, so no native caption theming is needed.
     void getCurrentWebview()
       .setBackgroundColor(theme.colors["bg-0"])
       .catch(console.warn);

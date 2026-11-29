@@ -1,3 +1,4 @@
+import { MultiSelect } from "../../design/primitives/settingsControls";
 import { useState } from "react";
 import { TextInput } from "../../design/primitives/controls";
 import { HostError } from "../../host/connection";
@@ -104,28 +105,14 @@ export function MissionPlan({
                   />
                 </td>
                 <td>
-                  <select
-                    multiple
-                    className={styles.select}
-                    aria-label={`Task ${index + 1} dependencies`}
+                  <MultiSelect
+                    label={`Task ${index + 1} dependencies`}
                     value={task.dependsOn}
-                    onChange={(event) =>
-                      change(index, {
-                        dependsOn: Array.from(
-                          event.target.selectedOptions,
-                          ({ value }) => value,
-                        ),
-                      })
-                    }
-                  >
-                    {draft
+                    options={draft
                       .filter((_, at) => index !== at)
-                      .map(({ key }, at) => (
-                        <option key={at} value={key}>
-                          {key}
-                        </option>
-                      ))}
-                  </select>
+                      .map(({ key }) => key)}
+                    onChange={(dependsOn) => change(index, { dependsOn })}
+                  />
                 </td>
                 <td>
                   <div className={styles.actions}>

@@ -4,8 +4,8 @@ import { connectAppearance, resolveThemeId } from "./appearance";
 import { settingsStore } from "./settingsStore";
 
 test("automatic appearance follows live system changes and preserves explicit themes", () => {
-  expect(resolveThemeId("auto", false)).toBe("clay");
-  expect(resolveThemeId("auto", true)).toBe("clay-dark");
+  expect(resolveThemeId("auto", false)).toBe("mono-light");
+  expect(resolveThemeId("auto", true)).toBe("mono-dark");
   const scheme = new EventTarget() as EventTarget & { matches: boolean };
   scheme.matches = false;
   vi.stubGlobal("matchMedia", () => scheme);
@@ -14,10 +14,10 @@ test("automatic appearance follows live system changes and preserves explicit th
   settingsStore.setState({ user: {}, workspace: {} });
   const stop = connectAppearance();
   try {
-    expect(root.style.getPropertyValue("--vc-bg-0")).toBe("#faf9f5");
+    expect(root.style.getPropertyValue("--vc-bg-0")).toBe("#ffffff");
     scheme.matches = true;
     scheme.dispatchEvent(new Event("change"));
-    expect(root.style.getPropertyValue("--vc-bg-0")).toBe("#262624");
+    expect(root.style.getPropertyValue("--vc-bg-0")).toBe("#0b0b0b");
     settingsStore.setState({ user: { "appearance.theme": "ink" } });
     const ink = root.style.getPropertyValue("--vc-bg-0");
     scheme.matches = false;

@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { chooseOption } from "./select";
 import { expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { createServer } from "node:http";
@@ -37,7 +38,7 @@ async function createProfile(
   await form.getByLabel("Host", { exact: true }).fill("127.0.0.1");
   await form.getByLabel("Port", { exact: true }).fill(String(sshd.port));
   await form.getByLabel("Username", { exact: true }).fill(sshd.username);
-  await form.getByLabel("Authentication").selectOption("key");
+  await chooseOption(form.getByLabel("Authentication"), "Private key");
   await form.getByLabel("Private key file").fill(sshd.key);
   if (directory) await form.getByLabel("Default directory").fill(directory);
   await form.getByRole("button", { name: "Save Server" }).click();

@@ -269,7 +269,15 @@ fn contribution_documents(
             if kind == "themes" {
                 if matches!(
                     id,
-                    "auto" | "ink" | "paper" | "clay" | "clay-dark" | "femboy" | "femboy-night"
+                    "auto"
+                        | "ink"
+                        | "paper"
+                        | "mono-light"
+                        | "mono-dark"
+                        | "clay"
+                        | "clay-dark"
+                        | "femboy"
+                        | "femboy-night"
                 ) {
                     return Err(format!("Theme ID collides with a built-in: {id}"));
                 }

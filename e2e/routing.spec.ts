@@ -143,7 +143,7 @@ async function mode(page: Page, label: string) {
   await routing(page)
     .getByRole("button", { name: "Routing mode", exact: true })
     .click();
-  await routing(page).getByRole("option", { name: label, exact: true }).click();
+  await page.getByRole("option", { name: label, exact: true }).click();
 }
 async function save(page: Page) {
   await routing(page)
@@ -193,7 +193,7 @@ test("records usage, recommends agents, offers handoff, and enforces explicit sp
     await expect(row).toContainText("$0.004");
     await expect(row).toContainText("7");
     const bar = usage(page).getByRole("img", {
-      name: /Claude Code 14 tokens, 1 turns/,
+      name: /Claude Code \(CLI\) 14 tokens, 1 turns/,
     });
     await expect(bar).toBeVisible();
     await bar.focus();

@@ -138,8 +138,11 @@ impl Totals {
 }
 fn builtin(id: &str) -> &str {
     match id {
-        "claude-code" => "Claude Code",
-        "codex" => "Codex",
+        "claude-code" => "Claude Code (CLI)",
+        "codex" => "Codex (CLI)",
+        "claude-acp" => "Claude Code",
+        "codex-acp" => "Codex",
+        "devin-acp" => "Devin",
         "cursor-acp" => "Cursor",
         "antigravity-acp" => "Antigravity",
         _ => id,

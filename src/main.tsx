@@ -4,8 +4,8 @@ import { flushSync } from "react-dom";
 import type { ReactNode } from "react";
 import "./design/base.css";
 import { applyTheme, parseTheme } from "./design/theme";
-import clay from "./design/themes/clay.json";
-import clayDark from "./design/themes/clay-dark.json";
+import monoLight from "./design/themes/mono-light.json";
+import monoDark from "./design/themes/mono-dark.json";
 import { BackgroundLayer } from "./features/background/BackgroundLayer";
 import { editorStore } from "./features/editor/documents";
 import { RemoteUI, remoteStore } from "./features/remote/RemoteUI";
@@ -237,10 +237,10 @@ async function start() {
   try {
     applyTheme(
       parseTheme(
-        matchMedia("(prefers-color-scheme: dark)").matches ? clayDark : clay,
+        matchMedia("(prefers-color-scheme: dark)").matches
+          ? monoDark
+          : monoLight,
       ),
-      undefined,
-      null,
     );
     host = connect();
     if (!host) {

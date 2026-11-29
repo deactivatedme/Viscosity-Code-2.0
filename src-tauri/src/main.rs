@@ -220,9 +220,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or_else(|| std::io::Error::other("Main window configuration is missing"))?;
             #[allow(unused_mut)]
             let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?.visible(false);
+            // The UI draws its own title bar. Windows and Linux get a frameless window
+            // (tauri-runtime-wry keeps edge resizing for undecorated resizable windows; on
+            // Windows the shadow also restores the native border and Windows 11 rounding).
+            // macOS keeps its native traffic lights over an overlay title bar.
+            #[cfg(not(target_os = "macos"))]
+            {
+                window = window.decorations(false).shadow(true);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                window = window
+                    .title_bar_style(tauri::TitleBarStyle::Overlay)
+                    .hidden_title(true)
+                    .traffic_light_position(tauri::LogicalPosition::new(16.0, 20.0));
+            }
             #[cfg(windows)]
             if vc_platform::windows_process::apps_use_light_theme().unwrap_or(false) {
-                window = window.background_color(tauri::window::Color(250, 249, 245, 255));
+                window = window.background_color(tauri::window::Color(255, 255, 255, 255));
             }
             #[cfg(debug_assertions)]
             {

@@ -46,8 +46,8 @@ export const adapterNames: Record<string, string> = {
   "claude-code": "Claude Code (CLI)",
   codex: "Codex (CLI)",
   "devin-acp": "Devin",
-  "claude-acp": "Claude Code (ACP)",
-  "codex-acp": "Codex (ACP)",
+  "claude-acp": "Claude Code",
+  "codex-acp": "Codex",
   "cursor-acp": "Cursor",
   "antigravity-acp": "Antigravity",
 };

@@ -1,3 +1,5 @@
+import { useSetting } from "../settings/settingsStore";
+import { visibleAdapters } from "../agents/catalog";
 import { contributed, extensions } from "../extensions/contributions";
 import { useEffect, useState } from "react";
 import { Button, TextInput } from "../../design/primitives/controls";
@@ -43,6 +45,7 @@ export function EnvironmentSettings({
   const active = target["environments.active"] ?? user["environments.active"];
   const [shells, setShells] = useState<ShellInfo[]>([]);
   const [agents, setAgents] = useState<AgentAdapterInfo[]>([]);
+  const showCli = useSetting("agents.showCliIntegrations");
   const [template, setTemplate] = useState("Empty");
   const provided = contributed(
     extensions((state) => state.manifests),
@@ -178,7 +181,7 @@ export function EnvironmentSettings({
           key={draft.id}
           draft={draft}
           shells={shells}
-          agents={agents}
+          agents={visibleAdapters(agents, showCli)}
           cancel={() => setDraft(undefined)}
           save={async (profile) => {
             await saveProfiles(

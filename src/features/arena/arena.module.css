@@ -21,7 +21,8 @@
   padding: var(--vc-space-4);
 }
 .form label,
-.compare label {
+.compare label,
+.field {
   display: grid;
   gap: var(--vc-space-2);
 }

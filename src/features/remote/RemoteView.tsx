@@ -1,3 +1,4 @@
+import { Select } from "../../design/primitives/settingsControls";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button, TextInput } from "../../design/primitives/controls";
@@ -249,40 +250,45 @@ function ServerForm({
           {field("Host", "host", true)}
           {number("Port", "port", 1, 65535)}
           {field("Username", "username", true)}
-          <label>
-            Authentication
-            <select
+          <div className={styles.field}>
+            <span>Authentication</span>
+            <Select
+              label="Authentication"
               value={value.authMethod}
-              onChange={(event) =>
-                change("authMethod", event.target.value as SshAuth)
+              options={["agent", "key", "password"]}
+              format={(method) =>
+                ({
+                  agent: "SSH agent",
+                  key: "Private key",
+                  password: "Password",
+                })[method] ?? method
               }
-            >
-              <option value="agent">SSH agent</option>
-              <option value="key">Private key</option>
-              <option value="password">Password</option>
-            </select>
-          </label>
-          <label>
-            Jump server
-            <select
+              onChange={(method) => change("authMethod", method as SshAuth)}
+            />
+          </div>
+          <div className={styles.field}>
+            <span>Jump server</span>
+            <Select
+              label="Jump server"
               value={value.jumpServerId ?? ""}
-              onChange={(event) =>
-                change("jumpServerId", event.target.value || null)
+              options={[
+                "",
+                ...profiles
+                  .filter(
+                    ({ id, options }) =>
+                      id !== profile?.id && !options.jumpServerId,
+                  )
+                  .map(({ id }) => id),
+              ]}
+              format={(id) =>
+                id
+                  ? (profiles.find((item) => item.id === id)?.options.name ??
+                    id)
+                  : "None"
               }
-            >
-              <option value="">None</option>
-              {profiles
-                .filter(
-                  ({ id, options }) =>
-                    id !== profile?.id && !options.jumpServerId,
-                )
-                .map(({ id, options }) => (
-                  <option key={id} value={id}>
-                    {options.name}
-                  </option>
-                ))}
-            </select>
-          </label>
+              onChange={(id) => change("jumpServerId", id || null)}
+            />
+          </div>
           {value.authMethod === "key" && (
             <div>
               {field("Private key file", "keyPath", true)}

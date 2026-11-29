@@ -244,7 +244,8 @@ export class SearchSession {
       this.cache = undefined;
   }
 
-  async quickOpen() {
+  /** Workspace files for quick open, most recently used first. */
+  async fileItems() {
     const { rootPath: root, id } = this.editor.workspace;
     const exclude = getSetting("search.exclude");
     const useIgnoreFiles = getSetting("search.useIgnoreFiles");
@@ -283,6 +284,18 @@ export class SearchSession {
       (a, b) =>
         (ordered.get(a.value) ?? Infinity) - (ordered.get(b.value) ?? Infinity),
     );
+    return { items, truncated };
+  }
+
+  /** Opens a quick-open result, honouring a `:line:column` suffix in the query. */
+  openPicked(path: string, query: string) {
+    const { line, column } = parseQuickOpen(query);
+    if (line === undefined) this.editor.open(path);
+    else this.editor.revealMatch(path, line, column ?? 1, column ?? 1, true);
+  }
+
+  async quickOpen() {
+    const { items, truncated } = await this.fileItems();
     const picked = await pickWithQuery({
       placeholder: text("quickOpen.placeholder"),
       items,
@@ -290,17 +303,7 @@ export class SearchSession {
       queryText: (query) => parseQuickOpen(query).name,
       footer: truncated ? "Showing the first 100000 files" : undefined,
     });
-    if (!picked) return;
-    const { line, column } = parseQuickOpen(picked.query);
-    if (line === undefined) this.editor.open(picked.value);
-    else
-      this.editor.revealMatch(
-        picked.value,
-        line,
-        column ?? 1,
-        column ?? 1,
-        true,
-      );
+    if (picked) this.openPicked(picked.value, picked.query);
   }
 
   dispose() {

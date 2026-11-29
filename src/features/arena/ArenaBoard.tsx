@@ -1,3 +1,4 @@
+import { Select } from "../../design/primitives/settingsControls";
 import { useEffect, useState } from "react";
 import { Button } from "../../design/primitives/controls";
 import { confirm, ModalFrame } from "../../design/primitives/Dialog";
@@ -200,20 +201,16 @@ export function ArenaBoard({
       {available.length > 0 && (
         <section className={styles.compare}>
           <h3>Compare contestant versions</h3>
-          <label>
-            File changed by multiple contestants
-            <select
+          <div className={styles.field}>
+            <span>File changed by multiple contestants</span>
+            <Select
+              label="File changed by multiple contestants"
               value={pairPath}
-              onChange={(event) => setPairPath(event.target.value)}
-            >
-              <option value="">Choose a file</option>
-              {available.map(([path]) => (
-                <option key={path} value={path}>
-                  {path}
-                </option>
-              ))}
-            </select>
-          </label>
+              placeholder="Choose a file"
+              options={available.map(([path]) => path)}
+              onChange={setPairPath}
+            />
+          </div>
           {pairPath &&
             (pairing.get(pairPath) ?? []).flatMap((first, index, list) =>
               list

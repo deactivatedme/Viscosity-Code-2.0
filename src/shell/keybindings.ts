@@ -34,6 +34,7 @@ export const keybindings = new Map([
   ["Mod+Alt+V", "markdown.openPreviewToSide"],
   ["Mod+B", "view.toggleSidebar"],
   ["Mod+Shift+P", "palette.show"],
+  ["Mod+K", "palette.search"],
   ["F1", "palette.show"],
   ["Mod+S", "file.save"],
   ["Mod+Alt+S", "file.saveAll"],

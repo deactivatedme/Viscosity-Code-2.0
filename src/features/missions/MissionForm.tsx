@@ -1,3 +1,4 @@
+import { visibleAdapters } from "../agents/catalog";
 import { defaultAdapter } from "../agents/defaultAdapter";
 import { useSetting } from "../settings/settingsStore";
 import { ShareButton } from "../share/ShareButton";
@@ -23,7 +24,11 @@ import { createMission } from "./createMission";
 import styles from "./missions.module.css";
 
 export function MissionForm({ ui }: { ui: MissionUI }) {
-  const adapters = agentStore((state) => state.adapters);
+  const showCli = useSetting("agents.showCliIntegrations");
+  const adapters = visibleAdapters(
+    agentStore((state) => state.adapters),
+    showCli,
+  );
   const [goal, setGoal] = useState("");
   const [branch, setBranch] = useState("");
   const [branches, setBranches] = useState<GitBranches>();
@@ -38,12 +43,11 @@ export function MissionForm({ ui }: { ui: MissionUI }) {
   const [busy, setBusy] = useState(false);
   const [saveName, setSaveName] = useState<string>();
   const preferred = useSetting("agents.defaultAdapter");
-  const preferAcp = useSetting("agents.preferAcp");
-  const first = defaultAdapter(adapters, preferred, preferAcp);
+  const first = defaultAdapter(adapters, preferred, showCli);
   const editorAdapter = defaultAdapter(
     adapters.filter(({ descriptor }) => descriptor.kind !== "http-api"),
     preferred,
-    preferAcp,
+    showCli,
   );
   const chosen = draft ?? {
     planner: missionRole(first, false),

@@ -8,7 +8,8 @@
 .card h3 {
   margin: 0;
 }
-.form label {
+.form label,
+.field {
   display: grid;
   gap: var(--vc-space-2);
 }
@@ -57,4 +58,6 @@
   overflow-wrap: anywhere;
 }
 
-.card { border-radius: var(--vc-radius-2); }
+.card {
+  border-radius: var(--vc-radius-2);
+}

@@ -1,3 +1,5 @@
+import { visibleAdapters } from "../agents/catalog";
+import { Select } from "../../design/primitives/settingsControls";
 import { arenaDefaults } from "../agents/defaultAdapter";
 import { useSetting } from "../settings/settingsStore";
 import { useEffect, useState } from "react";
@@ -34,7 +36,11 @@ export function ArenaForm({ editor }: { editor: EditorSession }) {
   const host = editor.connection,
     root = editor.workspace.rootPath,
     workspaceId = editor.workspace.id;
-  const adapters = agentStore((state) => state.adapters).filter(
+  const showCli = useSetting("agents.showCliIntegrations");
+  const adapters = visibleAdapters(
+    agentStore((state) => state.adapters),
+    showCli,
+  ).filter(
     ({ status, descriptor }) =>
       status.installed &&
       descriptor.kind !== "http-api" &&
@@ -79,7 +85,7 @@ export function ArenaForm({ editor }: { editor: EditorSession }) {
   const ordered = arenaDefaults(
     adapters,
     useSetting("agents.defaultAdapter"),
-    useSetting("agents.preferAcp"),
+    showCli,
   );
   const mapped = chosen.map(
     (value, index) => value ?? defaults(ordered[index] ?? ordered[0]),
@@ -269,30 +275,25 @@ function Candidate({
   return (
     <div className={styles.candidate}>
       <strong>Contestant {position + 1}</strong>
-      <label>
-        Adapter {position + 1}
-        <select
+      <div className={styles.field}>
+        <span>Adapter {position + 1}</span>
+        <Select
+          label={`Adapter ${position + 1}`}
           value={candidate.adapterId}
-          onChange={(event) =>
+          placeholder="No editing adapters available"
+          disabled={!adapters.length}
+          options={adapters.map(({ descriptor }) => descriptor.id)}
+          format={(id) =>
+            adapters.find(({ descriptor }) => descriptor.id === id)?.descriptor
+              .name ?? id
+          }
+          onChange={(id) =>
             update(
-              defaults(
-                adapters.find(
-                  ({ descriptor }) => descriptor.id === event.target.value,
-                ),
-              ),
+              defaults(adapters.find(({ descriptor }) => descriptor.id === id)),
             )
           }
-        >
-          {!adapters.length && (
-            <option value="">No editing adapters available</option>
-          )}
-          {adapters.map(({ descriptor }) => (
-            <option key={descriptor.id} value={descriptor.id}>
-              {descriptor.name}
-            </option>
-          ))}
-        </select>
-      </label>
+        />
+      </div>
       <label>
         Model {position + 1}
         <TextInput
@@ -302,19 +303,17 @@ function Candidate({
           }
         />
       </label>
-      <label>
-        Permission mode {position + 1}
-        <select
+      <div className={styles.field}>
+        <span>Permission mode {position + 1}</span>
+        <Select
+          label={`Permission mode ${position + 1}`}
           value={candidate.permissionMode}
-          onChange={(event) => void change(event.target.value).catch(showError)}
-        >
-          {modes.map((mode) => (
-            <option key={mode.id} value={mode.id}>
-              {mode.label}
-            </option>
-          ))}
-        </select>
-      </label>
+          options={modes.map((mode) => mode.id)}
+          format={(id) => modes.find((mode) => mode.id === id)?.label ?? id}
+          describe={(id) => modes.find((mode) => mode.id === id)?.description}
+          onChange={(id) => void change(id).catch(showError)}
+        />
+      </div>
       {remove && (
         <Button size="sm" onClick={drop}>
           Remove

@@ -49,12 +49,28 @@
   --vc-radius-1: 2px;
   --vc-radius-2: 4px;
   --vc-radius-3: 16px;
+  --vc-radius-composer: 20px;
+  --vc-radius-tooltip: 6px;
+  --vc-radius-pill: 999px;
   --vc-border-width: 1px;
 
   /* ── Layout ─────────────────────────────────────────────────── */
   --vc-rail-w: 44px;
-  --vc-statusbar-h: 22px;
-  --vc-tab-h: 32px;
+  --vc-titlebar-h: 40px;
+  --vc-titlebar-control-w: 46px;
+  --vc-titlebar-mac-inset: 76px;
+  --vc-statusbar-h: 24px;
+  --vc-tab-h: 34px;
+  --vc-nav-row-h: 32px;
+  --vc-sidebar-w: 272px;
+  --vc-chat-column: 760px;
+  --vc-menu-item-h: 32px;
+  --vc-menu-item-tall-h: 44px;
+  --vc-menu-pad: 6px;
+  --vc-menu-offset: 8px;
+  --vc-menu-max-h: min(60vh, 420px);
+  --vc-palette-w: 560px;
+  --vc-palette-row-h: 36px;
   --vc-header-h: 32px;
   --vc-row-h: 24px;
   --vc-control-h: 26px;
@@ -64,6 +80,23 @@
   --vc-motion-fast: 80ms;
   --vc-motion-base: 140ms;
   --vc-ease: cubic-bezier(0.2, 0, 0, 1);
+  /* Named durations. All of them drop to 0ms when motion is off or reduced. */
+  --vc-motion-hover: 120ms;
+  --vc-motion-pop-in: 140ms;
+  --vc-motion-pop-out: 90ms;
+  --vc-motion-list: 120ms;
+  --vc-motion-panel: 180ms;
+  --vc-motion-message: 160ms;
+  --vc-motion-morph: 120ms;
+  --vc-motion-dialog: 140ms;
+  --vc-motion-toast: 180ms;
+  --vc-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Entrance offsets (pop-in translate, panel slide, toast slide). */
+  --vc-pop-shift: -4px;
+  --vc-pop-scale: 0.98;
+  --vc-dialog-scale: 0.97;
+  --vc-panel-shift: 12px;
+  --vc-message-shift: 6px;
 
   /* ── Layers ─────────────────────────────────────────────────── */
   --vc-z-panel: 10;
@@ -95,16 +128,27 @@
   --vc-overlay: rgba(0, 0, 0, 0.55);
   --vc-shadow: rgba(0, 0, 0, 0.5);
 
+  /* Platform constants (Windows caption Close button), not theme colours. */
+  --vc-window-close: #e81123;
+  --vc-window-close-pressed: #f1707a;
+  --vc-window-close-fg: #ffffff;
+
   /* Derived */
   --vc-border: var(--vc-border-width) solid var(--vc-line-1);
   --vc-border-strong: var(--vc-border-width) solid var(--vc-line-2);
   --vc-elev-soft: 0 1px 2px var(--vc-shadow), 0 4px 16px var(--vc-shadow);
   --vc-elev-pop: 0 0 0 1px var(--vc-line-2), 0 8px 24px var(--vc-shadow);
-  --vc-focus-ring: 0 0 0 1px var(--vc-focus);
+  --vc-elev-pop-lg: 0 24px 64px -12px var(--vc-shadow);
+  --vc-focus-width: 2px;
+  --vc-focus-offset: 2px;
+  --vc-focus-ring:
+    0 0 0 var(--vc-focus-offset) var(--vc-bg-0),
+    0 0 0 calc(var(--vc-focus-offset) + var(--vc-focus-width)) var(--vc-focus);
 }
 
 /* Density: set data-density on <html>. Default is "comfortable". */
 :root[data-density="compact"] {
+  --vc-menu-item-h: 28px;
   --vc-row-h: 22px;
   --vc-control-h: 24px;
   --vc-tab-h: 28px;
@@ -112,6 +156,8 @@
 }
 
 :root[data-density="spacious"] {
+  --vc-menu-item-h: 36px;
+  --vc-nav-row-h: 36px;
   --vc-row-h: 28px;
   --vc-control-h: 30px;
   --vc-tab-h: 36px;
@@ -122,11 +168,29 @@
 :root[data-motion="off"] {
   --vc-motion-fast: 0ms;
   --vc-motion-base: 0ms;
+  --vc-motion-hover: 0ms;
+  --vc-motion-pop-in: 0ms;
+  --vc-motion-pop-out: 0ms;
+  --vc-motion-list: 0ms;
+  --vc-motion-panel: 0ms;
+  --vc-motion-message: 0ms;
+  --vc-motion-morph: 0ms;
+  --vc-motion-dialog: 0ms;
+  --vc-motion-toast: 0ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="on"]) {
     --vc-motion-fast: 0ms;
     --vc-motion-base: 0ms;
+    --vc-motion-hover: 0ms;
+    --vc-motion-pop-in: 0ms;
+    --vc-motion-pop-out: 0ms;
+    --vc-motion-list: 0ms;
+    --vc-motion-panel: 0ms;
+    --vc-motion-message: 0ms;
+    --vc-motion-morph: 0ms;
+    --vc-motion-dialog: 0ms;
+    --vc-motion-toast: 0ms;
   }
 }

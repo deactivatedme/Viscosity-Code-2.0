@@ -69,8 +69,8 @@ export function workspaceTest(
           });
           await settings.call("settings.set", {
             scope: "user",
-            key: "agents.preferAcp",
-            value: false,
+            key: "agents.showCliIntegrations",
+            value: true,
           });
         } finally {
           settings.close();

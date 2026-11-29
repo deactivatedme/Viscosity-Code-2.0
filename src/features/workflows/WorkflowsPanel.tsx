@@ -1,3 +1,4 @@
+import { visibleAdapters } from "../agents/catalog";
 import { contributed, extensions } from "../extensions/contributions";
 import { useEffect, useState } from "react";
 import { confirm, ModalFrame } from "../../design/primitives/Dialog";
@@ -53,7 +54,7 @@ export function WorkflowsPanel({
   );
   const items = [...local, ...fromExtension.map(({ workflow }) => workflow)];
   const preferred = useSetting("agents.defaultAdapter"),
-    preferAcp = useSetting("agents.preferAcp");
+    showCli = useSetting("agents.showCliIntegrations");
   const accounts = stackStore((state) => state.accounts);
   const [adapters, setAdapters] = useState<AgentAdapterInfo[]>([]);
   const [editing, setEditing] = useState<Workflow>();
@@ -70,11 +71,11 @@ export function WorkflowsPanel({
       live = false;
     };
   }, [host]);
-  const first = defaultAdapter(adapters, preferred, preferAcp);
+  const first = defaultAdapter(adapters, preferred, showCli);
   const implementation = defaultAdapter(
     adapters.filter(({ descriptor }) => descriptor.kind !== "http-api"),
     preferred,
-    preferAcp,
+    showCli,
   );
 
   function add(starter: boolean) {
@@ -180,7 +181,7 @@ export function WorkflowsPanel({
         <WorkflowEditor
           key={editing.id}
           value={editing}
-          adapters={adapters}
+          adapters={visibleAdapters(adapters, showCli)}
           close={() => setEditing(undefined)}
         />
       )}

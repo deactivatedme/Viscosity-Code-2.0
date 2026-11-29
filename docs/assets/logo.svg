@@ -1,33 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2d2b28"/>
-      <stop offset="1" stop-color="#151413"/>
+      <stop offset="0" stop-color="#1c1c1c"/>
+      <stop offset="1" stop-color="#050505"/>
     </linearGradient>
     <radialGradient id="glow" cx="256" cy="230" r="240" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#e8845f" stop-opacity="0.20"/>
-      <stop offset="1" stop-color="#e8845f" stop-opacity="0"/>
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="front" x1="120" y1="120" x2="290" y2="400" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#ffd9c2"/>
-      <stop offset="0.55" stop-color="#f29a74"/>
-      <stop offset="1" stop-color="#dd7148"/>
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#ececec"/>
+      <stop offset="1" stop-color="#c9c9c9"/>
     </linearGradient>
     <linearGradient id="back" x1="400" y1="120" x2="270" y2="300" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#e98a63"/>
-      <stop offset="0.7" stop-color="#c85a36"/>
-      <stop offset="1" stop-color="#9f3f22"/>
+      <stop offset="0" stop-color="#a6a6a6"/>
+      <stop offset="0.7" stop-color="#6f6f6f"/>
+      <stop offset="1" stop-color="#474747"/>
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="116" fill="url(#bg)"/>
   <rect width="512" height="512" rx="116" fill="url(#glow)"/>
-  <rect x="1.5" y="1.5" width="509" height="509" rx="114.5" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="3"/>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="114.5" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="3"/>
   <g transform="translate(0 14)">
   <!-- back arm (tucks behind) -->
   <path d="M312 120 L408 120 L304 311.6 L256 223 Z" fill="url(#back)" stroke="url(#back)" stroke-width="12" stroke-linejoin="round"/>
   <!-- front arm (runs to the point) -->
   <path d="M104 120 L200 120 L304 311.6 L256 400 Z" fill="url(#front)" stroke="url(#front)" stroke-width="12" stroke-linejoin="round"/>
   <!-- edge highlight on the front arm -->
-  <path d="M110 126 L196 126" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="5" stroke-linecap="round"/>
+  <path d="M110 126 L196 126" fill="none" stroke="#ffffff" stroke-opacity="0" stroke-width="5" stroke-linecap="round"/>
   </g>
 </svg>

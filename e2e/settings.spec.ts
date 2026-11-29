@@ -122,7 +122,7 @@ test("applies Paper across the shell and imports valid themes only", async ({
   await expect(modal.getByRole("alert")).toHaveText("Enter valid theme JSON.");
   await expect(
     page.locator('[role="radiogroup"] input[type=radio]'),
-  ).toHaveCount(7);
+  ).toHaveCount(9);
   const custom = {
     ...ink,
     id: "midnight",

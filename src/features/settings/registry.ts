@@ -141,7 +141,7 @@ export const registry = {
       "layout.chatSidebarWidth",
       "Chat sidebar width",
       "Width of the chat navigation.",
-      { type: "number", default: 280, min: 220, max: 420 },
+      { type: "number", default: 272, min: 220, max: 420 },
     ),
     hidden: true,
   },
@@ -364,11 +364,11 @@ export const registry = {
     "Path to the installed Codex CLI. Empty searches PATH.",
     { type: "string", default: "" },
   ),
-  "agents.preferAcp": setting(
-    "agents.preferAcp",
-    "Prefer ACP adapters for Claude Code and Codex when they are installed",
-    "ACP adapters do not report token usage or rate limits; the CLI integrations do.",
-    { type: "boolean", default: true },
+  "agents.showCliIntegrations": setting(
+    "agents.showCliIntegrations",
+    "Show CLI integrations",
+    "Also list the direct CLI integrations for Claude Code and Codex (these report token usage and rate limits; ACP does not)",
+    { type: "boolean", default: false },
   ),
   "agents.acp.custom": setting(
     "agents.acp.custom",
@@ -380,7 +380,7 @@ export const registry = {
     "agents.defaultAdapter",
     "Default Adapter",
     "Preferred installed agent for a new chat",
-    { type: "string", default: "claude-code" },
+    { type: "string", default: "claude-acp" },
   ),
   "agents.defaultModel": setting(
     "agents.defaultModel",
@@ -434,7 +434,7 @@ export const registry = {
     "appearance.uiFontSize",
     "UI Font Size",
     "Base interface text size in pixels",
-    { type: "number", default: 13, min: 11, max: 16 },
+    { type: "number", default: 14, min: 11, max: 16 },
   ),
   "appearance.density": setting(
     "appearance.density",

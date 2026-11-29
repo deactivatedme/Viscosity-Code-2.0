@@ -1,0 +1,183 @@
+/* The title bar continues the surfaces beneath it: the left segment is the
+   sidebar header (bg-1), the rest sits on the canvas (bg-0). No bottom rule. */
+.bar {
+  display: grid;
+  grid-template-columns: var(--titlebar-left, 0px) minmax(0, 1fr) auto;
+  align-items: stretch;
+  height: var(--vc-titlebar-h);
+  flex: none;
+  background: var(--vc-bg-0);
+  color: var(--vc-fg-1);
+  user-select: none;
+  -webkit-user-select: none;
+  position: relative;
+  z-index: var(--vc-z-sticky);
+  transition: grid-template-columns var(--vc-motion-panel) var(--vc-ease-out);
+}
+:global(.vc-resizing) .bar {
+  transition: none;
+}
+.segment {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-3);
+  min-width: 0;
+  overflow: hidden;
+  padding-inline: var(--vc-space-3);
+  background: var(--vc-bg-1);
+  border-inline-end: var(--vc-border);
+}
+.bar[data-collapsed="true"] .segment {
+  justify-content: center;
+  padding-inline: 0;
+}
+.bar[data-collapsed="true"][data-platform="macos"][data-desktop="true"]
+  .segment {
+  justify-content: flex-start;
+}
+.macInset {
+  width: var(--vc-titlebar-mac-inset);
+  flex: none;
+}
+.toggle {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border: 0;
+  border-radius: var(--vc-radius-1);
+  background: transparent;
+  color: var(--vc-fg-2);
+  transition:
+    background-color var(--vc-motion-hover) var(--vc-ease),
+    color var(--vc-motion-hover) var(--vc-ease);
+}
+.toggle:hover {
+  background: var(--vc-bg-3);
+  color: var(--vc-fg-0);
+}
+.toggle:active {
+  background: var(--vc-bg-4);
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--vc-space-4);
+  min-width: 0;
+  color: var(--vc-fg-0);
+  font-size: var(--vc-text-md);
+  font-weight: var(--vc-weight-semibold);
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: fade var(--vc-motion-panel) var(--vc-ease-out);
+}
+.brand > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.center {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--vc-space-5);
+  min-width: 0;
+  padding-inline: var(--vc-space-5);
+}
+.lead {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-4);
+  width: min(420px, 40vw);
+  height: 28px;
+  padding-inline: var(--vc-space-5) var(--vc-space-3);
+  border: var(--vc-border-width) solid transparent;
+  border-radius: var(--vc-radius-pill);
+  background: var(--vc-bg-2);
+  color: var(--vc-fg-2);
+  font: inherit;
+  font-size: var(--vc-text-sm);
+  text-align: start;
+  transition:
+    background-color var(--vc-motion-hover) var(--vc-ease),
+    border-color var(--vc-motion-hover) var(--vc-ease),
+    color var(--vc-motion-hover) var(--vc-ease);
+}
+.search:hover {
+  background: var(--vc-bg-3);
+  color: var(--vc-fg-1);
+}
+.search:active {
+  border-color: var(--vc-line-2);
+}
+.search svg {
+  flex: none;
+}
+.searchText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search kbd {
+  flex: none;
+  padding: 1px var(--vc-space-3);
+  border-radius: var(--vc-radius-pill);
+  background: var(--vc-bg-0);
+  color: var(--vc-fg-3);
+  font: var(--vc-text-xs) var(--vc-font-mono);
+}
+.end {
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  min-width: var(--vc-space-5);
+}
+.controls {
+  display: flex;
+  align-items: stretch;
+}
+.control {
+  display: grid;
+  place-items: center;
+  width: var(--vc-titlebar-control-w);
+  height: var(--vc-titlebar-h);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--vc-fg-1);
+  transition:
+    background-color var(--vc-motion-hover) var(--vc-ease),
+    color var(--vc-motion-hover) var(--vc-ease);
+}
+.control:hover {
+  background: var(--vc-bg-3);
+  color: var(--vc-fg-0);
+}
+.control:active {
+  background: var(--vc-bg-4);
+}
+.close:hover {
+  background: var(--vc-window-close);
+  color: var(--vc-window-close-fg);
+}
+.close:active {
+  background: var(--vc-window-close-pressed);
+  color: var(--vc-window-close-fg);
+}
+.control:focus-visible {
+  outline-offset: calc(var(--vc-focus-width) * -1);
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}

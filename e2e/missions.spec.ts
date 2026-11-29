@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { chooseOption } from "./select";
 import type { Page } from "@playwright/test";
 import { execFile } from "node:child_process";
 import { chmod, readFile, writeFile } from "node:fs/promises";
@@ -330,8 +331,11 @@ test("creates a workflow and starts a mission with its substituted goal", async 
   await draft
     .getByRole("textbox", { name: "Variable label 1" })
     .fill("Feature");
-  await draft.getByLabel("Planner adapter").selectOption("claude-code");
-  await draft.getByLabel("Implementer 1 adapter").selectOption("claude-code");
+  await chooseOption(draft.getByLabel("Planner adapter"), "Claude Code (CLI)");
+  await chooseOption(
+    draft.getByLabel("Implementer 1 adapter"),
+    "Claude Code (CLI)",
+  );
   await draft.getByRole("button", { name: "Save Workflow" }).click();
   await workflows
     .getByRole("article", { name: "Feature workflow" })

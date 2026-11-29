@@ -104,7 +104,8 @@
   margin-inline-start: 0;
 }
 .form,
-.form label {
+.form label,
+.field {
   display: grid;
   gap: var(--vc-space-3);
 }

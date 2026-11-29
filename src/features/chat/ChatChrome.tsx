@@ -1,8 +1,5 @@
-import { AppMark } from "../../design/AppMark";
 import {
   Bot,
-  ChevronLeft,
-  ChevronRight,
   Files,
   FolderOpen,
   GitBranch,
@@ -14,7 +11,6 @@ import {
   Settings,
   Workflow,
 } from "lucide-react";
-import { IconButton } from "../../design/primitives/controls";
 import { runCommand } from "../../shell/commands";
 import { useShortcut } from "../../shell/keybindings";
 import { useText } from "../voice/strings";
@@ -45,7 +41,6 @@ export function Greeting({ welcome = false }: { welcome?: boolean }) {
   const greeting = useText(greetingId(new Date().getHours()));
   return (
     <div className={styles.greeting} data-welcome={welcome}>
-      <AppMark size={44} tile />
       <h1>{greeting}</h1>
     </div>
   );
@@ -76,24 +71,13 @@ export function ChatNav({
   const chats = useText("chat.nav.chats");
   const shortcut = useShortcut("agents.newChat");
   return (
-    <header className={styles.navHeader}>
-      <div className={styles.brand}>
-        <AppMark size={26} />
-        {!collapsed && <strong>Viscosity Code</strong>}
-        {!collapsed && (
-          <IconButton
-            label="Collapse sidebar"
-            onClick={() => void runCommand("view.toggleSidebar")}
-          >
-            <ChevronLeft size={16} />
-          </IconButton>
-        )}
-      </div>
+    <header className={styles.navHeader} data-collapsed={collapsed}>
       <button
         className={styles.newChat}
         type="button"
-        title={newChat}
         aria-label={newChat}
+        data-tooltip={collapsed ? newChat : undefined}
+        data-tooltip-keys={collapsed ? shortcut : undefined}
         disabled={!workspace}
         onClick={() => void runCommand("agents.newChat")}
       >
@@ -107,14 +91,6 @@ export function ChatNav({
           </>
         )}
       </button>
-      {collapsed && (
-        <IconButton
-          label="Expand sidebar"
-          onClick={() => void runCommand("view.toggleSidebar")}
-        >
-          <ChevronRight size={16} />
-        </IconButton>
-      )}
       {!collapsed && (
         <nav className={styles.nav} aria-label="Views">
           {views.map(([id, Icon, label, command]) => {

@@ -9,7 +9,13 @@ The main window has the following Tauri capabilities ([manifest](../src-tauri/ca
 - `notification:allow-is-permission-granted`, `notification:allow-request-permission`,
   `notification:allow-notify`, `notification:allow-register-listener`, and
   `notification:allow-remove-listener`.
-- `core:window:allow-set-theme` and `core:webview:allow-set-webview-background-color` for the app palette.
+- `core:window:allow-start-dragging`, `core:window:allow-minimize`, `core:window:allow-toggle-maximize`,
+  `core:window:allow-close`, and `core:window:allow-is-maximized` for the custom title bar on the
+  frameless window. Double-click maximize on the drag region uses
+  `core:window:allow-internal-toggle-maximize` and resize events use `core:event:default`, both
+  already granted by the default sets above.
+- `core:webview:allow-set-webview-background-color` keeps the pre-paint background in step with the
+  theme. Native caption theming (`core:window:allow-set-theme`) was removed with the native title bar.
 - `opener:allow-open-url`, scoped to `http://*` and `https://*`.
 
 The [configured CSP](../src-tauri/tauri.conf.json) limits scripts to the app origin, allows inline
