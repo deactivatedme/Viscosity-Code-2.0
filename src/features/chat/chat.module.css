@@ -1,12 +1,22 @@
 .greeting {
+  width: min(100%, 760px);
+  padding-inline: var(--vc-space-7);
+  margin-inline: auto;
+  container-type: inline-size;
   text-align: center;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: var(--vc-space-3);
   margin-bottom: var(--vc-space-5);
 }
+.greeting[data-welcome="true"] { padding-inline: 0; }
 .greeting h1 {
-  font: 500 32px/1.12 var(--vc-font-display);
+  font: 500 clamp(22px, 10px + 3.25cqi, 32px)/1.12 var(--vc-font-display);
+  max-width: 100%;
+  min-width: 0;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
   color: var(--vc-fg-0);
   margin: 0;
 }

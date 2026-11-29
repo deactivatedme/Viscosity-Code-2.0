@@ -117,7 +117,7 @@ export function Welcome({
   return (
     <div className={styles.welcome} data-chat={chat}>
       {chat ? (
-        <Greeting />
+        <Greeting welcome />
       ) : (
         <h1>
           <AppMark size={32} /> Viscosity Code

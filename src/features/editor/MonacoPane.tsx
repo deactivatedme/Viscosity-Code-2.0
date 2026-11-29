@@ -1,10 +1,11 @@
 import { runCommand } from "../../shell/commands";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { editor } from "monaco-editor";
 import { setContext } from "../../shell/contexts";
 import { showError } from "../../shell/toasts";
 import { getSetting, settingsStore } from "../settings/settingsStore";
 import { describeTab } from "./tabs";
+import { trackDiffModels } from "./diffModels";
 import { loadMonaco } from "./documents";
 import type { EditorSession } from "./EditorSession";
 import { RenamePrompt, type RenameRequest } from "../lsp/components";
@@ -54,12 +55,23 @@ export function MonacoPane({
   const node = useRef<HTMLDivElement>(null);
   const [rename, setRename] = useState<RenameRequest>();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let cancelled = false;
     let dispose: (() => void) | undefined;
+    const detach = () => {
+      const cleanup = dispose;
+      dispose = undefined;
+      cleanup?.();
+    };
     void loadMonaco()
       .then((monaco) => {
-        if (cancelled || !node.current || model.isDisposed()) return;
+        if (
+          cancelled ||
+          !node.current ||
+          model.isDisposed() ||
+          original?.isDisposed()
+        )
+          return;
         if (original) {
           const diff = monaco.editor.createDiffEditor(node.current, {
             ...options(),
@@ -67,6 +79,7 @@ export function MonacoPane({
             originalEditable: false,
             renderSideBySide: true,
           });
+          const untrack = trackDiffModels(original, model, detach);
           diff.setModel({ original, modified: model });
           const modified = diff.getModifiedEditor();
           if (targetLine) {
@@ -100,11 +113,13 @@ export function MonacoPane({
             diff.updateOptions(options()),
           );
           dispose = () => {
+            untrack();
             stop();
             if (modified.hasWidgetFocus() || originalView.hasWidgetFocus())
               setContext("editorFocus", false);
             listeners.forEach((listener) => listener.dispose());
             release?.();
+            diff.setModel(null);
             diff.dispose();
           };
           return;
@@ -201,7 +216,7 @@ export function MonacoPane({
       .catch(showError);
     return () => {
       cancelled = true;
-      dispose?.();
+      detach();
     };
   }, [session, group, path, model, original, editableDiff, targetLine]);
 

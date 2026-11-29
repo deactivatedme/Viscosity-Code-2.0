@@ -1,6 +1,7 @@
 (() => {
   const messages = [];
   const errors = [];
+  const cancellations = [];
   const violations = [];
   const workers = [];
   const add = (list, entry) => {
@@ -22,7 +23,16 @@
     true,
   );
   window.addEventListener("unhandledrejection", (event) => {
-    add(errors, { message: String(event.reason) });
+    const reason = event.reason;
+    // Monaco uses this typed rejection for canceled operations. Keep it in the
+    // evidence separately from uncaught exceptions and unexpected rejections.
+    if (
+      reason instanceof Error &&
+      reason.name === "Canceled" &&
+      reason.message === "Canceled"
+    )
+      add(cancellations, { message: String(reason) });
+    else add(errors, { message: String(reason) });
   });
   window.addEventListener("securitypolicyviolation", (event) => {
     add(violations, {
@@ -92,6 +102,7 @@
           : null,
       messages,
       errors,
+      cancellations,
       violations,
       workers,
       zeroTransferResources: performance

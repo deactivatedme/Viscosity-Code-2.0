@@ -1,3 +1,4 @@
+import { disposeTextModel } from "../editor/diffModels";
 import { useEffect, useState } from "react";
 import type { editor } from "monaco-editor";
 import { Button } from "../../design/primitives/controls";
@@ -142,8 +143,8 @@ function FileDiff({
       });
     return () => {
       live = false;
-      owned?.original.dispose();
-      owned?.modified.dispose();
+      disposeTextModel(owned?.original);
+      disposeTextModel(owned?.modified);
     };
   }, [id, file, session]);
   return error ? (

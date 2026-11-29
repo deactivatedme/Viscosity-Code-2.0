@@ -1,5 +1,5 @@
 import { ImagePlus, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Button,
   IconButton,
@@ -17,7 +17,12 @@ import { HostError } from "../../host/connection";
 import type { BackgroundItem } from "../../protocol/generated/BackgroundItem";
 import { showError } from "../../shell/toasts";
 import { validSetting } from "../settings/registry";
-import { getSetting, setSetting, useSetting } from "../settings/settingsStore";
+import {
+  getSetting,
+  setSetting,
+  settingsStore,
+  useSetting,
+} from "../settings/settingsStore";
 import {
   builtinWallpaperKeys,
   fileAsBase64,
@@ -25,6 +30,7 @@ import {
 } from "./wallpapers";
 import type { WallpaperLease } from "./wallpapers";
 import styles from "./background.module.css";
+import { reducedMotion, subscribeReducedMotion } from "./motion";
 
 function Thumbnail({
   host,
@@ -79,6 +85,11 @@ interface Tile {
 
 export function BackgroundSettings({ host }: { host: HostConnection }) {
   const animation = useSetting("background.animation");
+  const motion = useSetting("appearance.motion");
+  const systemReduced = useSyncExternalStore(
+    subscribeReducedMotion,
+    reducedMotion,
+  );
   const density = useSetting("background.animationDensity");
   const speed = useSetting("background.animationSpeed");
   const color = useSetting("background.animationColor");
@@ -157,6 +168,14 @@ export function BackgroundSettings({ host }: { host: HostConnection }) {
     if (getSetting("background.wallpaper") === ref)
       await setSetting("background.wallpaper", "");
   }
+  function playAnyway() {
+    const { workspace, workspaceScope } = settingsStore.getState();
+    const scope =
+      workspace["appearance.motion"] === undefined
+        ? "user"
+        : (workspaceScope ?? "user");
+    void setSetting("appearance.motion", "on", scope).catch(showError);
+  }
   function pick(ref: string) {
     void setSetting("background.wallpaper", ref).catch(showError);
   }
@@ -186,6 +205,14 @@ export function BackgroundSettings({ host }: { host: HostConnection }) {
             }
           />
         </label>
+        {animation !== "none" && motion === "system" && systemReduced && (
+          <div>
+            <p>Animation paused: your system asks for reduced motion</p>
+            <Button size="sm" onClick={playAnyway}>
+              Play anyway
+            </Button>
+          </div>
+        )}
         <label>
           <span>Animation Density</span>
           <Select

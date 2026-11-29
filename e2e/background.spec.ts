@@ -71,3 +71,33 @@ test("uploaded wallpapers make the editor surface translucent until None is sele
   await page.getByRole("tab", { name: "index.ts" }).click();
   await expect.poll(alpha).toBe(255);
 });
+
+test("explains system-reduced motion and starts petals when asked", async ({
+  page,
+  workspace,
+}) => {
+  expect(workspace).toBeTruthy();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openSettings(page, "Appearance");
+  await page
+    .getByRole("group", { name: "Settings scope" })
+    .getByRole("button", { name: "Workspace" })
+    .click();
+  await choose(page, "Motion", "off");
+  await expect(page.locator("html")).toHaveAttribute("data-motion", "off");
+  await choose(page, "Motion", "system");
+  await openSettings(page, "Background");
+  await choose(page, "Animation", "petals");
+  const paused = page.getByText(
+    "Animation paused: your system asks for reduced motion",
+  );
+  await expect(paused).toBeVisible();
+  const canvas = page.locator('canvas[data-animation="petals"]');
+  expect((await canvasSample(canvas)).pixels).toBe(0);
+  await page.getByRole("button", { name: "Play anyway" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-motion", "on");
+  await expect(paused).toBeHidden();
+  await expect
+    .poll(async () => (await canvasSample(canvas)).pixels)
+    .toBeGreaterThan(0);
+});

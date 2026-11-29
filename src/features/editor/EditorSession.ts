@@ -1,3 +1,4 @@
+import { disposeTextModel } from "./diffModels";
 import { settingsNavigation } from "../settings/navigation";
 import type { ContextItem } from "../../protocol/generated/ContextItem";
 import { text } from "../voice/strings";
@@ -593,7 +594,7 @@ export class EditorSession extends EditorDisk {
         const language = languageForPath(monaco, nextPath);
         const existing = this.ready(nextPath);
         if (existing && existing.model !== doc.model) {
-          existing.model.dispose();
+          disposeTextModel(existing.model);
           this.docs.delete(nextPath);
         }
         const model = retargetModel(
@@ -667,7 +668,7 @@ export class EditorSession extends EditorDisk {
         },
         false,
       );
-      for (const model of removed) model.dispose();
+      for (const model of removed) disposeTextModel(model);
       await Promise.all(moved);
     } finally {
       for (const path of affected) {
@@ -814,7 +815,7 @@ export class EditorSession extends EditorDisk {
     const retained = new Set(this.layout.groups.flatMap(({ tabs }) => tabs));
     for (const [path, diff] of this.diffs) {
       if (!retained.has(path)) {
-        diff.original.dispose();
+        disposeTextModel(diff.original);
         this.diffs.delete(path);
       }
     }
@@ -832,7 +833,7 @@ export class EditorSession extends EditorDisk {
         continue;
       // Outstanding loads publish only while the path is still in a group.
       if (this.reads.has(path)) continue;
-      this.ready(path)?.model.dispose();
+      disposeTextModel(this.ready(path)?.model);
       this.docs.delete(path);
       this.readOptions.delete(path);
       this.diskVersions.delete(path);
@@ -910,7 +911,7 @@ export class EditorSession extends EditorDisk {
     window.removeEventListener("pagehide", this.flush);
     document.removeEventListener("visibilitychange", this.onVisibility);
     for (const timer of this.autoSaveTimers.values()) clearTimeout(timer);
-    for (const diff of this.diffs.values()) diff.original.dispose();
-    for (const doc of this.readyDocuments()) doc.model.dispose();
+    for (const diff of this.diffs.values()) disposeTextModel(diff.original);
+    for (const doc of this.readyDocuments()) disposeTextModel(doc.model);
   }
 }

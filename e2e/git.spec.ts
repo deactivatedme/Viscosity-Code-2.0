@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { openSettings, token } from "./background-fixture";
 import { workspaceTest } from "./workspace-fixture";
 
 const exec = promisify(execFile);
@@ -99,6 +100,56 @@ tested(
     expect(await git(workspace, "log", "-1", "--format=%s")).toBe(
       "Commit from Source Control",
     );
+  },
+);
+
+tested(
+  "keeps Monaco clean through diff layout, theme and tab changes",
+  async ({ page, workspace }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
+    await writeFile(join(workspace, "keep.txt"), "modified line\n");
+    await openControl(page);
+    await control(page)
+      .getByRole("region", { name: "Changes", exact: true })
+      .getByRole("button", { name: /keep.txt/ })
+      .click();
+    const diff = page.locator(
+      '.monaco-diff-editor .editor.modified .view-lines[role="presentation"]',
+    );
+    await expect(diff).toContainText("modified line");
+
+    await page.keyboard.press("F1");
+    const palette = page.locator("dialog[open] input");
+    await palette.fill("Switch Layout");
+    await palette.press("Enter");
+    await expect(page.getByRole("navigation", { name: "Views" })).toBeVisible();
+    await expect(diff).toContainText("modified line");
+
+    await openSettings(page, "Themes");
+    await page.getByRole("radio", { name: /Viscosity Paper/ }).click();
+    await expect.poll(() => token(page, "--vc-bg-0")).toBe("#ffffff");
+
+    const tab = page.getByRole("tab", { name: "keep.txt (Working Tree)" });
+    await tab.click();
+    await expect(diff).toContainText("modified line");
+    await page
+      .getByRole("button", {
+        name: "Close keep.txt (Working Tree)",
+        exact: true,
+      })
+      .click();
+    await expect(tab).toHaveCount(0);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    expect(errors).toEqual([]);
   },
 );
 

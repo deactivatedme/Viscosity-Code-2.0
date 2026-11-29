@@ -1,5 +1,6 @@
 const actions = [
   "command",
+  "delayMs",
   "click",
   "clickIfVisible",
   "openFile",

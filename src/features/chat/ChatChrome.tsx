@@ -41,10 +41,10 @@ const views = [
   ["remote", Server, "Remote Servers", "view.showRemote"],
 ] as const;
 
-export function Greeting() {
+export function Greeting({ welcome = false }: { welcome?: boolean }) {
   const greeting = useText(greetingId(new Date().getHours()));
   return (
-    <div className={styles.greeting}>
+    <div className={styles.greeting} data-welcome={welcome}>
       <AppMark size={44} tile />
       <h1>{greeting}</h1>
     </div>

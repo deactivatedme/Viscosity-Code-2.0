@@ -84,7 +84,6 @@
   overflow-wrap: anywhere;
 }
 
-.welcome[data-chat="true"] { text-align: center; }
+.welcome[data-chat="true"] { width: min(100%, 760px); padding-inline: var(--vc-space-7); text-align: center; }
 .welcome[data-chat="true"] .recent { text-align: start; }
 .welcome[data-chat="true"] .recentItem { background: var(--vc-bg-1); border: var(--vc-border); border-radius: var(--vc-radius-2); margin-block: var(--vc-space-2); }
-.welcome[data-chat="true"] h1 { font: 500 32px/1.12 var(--vc-font-display); }

@@ -1,3 +1,4 @@
+import { disposeTextModel } from "../editor/diffModels";
 import { useEffect, useState } from "react";
 import type { editor } from "monaco-editor";
 import { HostError } from "../../host/connection";
@@ -60,8 +61,8 @@ export function RefDiffPane({
       });
     return () => {
       active = false;
-      owned?.original.dispose();
-      owned?.modified.dispose();
+      disposeTextModel(owned?.original);
+      disposeTextModel(owned?.modified);
     };
   }, [tab, session]);
   if (error) return <p className={styles.notice}>{error}</p>;

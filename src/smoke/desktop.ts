@@ -1,5 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { isSettingKey, validSetting } from "../features/settings/registry";
+import {
+  isSettingKey,
+  registry,
+  validSetting,
+} from "../features/settings/registry";
 import { getSetting, setSetting } from "../features/settings/settingsStore";
 import { listCommands, registerCommand, runCommand } from "../shell/commands";
 import { editorStore, loadMonaco } from "../features/editor/documents";
@@ -8,6 +12,7 @@ import { gitStore } from "../features/git/GitSession";
 import type { TerminalSession } from "../features/terminal/TerminalSession";
 import { workspaceStore } from "../features/workspace/workspaceStore";
 import { HostError, type HostConnection } from "../host/connection";
+import { animationEnabled, reducedMotion } from "../features/background/motion";
 import { runSmokeStates, type Step } from "./plan";
 
 interface SmokeServices {
@@ -20,7 +25,11 @@ function rpc<T>(method: string, params: object): Promise<T> {
   return invoke("rpc", { method, params });
 }
 function snapshot() {
-  const collect = (window as Window & { __vcSmoke?: () => object }).__vcSmoke;
+  const collect = (
+    window as Window & {
+      __vcSmoke?: () => { errors: { message?: string; resource?: string }[] };
+    }
+  ).__vcSmoke;
   if (!collect) throw new Error("Smoke diagnostics were not initialized");
   return collect();
 }
@@ -107,6 +116,43 @@ function type(target: HTMLElement, value: string) {
   }
 }
 
+function backgroundFacts() {
+  const settings = Object.fromEntries(
+    Object.keys(registry)
+      .filter(isSettingKey)
+      .filter((key) => key.startsWith("background."))
+      .map((key) => [key, getSetting(key)]),
+  );
+  const motion = getSetting("appearance.motion");
+  const systemReduced = reducedMotion();
+  const canvas = document.querySelector<HTMLCanvasElement>(
+    "canvas[data-animation]",
+  );
+  const context = canvas?.getContext("2d");
+  const rows =
+    canvas && context && canvas.width ? Math.min(16, canvas.height) : 0;
+  let nonTransparentPixels = 0;
+  if (canvas && context && rows) {
+    for (let i = 0; i < rows; i++) {
+      const y = Math.floor(((i + 0.5) / rows) * canvas.height);
+      const data = context.getImageData(0, y, canvas.width, 1).data;
+      for (let alpha = 3; alpha < data.length; alpha += 4)
+        if (data[alpha]) nonTransparentPixels++;
+    }
+  }
+  return {
+    settings,
+    motion,
+    systemReducedMotion: systemReduced,
+    motionOff: !animationEnabled(motion, systemReduced),
+    documentHidden: document.hidden,
+    canvasExists: !!canvas,
+    canvasSize: canvas ? [canvas.width, canvas.height] : null,
+    sampledRows: rows,
+    nonTransparentPixels: rows ? nonTransparentPixels : null,
+  };
+}
+
 async function facts(services: SmokeServices, fixture: string) {
   const workspace = workspaceStore.getState().workspace;
   const session = services.editor();
@@ -183,6 +229,22 @@ async function perform(
   services: SmokeServices,
 ) {
   if (action === "setSetting") return updateSetting(value, signal);
+  if (action === "delayMs") {
+    if (
+      typeof value !== "number" ||
+      !Number.isInteger(value) ||
+      value < 0 ||
+      value > 10_000
+    )
+      throw new Error("Expected a smoke delay in milliseconds (0–10000)");
+    await new Promise<void>((done) => {
+      const timer = setTimeout(done, value);
+      signal.addEventListener("abort", () => clearTimeout(timer), {
+        once: true,
+      });
+    });
+    return;
+  }
   if (typeof value !== "string" || !value)
     throw new Error(`Expected a nonempty string for ${action}`);
   switch (action) {
@@ -286,13 +348,16 @@ export async function startDesktopSmoke(
         const diagnostics = {
           ...snapshot(),
           ...(await facts(services, fixture)),
+          ...(getSetting("appearance.femboyMode")
+            ? { particles: backgroundFacts() }
+            : {}),
           failures,
         };
         await rpc("host.smokeMark", { mark, diagnostics });
         await done(mark);
       },
     );
-    await rpc("host.smokeComplete", { results });
+    await rpc("host.smokeComplete", { results, pageErrors: snapshot().errors });
   } catch (error) {
     console.error(error);
     await rpc("host.smokeFailure", { message: String(error) });

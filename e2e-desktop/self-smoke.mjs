@@ -94,6 +94,7 @@ const states = [
       { setSetting: ["appearance.femboyMode", true] },
       { clickIfVisible: 'button[aria-label="Close workbench"]' },
       { waitForSelector: '[aria-label="Chat"] h1' },
+      { delayMs: 1500 },
     ],
   },
   {
@@ -199,6 +200,19 @@ function recordError(step, error, target = report.errors) {
   console.error(`FAIL ${step}: ${String(error)}`);
 }
 
+const seenPageErrors = new Set();
+function recordPageErrors(mark, errors) {
+  for (const error of errors) {
+    const key = JSON.stringify(error);
+    if (seenPageErrors.has(key)) continue;
+    seenPageErrors.add(key);
+    recordError(
+      mark,
+      `Uncaught page error: ${error.message ?? error.resource}`,
+    );
+  }
+}
+
 function windowsCapture(file, options = [], timeout = 20_000) {
   execFileSync(
     "powershell.exe",
@@ -234,6 +248,7 @@ try {
     const snapshot = await awaitFile(`${name}.ready`, 280_000);
     const stage = { mark: name, ...snapshot };
     stages.push(stage);
+    recordPageErrors(name, snapshot.errors);
     try {
       const file = join(output, `${name}.png`);
       if (windows) {
@@ -280,7 +295,9 @@ try {
         }
       }
       console.log(
-        snapshot.failures.length ? "CAPTURED FAILED STATE" : "PASS",
+        snapshot.failures.length || snapshot.errors.length
+          ? "CAPTURED FAILED STATE"
+          : "PASS",
         name,
       );
     } catch (error) {
@@ -289,7 +306,8 @@ try {
       await writeFile(join(profile, `${name}.done`), "");
     }
   }
-  const { results } = await awaitFile("plan-result.json", 20_000);
+  const { results, pageErrors } = await awaitFile("plan-result.json", 20_000);
+  recordPageErrors("completion", pageErrors);
   report.results = results;
   for (const { name, failures } of results)
     for (const { step, error } of failures)

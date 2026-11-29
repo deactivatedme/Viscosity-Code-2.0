@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { getTheme, subscribeTheme } from "../../../design/theme";
 import { useSetting } from "../../settings/settingsStore";
+import { animationEnabled, reducedMotionQuery } from "../motion";
 import { petalTints } from "../colors";
 import { create as petals } from "./petals";
 import { create as stars } from "./stars";
@@ -24,9 +25,8 @@ export function ParticleCanvas({
     if (!target || !context) return;
     const node = target;
     const ctx = context;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-    const allowed = () =>
-      motion === "on" || (motion === "system" && !reduced.matches);
+    const reduced = matchMedia(reducedMotionQuery);
+    const allowed = () => animationEnabled(motion, reduced.matches);
     const interval = 1000 / 30;
     let frame = 0;
     let last = 0;

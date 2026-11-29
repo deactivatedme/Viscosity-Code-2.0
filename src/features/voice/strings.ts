@@ -1,6 +1,6 @@
 import { contributed, extensions } from "../extensions/contributions";
 import { getSetting, useSetting } from "../settings/settingsStore";
-import femboy from "./voices/femboy.json";
+import femboy from "./voices/femboy.json" with { type: "json" };
 
 export const english = {
   "chat.greeting.morning": "Good morning",

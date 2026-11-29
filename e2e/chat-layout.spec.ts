@@ -96,6 +96,28 @@ base(
       );
       await screenshot(page, "clay-femboy-chat.png");
       await screenshot(page, "logo-femboy.png");
+      await page.setViewportSize({ width: 704, height: 700 });
+      await clock(page, 9);
+      await page.reload();
+      const welcome = chat(page);
+      const longGreeting = welcome.getByRole("heading", {
+        name: /what are we making today/,
+      });
+      await expect(longGreeting).toBeVisible();
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      expect(
+        await longGreeting.evaluate((node) => {
+          const bounds = node.getBoundingClientRect();
+          const column = node
+            .closest('[aria-label="Chat"]')!
+            .getBoundingClientRect();
+          return (
+            bounds.left > column.left &&
+            bounds.right < column.right &&
+            node.scrollWidth <= node.clientWidth + 1
+          );
+        }),
+      ).toBe(true);
     } finally {
       await cleanupFixture(temp, [
         { label: "close page", run: () => page.close() },
