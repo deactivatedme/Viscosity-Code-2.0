@@ -4,7 +4,7 @@
 use super::*;
 use crate::guest_policy::{Access, Constraint, POLICY};
 use crate::share::hidden::{self, Hidden, WITHHELD};
-use crate::share_tests::guest;
+use crate::share_tests::{guest, wait_for};
 use serde_json::json;
 use std::{collections::BTreeMap, process::Command, time::Duration};
 
@@ -475,28 +475,22 @@ async fn hidden_files_do_not_exist_for_guests_on_any_surface() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     std::fs::write(root.join("sub/visible.txt"), "changed\n").unwrap();
     let mut saw_hidden_raw = false;
-    tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            let event = events.recv().await.unwrap();
-            if event.event != "fs.changed" || event.payload["watchId"] != watch["watchId"] {
-                continue;
-            }
-            let text = event.payload.to_string();
-            saw_hidden_raw |= text.contains(".env") || text.contains("credentials");
-            if let Some(visible) = guest_policy::guest_event(&scope, &identity, &event) {
-                let text = visible.payload.to_string();
-                assert!(
-                    !text.contains(".env") && !text.contains("credentials"),
-                    "{text}"
-                );
-                if text.contains("visible.txt") {
-                    break;
-                }
-            }
+    wait_for(&mut events, Duration::from_secs(15), |event| {
+        if event.event != "fs.changed" || event.payload["watchId"] != watch["watchId"] {
+            return None;
         }
+        let text = event.payload.to_string();
+        saw_hidden_raw |= text.contains(".env") || text.contains("credentials");
+        let visible = guest_policy::guest_event(&scope, &identity, event)?;
+        let text = visible.payload.to_string();
+        assert!(
+            !text.contains(".env") && !text.contains("credentials"),
+            "{text}"
+        );
+        text.contains("visible.txt").then_some(())
     })
     .await
-    .unwrap();
+    .expect("fs.changed for visible.txt");
     assert!(
         saw_hidden_raw,
         "the watcher did not report the hidden change"

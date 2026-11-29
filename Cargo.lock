@@ -7669,6 +7669,7 @@ dependencies = [
  "tracing-subscriber",
  "vc-agents",
  "vc-host",
+ "vc-platform",
  "vc-protocol",
  "vc-ssh",
 ]

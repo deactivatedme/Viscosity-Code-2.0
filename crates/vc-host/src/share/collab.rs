@@ -204,7 +204,7 @@ impl Host {
         let (share_id, root) = self.collab_share(None, |active| {
             Ok((active.scope.share_id.clone(), active.scope.root.clone()))
         })?;
-        if !resolved.starts_with(&root) {
+        if !vc_platform::path_within(&resolved, &root) {
             return Err(RpcError::invalid_params(
                 "Only files in the shared folder can be edited together",
             ));

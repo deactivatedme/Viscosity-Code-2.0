@@ -158,7 +158,7 @@ fn inside(policy: &PathPolicy, scope: &Scope, path: &Path) -> Result<(), Refusal
     let resolved = policy
         .resolve(path)
         .map_err(|_| "is outside the shared folder")?;
-    if !resolved.starts_with(&scope.root) {
+    if !vc_platform::path_within(&resolved, &scope.root) {
         return Err("is outside the shared folder".into());
     }
     if scope.hidden.is_hidden(&scope.root, &resolved) {
@@ -285,7 +285,7 @@ pub(crate) fn guest_event(
             payload["workspaceId"].as_str() == Some(scope.workspace_id.as_str())
                 && payload["path"]
                     .as_str()
-                    .is_none_or(|path| Path::new(path).starts_with(&scope.root))
+                    .is_none_or(|path| vc_platform::path_within(Path::new(path), &scope.root))
         }
         _ => false,
     };

@@ -26,5 +26,6 @@ sha2.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]
+vc-platform.workspace = true
 vc-ssh.workspace = true
 base64.workspace = true

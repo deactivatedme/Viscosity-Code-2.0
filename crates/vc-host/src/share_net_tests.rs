@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::guest_policy::{Access, POLICY};
-use crate::share_tests::{Fixture, unshared_fixture as fixture};
+use crate::share_tests::{Fixture, unshared_fixture as fixture, wait_event};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use std::time::Duration;
@@ -112,16 +112,7 @@ async fn next_event(
     name: &str,
     matches: impl Fn(&Value) -> bool,
 ) -> Value {
-    tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            let event = events.recv().await.unwrap();
-            if event.event == name && matches(&event.payload) {
-                return event.payload;
-            }
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("no {name} event"))
+    wait_event(events, name, Duration::from_secs(30), matches).await
 }
 
 async fn start(f: &Fixture, mode: Value) -> Value {

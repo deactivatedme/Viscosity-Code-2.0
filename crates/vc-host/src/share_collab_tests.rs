@@ -1,7 +1,7 @@
 //! Codeshare co-editing (`collab.*`): convergence, saving, awareness, permissions.
 
 use super::*;
-use crate::share_tests::{fixture, guest};
+use crate::share_tests::{drain, fixture, guest, wait_event};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
 use std::time::Duration;
@@ -131,8 +131,8 @@ async fn concurrent_edits_converge_under_random_interleavings() {
             )
             .await
             .unwrap();
-            while let Ok(event) = events.try_recv() {
-                if event.event == "collab.updated" {
+            for event in drain(&mut events) {
+                if event.event == "collab.updated" && event.payload["path"] == json!(path) {
                     let origin = event.payload["origin"].as_str().unwrap();
                     for (target, client) in clients.iter().enumerate() {
                         if client.origin != origin {
@@ -153,8 +153,8 @@ async fn concurrent_edits_converge_under_random_interleavings() {
             }
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
-        while let Ok(event) = events.try_recv() {
-            if event.event == "collab.updated" {
+        for event in drain(&mut events) {
+            if event.event == "collab.updated" && event.payload["path"] == json!(path) {
                 let origin = event.payload["origin"].as_str().unwrap();
                 for (target, client) in clients.iter().enumerate() {
                     if client.origin != origin {
@@ -271,16 +271,13 @@ async fn save_writes_the_converged_text_with_the_original_encoding_and_line_endi
         };
         assert_eq!(content, expected_eol, "{name}");
         assert_eq!(bom, name != "latin.txt", "{name}");
-        let event = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let event = events.recv().await.unwrap();
-                if event.event == "collab.saved" && event.payload["path"] == json!(path) {
-                    return event.payload;
-                }
-            }
-        })
-        .await
-        .unwrap();
+        let event = wait_event(
+            &mut events,
+            "collab.saved",
+            Duration::from_secs(5),
+            |payload| payload["path"] == json!(path),
+        )
+        .await;
         assert_eq!(event["hash"], saved["hash"]);
         assert_eq!(event["origin"], json!(guest_id(&ada)));
         let reopened = call(
@@ -340,9 +337,14 @@ async fn awareness_is_relayed_and_cleared_when_a_guest_disconnects() {
     )
     .await
     .unwrap();
-    let relayed = events.recv().await.unwrap();
-    assert_eq!(relayed.event, "collab.awareness");
-    assert_eq!(relayed.payload["origin"], json!(identity.guest_id));
+    let relayed = wait_event(
+        &mut events,
+        "collab.awareness",
+        Duration::from_secs(5),
+        |payload| payload["path"] == json!(path),
+    )
+    .await;
+    assert_eq!(relayed["origin"], json!(identity.guest_id));
     // A participant opening later receives the current states.
     let opened = call(
         &f.host,
@@ -354,16 +356,13 @@ async fn awareness_is_relayed_and_cleared_when_a_guest_disconnects() {
     .unwrap();
     assert_eq!(opened["awareness"].as_array().unwrap().len(), 1);
     f.host.guest_disconnected(&identity);
-    let cleared = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let event = events.recv().await.unwrap();
-            if event.event == "collab.awareness" {
-                return event.payload;
-            }
-        }
-    })
-    .await
-    .unwrap();
+    let cleared = wait_event(
+        &mut events,
+        "collab.awareness",
+        Duration::from_secs(5),
+        |payload| payload["path"] == json!(path),
+    )
+    .await;
     assert_eq!(cleared["origin"], json!(identity.guest_id));
     let update = AwarenessUpdate::decode_v1(
         &STANDARD
@@ -453,16 +452,13 @@ async fn disk_changes_apply_to_clean_documents_and_flag_dirty_ones() {
     let mut events = f.host.subscribe();
     tokio::time::sleep(Duration::from_millis(200)).await;
     std::fs::write(&path, "shared\nfrom disk\n").unwrap();
-    let applied = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let event = events.recv().await.unwrap();
-            if event.event == "collab.updated" && event.payload["origin"] == "disk" {
-                return event.payload;
-            }
-        }
-    })
-    .await
-    .expect("disk change applied as an update");
+    let applied = wait_event(
+        &mut events,
+        "collab.updated",
+        Duration::from_secs(10),
+        |payload| payload["origin"] == "disk" && payload["path"] == json!(path),
+    )
+    .await;
     client.apply(applied["updateB64"].as_str().unwrap());
     assert_eq!(client.text(), "shared\nfrom disk\n");
     // With unsaved shared edits, a disk change is flagged instead.
@@ -481,16 +477,13 @@ async fn disk_changes_apply_to_clean_documents_and_flag_dirty_ones() {
     .await
     .unwrap();
     std::fs::write(&path, "someone else\n").unwrap();
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let event = events.recv().await.unwrap();
-            if event.event == "collab.externalChange" {
-                return;
-            }
-        }
-    })
-    .await
-    .expect("external change flagged");
+    wait_event(
+        &mut events,
+        "collab.externalChange",
+        Duration::from_secs(10),
+        |payload| payload["path"] == json!(path),
+    )
+    .await;
     let error = call(
         &f.host,
         &Principal::Owner,

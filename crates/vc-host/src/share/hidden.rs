@@ -174,20 +174,10 @@ impl Hidden {
     }
 }
 
+/// Root-relative form of `path`. Platform-aware: on Windows, case-insensitive, either
+/// separator, and only at component boundaries (`C:\\w` does not contain `C:\\wx`).
 fn strip_root(root: &Path, path: &Path) -> Option<PathBuf> {
-    if let Ok(relative) = path.strip_prefix(root) {
-        return Some(relative.to_path_buf());
-    }
-    // Windows paths compare case-insensitively.
-    if cfg!(windows) {
-        let root_text = root.to_string_lossy().to_lowercase();
-        let path_text = path.to_string_lossy();
-        if path_text.to_lowercase().starts_with(&root_text) {
-            let rest = path_text.get(root_text.len()..)?;
-            return Some(PathBuf::from(rest.trim_start_matches(['\\', '/'])));
-        }
-    }
-    None
+    vc_platform::relative_to(path, root)
 }
 
 pub fn not_found() -> RpcError {
@@ -370,7 +360,7 @@ pub fn filter_result(root: &Path, hidden: &Hidden, method: &str, result: &mut Va
 fn scope_cwd(root: &Path, value: &mut Value) {
     if value
         .as_str()
-        .is_some_and(|cwd| !Path::new(cwd).starts_with(root))
+        .is_some_and(|cwd| !vc_platform::path_within(Path::new(cwd), root))
     {
         *value = Value::String(root.to_string_lossy().into_owned());
     }
@@ -552,6 +542,48 @@ mod tests {
         assert!(empty.is_hidden_relative(Path::new("sub/.git")));
         assert!(!empty.is_hidden_relative(Path::new(".env")));
         assert!(Hidden::new(&["[".into()], false).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_match_with_either_separator_and_any_case() {
+        let hidden = Hidden::for_platform(
+            &DEFAULT_HIDDEN
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        for relative in [
+            r".git\config",
+            r".GIT\Config",
+            r"sub\.git\HEAD",
+            r"app\.Env",
+            r"x\.aws\credentials",
+            ".git/config",
+        ] {
+            assert!(hidden.is_hidden_relative(Path::new(relative)), "{relative}");
+            assert!(
+                hidden.is_hidden_text(Path::new(r"C:\w"), relative),
+                "{relative}"
+            );
+        }
+        let root = Path::new(r"C:\Users\Runner\Work");
+        for absolute in [
+            r"C:\Users\Runner\Work\.git\config",
+            r"c:\users\runner\work\.ENV",
+            r"C:/Users/Runner/Work/app/.env",
+            r"\\?\C:\Users\Runner\Work\.git\config",
+        ] {
+            assert!(hidden.is_hidden(root, Path::new(absolute)), "{absolute}");
+        }
+        // Only whole components count: a sibling folder whose name extends the root's
+        // name is outside the root, not a path "below" it.
+        let narrow = Hidden::new(&["/b/**".into()], true).unwrap();
+        assert!(narrow.is_hidden(Path::new(r"C:\w"), Path::new(r"C:\W\b\x.txt")));
+        assert!(!narrow.is_hidden(Path::new(r"C:\w"), Path::new(r"C:\wb\x.txt")));
+        assert!(!hidden.is_hidden(root, Path::new(r"C:\Users\Runner\README.md")));
+        assert!(!hidden.is_hidden(root, Path::new(r"C:\Users\Runner\Work\src\main.rs")));
     }
 
     #[test]

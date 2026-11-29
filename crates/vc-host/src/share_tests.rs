@@ -218,6 +218,62 @@ fn search_params(root: &Path) -> Value {
     })
 }
 
+/// Feeds the host's events to `pick` until it returns a value; `None` once `limit` passes.
+/// The bus carries every feature's events (indexing progress, file watching, …), so a test
+/// never assumes which event comes next. Lag is skipped; a wanted event lost to it shows up
+/// as a timeout.
+pub(crate) async fn wait_for<T>(
+    events: &mut tokio::sync::broadcast::Receiver<EventEnvelope>,
+    limit: Duration,
+    mut pick: impl FnMut(&EventEnvelope) -> Option<T>,
+) -> Option<T> {
+    use tokio::sync::broadcast::error::RecvError;
+    tokio::time::timeout(limit, async {
+        loop {
+            match events.recv().await {
+                Ok(event) => {
+                    if let Some(value) = pick(&event) {
+                        return value;
+                    }
+                }
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => panic!("the host's event bus closed"),
+            }
+        }
+    })
+    .await
+    .ok()
+}
+
+/// The payload of the first `name` event that `matches`, ignoring every other event.
+pub(crate) async fn wait_event(
+    events: &mut tokio::sync::broadcast::Receiver<EventEnvelope>,
+    name: &str,
+    limit: Duration,
+    matches: impl Fn(&Value) -> bool,
+) -> Value {
+    wait_for(events, limit, |event| {
+        (event.event == name && matches(&event.payload)).then(|| event.payload.clone())
+    })
+    .await
+    .unwrap_or_else(|| panic!("no matching {name} event within {limit:?}"))
+}
+
+/// Everything already queued, without waiting. Panics on lag: callers need every event.
+pub(crate) fn drain(
+    events: &mut tokio::sync::broadcast::Receiver<EventEnvelope>,
+) -> Vec<EventEnvelope> {
+    use tokio::sync::broadcast::error::TryRecvError;
+    let mut out = Vec::new();
+    loop {
+        match events.try_recv() {
+            Ok(event) => out.push(event),
+            Err(TryRecvError::Lagged(count)) => panic!("{count} events were lost to lag"),
+            Err(TryRecvError::Empty | TryRecvError::Closed) => return out,
+        }
+    }
+}
+
 pub(crate) struct Fixture {
     pub _data: tempfile::TempDir,
     pub shared: PathBuf,

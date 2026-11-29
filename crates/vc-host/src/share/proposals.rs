@@ -41,9 +41,12 @@ impl Host {
                     ));
                 }
             };
+            // Resolved, so `..` and symlinks cannot point the host's agent outside the share.
             let path = std::path::Path::new(path);
-            if !path.starts_with(&scope.root) || scope.hidden.is_hidden_resolving(&scope.root, path)
-            {
+            let inside = vc_platform::path_within(path, &scope.root)
+                && vc_platform::canonicalize(path)
+                    .is_ok_and(|resolved| vc_platform::path_within(&resolved, &scope.root));
+            if !inside || scope.hidden.is_hidden_resolving(&scope.root, path) {
                 return Err(super::hidden::not_found());
             }
         }

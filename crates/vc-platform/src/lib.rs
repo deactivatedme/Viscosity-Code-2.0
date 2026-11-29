@@ -43,6 +43,43 @@ pub fn paths_equal(left: &Path, right: &Path) -> bool {
     left == right
 }
 
+/// The part of `path` below `base`, compared lexically component by component (no file
+/// system access). On Windows the comparison ignores case and a removable `\\?\` prefix,
+/// and both separators count, as the file system does. `None` when `path` is not `base` or
+/// below it; a `..` in the remainder is kept (see [`path_within`]).
+pub fn relative_to(path: &Path, base: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    let (path, base) = (dunce::simplified(path), dunce::simplified(base));
+    let mut rest = path.components();
+    for expected in base.components() {
+        if !same_component(rest.next()?, expected) {
+            return None;
+        }
+    }
+    Some(rest.as_path().to_path_buf())
+}
+
+/// Whether `path` is `base` or below it without climbing out through `..`; see
+/// [`relative_to`]. Use on paths that are already resolved, or as a lexical pre-check.
+pub fn path_within(path: &Path, base: &Path) -> bool {
+    relative_to(path, base).is_some_and(|rest| {
+        rest.components()
+            .all(|component| !matches!(component, std::path::Component::ParentDir))
+    })
+}
+
+fn same_component(left: std::path::Component<'_>, right: std::path::Component<'_>) -> bool {
+    #[cfg(windows)]
+    {
+        left.as_os_str().to_string_lossy().to_lowercase()
+            == right.as_os_str().to_string_lossy().to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
+}
+
 pub fn is_executable(path: &Path) -> bool {
     let Ok(metadata) = path.metadata() else {
         return false;
@@ -221,6 +258,57 @@ fn npm_shim(shim: &Path, search: Option<&OsStr>) -> io::Result<Launch> {
         program: interpreter,
         prefix: vec![payload.into_os_string()],
     })
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn containment_is_by_whole_components_and_refuses_climbing_out() {
+        let base = Path::new("/work/project");
+        assert_eq!(
+            relative_to(Path::new("/work/project/src/a.rs"), base),
+            Some(PathBuf::from("src/a.rs"))
+        );
+        assert_eq!(relative_to(base, base), Some(PathBuf::new()));
+        assert!(path_within(Path::new("/work/project/src"), base));
+        assert!(!path_within(Path::new("/work/projectile/a.rs"), base));
+        assert!(!path_within(Path::new("/work/project/../secret"), base));
+        assert!(!path_within(Path::new("/work"), base));
+        #[cfg(not(windows))]
+        assert!(!path_within(Path::new("/work/Project/a.rs"), base));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_containment_ignores_case_separators_and_the_verbatim_prefix() {
+        let base = Path::new(r"C:\Users\Runner\Work");
+        for path in [
+            r"C:\Users\Runner\Work\.git\config",
+            r"c:\users\runner\work\.git\config",
+            r"C:/Users/Runner/Work/.git/config",
+            r"\\?\C:\Users\Runner\Work\.git\config",
+            r"C:\USERS\RUNNER\WORK\.GIT\CONFIG",
+        ] {
+            let rest = relative_to(Path::new(path), base).unwrap_or_else(|| panic!("{path}"));
+            assert_eq!(
+                rest.to_string_lossy().to_lowercase().replace('/', "\\"),
+                r".git\config",
+                "{path}"
+            );
+            assert!(path_within(Path::new(path), base), "{path}");
+        }
+        assert!(path_within(Path::new(r"\\?\c:\users\runner\work"), base));
+        for path in [
+            r"C:\Users\Runner\Workspace\a.txt",
+            r"D:\Users\Runner\Work\a.txt",
+            r"C:\Users\Runner\Work\..\secret.txt",
+            r"\\server\share\Users\Runner\Work",
+        ] {
+            assert!(!path_within(Path::new(path), base), "{path}");
+        }
+    }
 }
 
 #[cfg(all(test, windows))]

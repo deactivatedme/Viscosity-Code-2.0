@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::guest_policy::POLICY;
-use crate::share_tests::{fixture, guest};
+use crate::share_tests::{fixture, guest, wait_event};
 use serde_json::json;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -218,10 +218,26 @@ async fn proposals_have_limits_scope_audit_and_only_the_owner_resolves_them() {
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::PermissionDenied);
+    // `..` and symlinks are resolved before the check: lexically "inside" is not enough.
+    let climbing = f
+        .shared
+        .join("..")
+        .join(f.other.file_name().unwrap())
+        .join("b.txt");
+    assert!(climbing.is_file());
+    let mut escapes = vec![json!([{ "kind": "file", "path": climbing }])];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(f.other.join("b.txt"), f.shared.join("link.txt")).unwrap();
+        escapes.push(json!([{ "kind": "file", "path": f.shared.join("link.txt") }]));
+    }
     for context in [
         json!([{ "kind": "file", "path": f.shared.join(".env") }]),
         json!([{ "kind": "file", "path": f.other.join("b.txt") }]),
-    ] {
+    ]
+    .into_iter()
+    .chain(escapes)
+    {
         let error = propose(grace.clone(), api.priced.clone(), "look".into(), context)
             .await
             .unwrap_err();
@@ -259,9 +275,14 @@ async fn proposals_have_limits_scope_audit_and_only_the_owner_resolves_them() {
     .await
     .unwrap_err();
     assert_eq!(error.code, ErrorCode::Conflict);
-    let event = events.recv().await.unwrap();
-    assert_eq!(event.event, "share.proposal");
-    assert_eq!(event.payload["guestName"], "Grace");
+    let event = wait_event(
+        &mut events,
+        "share.proposal",
+        Duration::from_secs(5),
+        |payload| payload["id"] == json!(ids[0]),
+    )
+    .await;
+    assert_eq!(event["guestName"], "Grace");
     // Proposals are in the audit log; the host sees all, a guest only its own.
     let audit = f
         .host

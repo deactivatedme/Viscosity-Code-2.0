@@ -347,8 +347,12 @@ impl Host {
             .map(|roots| {
                 roots
                     .iter()
-                    .map(|root| canonical_directory(root))
-                    .collect::<Result<Vec<_>>>()
+                    .map(|root| {
+                        canonical_directory(root).map_err(|error| {
+                            anyhow::anyhow!("Allowed root {}: {error}", root.display())
+                        })
+                    })
+                    .collect::<anyhow::Result<Vec<_>>>()
             })
             .transpose()?
             .map(Arc::new);
@@ -686,11 +690,11 @@ impl Host {
 
     fn open(&self, params: PathParams) -> Result<Workspace> {
         let workspace = lock(&self.paths)?.add_root_with(Path::new(&params.path), |root| {
-            if self
-                .allowed_roots
-                .as_ref()
-                .is_some_and(|roots| !roots.iter().any(|allowed| root.starts_with(allowed)))
-            {
+            if self.allowed_roots.as_ref().is_some_and(|roots| {
+                !roots
+                    .iter()
+                    .any(|allowed| vc_platform::path_within(root, allowed))
+            }) {
                 return Err(RpcError::permission_denied(
                     "Directory is outside the host's allowed roots",
                 ));

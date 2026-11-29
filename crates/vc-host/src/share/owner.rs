@@ -343,7 +343,7 @@ impl Host {
     ) -> Result<Empty> {
         let participants = self.with_share(|active| {
             if let Some(path) = &params.path
-                && !std::path::Path::new(path).starts_with(&active.scope.root)
+                && !vc_platform::path_within(std::path::Path::new(path), &active.scope.root)
             {
                 return Err(RpcError::invalid_params(
                     "The file is outside the shared folder",
