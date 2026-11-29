@@ -182,18 +182,19 @@ pub async fn validate_command(
         .split_first()
         .ok_or_else(|| RpcError::invalid_params("Validation command is empty"))?;
     let start = Instant::now();
-    let mut child = Command::from(vc_platform::command_in(
+    let mut command = Command::from(vc_platform::command_in(
         std::path::Path::new(program),
         std::path::Path::new(&cwd),
         std::env::var_os("PATH").as_deref(),
-    )?)
-    .args(args)
-    .current_dir(cwd)
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .kill_on_drop(true)
-    .spawn()?;
+    )?);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = vc_platform::spawn_tree(&mut command)?;
     let mut stdout = child
         .stdout
         .take()

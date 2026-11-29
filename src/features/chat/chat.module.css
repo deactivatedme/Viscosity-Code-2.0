@@ -1,7 +1,3 @@
-.mark {
-  color: var(--vc-accent);
-  flex: none;
-}
 .greeting {
   text-align: center;
   display: grid;

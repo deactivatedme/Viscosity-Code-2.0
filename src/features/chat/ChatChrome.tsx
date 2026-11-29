@@ -1,3 +1,4 @@
+import { AppMark } from "../../design/AppMark";
 import {
   Bot,
   ChevronLeft,
@@ -40,29 +41,11 @@ const views = [
   ["remote", Server, "Remote Servers", "view.showRemote"],
 ] as const;
 
-export function AppMark({ size }: { size: number }) {
-  return (
-    <svg
-      aria-hidden="true"
-      width={size}
-      height={size}
-      viewBox="112 112 288 288"
-      className={styles.mark}
-    >
-      <path
-        fill="currentColor"
-        fillRule="evenodd"
-        d="M256 112a144 144 0 1 0 0 288a144 144 0 1 0 0 -288ZM244 112h24v288h-24z"
-      />
-    </svg>
-  );
-}
-
 export function Greeting() {
   const greeting = useText(greetingId(new Date().getHours()));
   return (
     <div className={styles.greeting}>
-      <AppMark size={32} />
+      <AppMark size={44} tile />
       <h1>{greeting}</h1>
     </div>
   );

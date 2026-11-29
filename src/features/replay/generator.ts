@@ -1,3 +1,4 @@
+import { markDrop, markStroke, markViewBox } from "../../design/AppMark";
 import type { AgentEventEntry } from "../../protocol/generated/AgentEventEntry";
 import { redactLikelySecrets } from "../share/privateText";
 
@@ -174,7 +175,7 @@ export function generateReplay(replay: Replay, redact = true) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Viscosity Session Replay</title><style>${css}</style></head>
-<body><header><h1 id="title"></h1><p id="summary"></p></header>
+<body><header><svg aria-hidden="true" width="32" height="32" viewBox="${markViewBox}"><path d="${markStroke}" fill="none" stroke="currentColor" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/><path d="${markDrop}" fill="currentColor"/></svg><h1 id="title"></h1><p id="summary"></p></header>
 <div class="controls"><button type="button" id="play">Play</button><label>Speed <select id="speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
 <input type="range" id="timeline" aria-label="Timeline" min="0" step="1" value="0"><output id="position" for="timeline"></output></div>
 <main id="conversation"></main>

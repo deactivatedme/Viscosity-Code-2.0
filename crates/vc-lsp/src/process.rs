@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, io, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{Child, Command as Process},
+    process::Command as Process,
     sync::mpsc,
     task::JoinHandle,
     time::{Instant, sleep_until},
@@ -39,7 +39,7 @@ struct Document {
 }
 
 struct ChildServer {
-    child: Child,
+    child: vc_platform::TreeChild,
     peer: Arc<Peer>,
     reader: JoinHandle<io::Result<()>>,
     errors: JoinHandle<()>,
@@ -120,14 +120,15 @@ impl Server {
 
     async fn start(self: &Arc<Self>) -> Result<ChildServer, RpcError> {
         self.state(LspState::Starting);
-        let mut child = Process::from(vc_platform::command(&self.executable)?)
+        let mut command = Process::from(vc_platform::command(&self.executable)?);
+        command
             .args(&self.spec.args)
             .current_dir(&self.root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        let mut child = vc_platform::spawn_tree(&mut command)?;
         lock(&self.status).pid = child.id();
         self.status();
         let input = child

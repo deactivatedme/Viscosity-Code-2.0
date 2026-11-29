@@ -8,6 +8,8 @@
     "core:window:default",
     "dialog:allow-open",
     "core:window:allow-set-focus",
+    "core:window:allow-set-theme",
+    "core:webview:allow-set-webview-background-color",
     "notification:allow-is-permission-granted",
     "notification:allow-request-permission",
     "notification:allow-notify",

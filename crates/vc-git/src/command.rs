@@ -25,7 +25,7 @@ impl Git {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let mut command = Command::new("git");
+        let mut command = Command::from(vc_platform::raw_command("git"));
         command
             .arg("-C")
             .arg(dir)

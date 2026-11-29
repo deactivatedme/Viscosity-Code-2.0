@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use std::{
     collections::HashMap,
@@ -31,6 +31,23 @@ fn rpc(invoke: Invoke) -> bool {
         ));
         return true;
     };
+    #[cfg(debug_assertions)]
+    if method == "host.smokeDiagnostics"
+        && let Some(path) = std::env::var_os("VISCOSITY_SMOKE_DIAGNOSTICS")
+    {
+        let Some(mut data) = params.as_object().cloned() else {
+            invoke
+                .resolver
+                .reject(RpcError::invalid_params("Expected a diagnostic object"));
+            return true;
+        };
+        data.insert("pid".into(), std::process::id().into());
+        match std::fs::write(path, serde_json::Value::Object(data).to_string()) {
+            Ok(()) => invoke.resolver.resolve(()),
+            Err(error) => invoke.resolver.reject(RpcError::io(error.to_string())),
+        }
+        return true;
+    }
     let webview = invoke.message.webview_ref();
     let host = webview.state::<Arc<Host>>();
     let order = webview.state::<DesktopOrder>();
@@ -51,7 +68,7 @@ fn launch_path() -> Option<std::path::PathBuf> {
     let argument = std::env::args_os()
         .skip(1)
         .find(|argument| !argument.to_string_lossy().starts_with('-'))?;
-    let resolved = std::path::Path::new(&argument).canonicalize().ok()?;
+    let resolved = vc_platform::canonicalize(std::path::Path::new(&argument)).ok()?;
     resolved.is_dir().then_some(resolved)
 }
 
@@ -96,6 +113,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .block_on(vc_agents::permission_mcp::run(endpoint))?;
         return Ok(());
     }
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("VISCOSITY_SMOKE_APP_LOG") {
+        let file = std::fs::File::create(path)?;
+        #[cfg(windows)]
+        vc_platform::windows_process::redirect_stderr(&file)?;
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(Mutex::new(file))
+            .init();
+        tracing::info!("Desktop smoke diagnostics enabled");
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -107,7 +135,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .setup(|app| {
             let config = HostConfig {
                 launch_path: launch_path(),
-                data_dir: app.path().app_data_dir()?,
+                data_dir: {
+                    #[cfg(debug_assertions)]
+                    let override_dir =
+                        std::env::var_os("VISCOSITY_SMOKE_DATA_DIR").map(std::path::PathBuf::from);
+                    #[cfg(not(debug_assertions))]
+                    let override_dir: Option<std::path::PathBuf> = None;
+                    match override_dir {
+                        Some(path) => path,
+                        None => app.path().app_data_dir()?,
+                    }
+                },
                 allowed_roots: None,
                 host_version: env!("CARGO_PKG_VERSION").into(),
                 remote: remote_configuration(app),
@@ -140,6 +178,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
             app.manage(host);
             app.manage(DesktopOrder::default());
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .ok_or_else(|| std::io::Error::other("Main window configuration is missing"))?;
+            #[allow(unused_mut)]
+            let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?;
+            #[cfg(windows)]
+            if vc_platform::windows_process::apps_use_light_theme().unwrap_or(false) {
+                window = window.background_color(tauri::window::Color(250, 249, 245, 255));
+            }
+            #[cfg(debug_assertions)]
+            if std::env::var_os("VISCOSITY_SMOKE_DIAGNOSTICS").is_some() {
+                window = window.initialization_script(include_str!("smoke-init.js"));
+            }
+            window.build()?;
             Ok(())
         })
         .invoke_handler(rpc)

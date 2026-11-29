@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2d2b28"/>
+      <stop offset="1" stop-color="#161514"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="130" y1="110" x2="390" y2="450" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffcbb0"/>
+      <stop offset="0.45" stop-color="#ee8f6b"/>
+      <stop offset="1" stop-color="#c4512f"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="256" cy="250" r="230" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e8845f" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#e8845f" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="116" fill="url(#glow)"/>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="114.5" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="3"/>
+  <!-- V -->
+  <path d="M150 132 L256 318 L362 132" fill="none" stroke="url(#ink)" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- drip -->
+  <path d="M256 366 C256 366 224 404 224 424 A32 32 0 0 0 288 424 C288 404 256 366 256 366 Z" fill="url(#ink)"/>
+  <!-- gloss -->
+  <path d="M146 150 L204 252" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="11" stroke-linecap="round"/>
+  <ellipse cx="244" cy="418" rx="7" ry="11" fill="#ffffff" fill-opacity="0.3" transform="rotate(18 244 418)"/>
+</svg>

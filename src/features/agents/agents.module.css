@@ -422,6 +422,10 @@
   padding: var(--vc-space-1);
   min-height: 38px;
 }
+.composer textarea::placeholder {
+  color: var(--vc-fg-2);
+  opacity: 1;
+}
 .composer textarea:focus-visible {
   outline: none;
   box-shadow: none;

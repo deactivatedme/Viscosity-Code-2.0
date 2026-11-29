@@ -1,0 +1,57 @@
+import { expect } from "@playwright/test";
+import { workspaceTest } from "./workspace-fixture";
+
+const test = workspaceTest(async () => {}, undefined, false, { profile: null });
+const cases = [
+  {
+    name: "logo-greeting-light",
+    width: 1280,
+    height: 720,
+    scale: 1,
+    dark: false,
+  },
+  {
+    name: "logo-greeting-dark",
+    width: 1280,
+    height: 720,
+    scale: 1,
+    dark: true,
+  },
+  { name: "logo-sidebar", width: 1280, height: 720, scale: 2, dark: false },
+  { name: "scale-125", width: 1536, height: 864, scale: 1.25, dark: false },
+  { name: "scale-150", width: 1280, height: 720, scale: 1.5, dark: true },
+  {
+    name: "review-clay-dark-720",
+    width: 1280,
+    height: 720,
+    scale: 1,
+    dark: true,
+  },
+] as const;
+for (const { name, width, height, scale, dark } of cases) {
+  test.describe(name, () => {
+    test.use({
+      viewport: { width, height },
+      deviceScaleFactor: scale,
+      colorScheme: dark ? "dark" : "light",
+    });
+    test("captures the default greeting and app mark", async ({
+      page,
+      workspace,
+    }) => {
+      expect(workspace).toBeTruthy();
+      await expect(page.locator('img[src="/logo.svg"]')).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-theme-type",
+        dark ? "dark" : "light",
+      );
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      if (name === "logo-sidebar")
+        await page
+          .getByRole("navigation", { name: "Views" })
+          .locator("..")
+          .screenshot({ path: `tmp/shots/${name}.png` });
+      else await page.screenshot({ path: `tmp/shots/${name}.png` });
+    });
+  });
+}

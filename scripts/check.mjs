@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 
 const commands = [
   [process.execPath, "scripts/check-case-collisions.mjs"],
+  [process.execPath, "scripts/check-process-launches.mjs"],
   [
     process.execPath,
     "--test",

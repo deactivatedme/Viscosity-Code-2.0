@@ -1,4 +1,11 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+
+mod process;
+pub use process::{TreeChild, raw_command, spawn_tree};
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod windows_process;
 
 use std::{
     env,
@@ -115,7 +122,7 @@ pub fn command_in(program: &Path, cwd: &Path, search: Option<&OsStr>) -> io::Res
         )
     })?;
     let Launch { program, prefix } = launch(&resolved, search)?;
-    let mut command = Command::new(program);
+    let mut command = raw_command(program);
     command.args(prefix);
     Ok(command)
 }

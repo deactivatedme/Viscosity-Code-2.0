@@ -163,7 +163,7 @@ pub fn start(
         .stderr(Stdio::piped());
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut child = cmd.spawn().map_err(|error| {
+    let mut child = vc_platform::spawn_tree(&mut cmd).map_err(|error| {
         RpcError::io(scrub(&format!(
             "Could not start {}: {error}",
             path.display()

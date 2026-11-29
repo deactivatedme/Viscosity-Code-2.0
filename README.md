@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/logo.svg" width="96" alt="Viscosity Code"></p>
+
 # Viscosity Code
 
 Viscosity Code is a local desktop code editor with a terminal, Git tools, and a common interface for supported coding agents. The desktop app runs its host in-process. The separate `viscosityd` executable offers the same RPC interface on loopback.

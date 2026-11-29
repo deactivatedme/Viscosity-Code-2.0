@@ -1,9 +1,11 @@
+import { AppMark } from "./design/AppMark";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import type { ReactNode } from "react";
 import "./design/base.css";
 import { applyTheme, parseTheme } from "./design/theme";
-import ink from "./design/themes/ink.json";
+import clay from "./design/themes/clay.json";
+import clayDark from "./design/themes/clay-dark.json";
 import { BackgroundLayer } from "./features/background/BackgroundLayer";
 import { editorStore } from "./features/editor/documents";
 import { RemoteUI, remoteStore } from "./features/remote/RemoteUI";
@@ -61,6 +63,7 @@ function blocking(title: string, detail?: ReactNode) {
   root.render(
     <>
       <main className={styles.blocking}>
+        <AppMark size={44} tile />
         <h1>{title}</h1>
         {detail && <p>{detail}</p>}
       </main>
@@ -232,7 +235,13 @@ async function returnLocal(reveal?: string) {
 async function start() {
   let host: HostConnection | null = null;
   try {
-    applyTheme(parseTheme(ink));
+    applyTheme(
+      parseTheme(
+        matchMedia("(prefers-color-scheme: dark)").matches ? clayDark : clay,
+      ),
+      undefined,
+      null,
+    );
     host = connect();
     if (!host) {
       blocking(

@@ -5,8 +5,7 @@
 
 :root {
   color-scheme: dark;
-  scrollbar-width: thin;
-  scrollbar-color: var(--vc-line-2) transparent;
+  background: var(--vc-bg-0-solid, var(--vc-bg-0));
 }
 
 :root[data-theme-type="light"] {
@@ -17,6 +16,20 @@
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--vc-line-2) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--vc-line-2);
+  border-radius: var(--vc-radius-1);
 }
 
 body {

@@ -9,6 +9,8 @@ vc-agents.workspace = true
 tokio.workspace = true
 vc-protocol.workspace = true
 vc-host.workspace = true
+vc-platform.workspace = true
+tracing-subscriber = "0.3.23"
 serde_json.workspace = true
 tracing.workspace = true
 tauri = { version = "2.12.7", features = [] }

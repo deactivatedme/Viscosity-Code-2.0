@@ -140,7 +140,7 @@ impl Tasks {
             .kill_on_drop(true);
         #[cfg(unix)]
         command.process_group(0);
-        let mut child = command.spawn()?;
+        let mut child = vc_platform::spawn_tree(&mut command)?;
         let stdout = child
             .stdout
             .take()
@@ -207,7 +207,7 @@ impl Tasks {
 }
 
 async fn stop_child(
-    child: &mut tokio::process::Child,
+    child: &mut vc_platform::TreeChild,
 ) -> std::io::Result<std::process::ExitStatus> {
     // Package scripts commonly leave descendants holding the task's output pipes.
     #[cfg(unix)]

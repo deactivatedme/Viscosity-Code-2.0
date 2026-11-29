@@ -9,6 +9,7 @@ The main window has the following Tauri capabilities ([manifest](../src-tauri/ca
 - `notification:allow-is-permission-granted`, `notification:allow-request-permission`,
   `notification:allow-notify`, `notification:allow-register-listener`, and
   `notification:allow-remove-listener`.
+- `core:window:allow-set-theme` and `core:webview:allow-set-webview-background-color` for the app palette.
 - `opener:allow-open-url`, scoped to `http://*` and `https://*`.
 
 The [configured CSP](../src-tauri/tauri.conf.json) limits scripts to the app origin, allows inline
@@ -18,6 +19,10 @@ that calls the [host dispatcher](../crates/vc-host/src/lib.rs) ([desktop entry p
 The dispatcher has an explicit method table and typed parameter validation. Workspace, account,
 and confirmation checks run in the relevant host handlers. An authenticated daemon client can
 use the whole method table. The daemon token is a full-access credential.
+The style directive keeps its explicit inline-style allowance because Monaco and
+xterm generate styles at runtime. Tauri continues to inject script protections.
+Desktop smoke diagnostics are enabled only in debug builds and write to a path
+supplied by the smoke process.
 
 ## Files and processes
 

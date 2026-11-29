@@ -7125,6 +7125,8 @@ version = "2.0.0-alpha.1"
 dependencies = [
  "dunce",
  "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7271,8 +7273,10 @@ dependencies = [
  "tauri-plugin-opener",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "vc-agents",
  "vc-host",
+ "vc-platform",
  "vc-protocol",
 ]
 

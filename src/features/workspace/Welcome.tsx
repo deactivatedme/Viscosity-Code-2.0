@@ -1,3 +1,4 @@
+import { AppMark } from "../../design/AppMark";
 import { Greeting } from "../chat/ChatChrome";
 import { useText } from "../voice/strings";
 import { Trash2 } from "lucide-react";
@@ -115,7 +116,13 @@ export function Welcome({
 
   return (
     <div className={styles.welcome} data-chat={chat}>
-      {chat ? <Greeting /> : <h1>Viscosity Code</h1>}
+      {chat ? (
+        <Greeting />
+      ) : (
+        <h1>
+          <AppMark size={32} /> Viscosity Code
+        </h1>
+      )}
       <p className={styles.description}>
         {chat ? "Open a folder to start working with an agent." : tagline}
       </p>

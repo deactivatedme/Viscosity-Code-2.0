@@ -1,3 +1,6 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import ink from "./themes/ink.json";
 
 const radii = ["radius-1", "radius-2"] as const;
@@ -123,7 +126,18 @@ export function subscribeTheme(listener: () => void) {
   return () => themeListeners.delete(listener);
 }
 
-export function applyTheme(theme: Theme, opacity?: number) {
+export function applyTheme(
+  theme: Theme,
+  opacity?: number,
+  nativeTheme: Theme["type"] | null = theme.type,
+) {
+  if (isTauri()) {
+    void getCurrentWindow().setTheme(nativeTheme).catch(console.warn);
+    void getCurrentWebview()
+      .setBackgroundColor(theme.colors["bg-0"])
+      .catch(console.warn);
+  }
+
   const root = document.documentElement;
   for (const [prefix, palette] of [
     ["", theme.colors],

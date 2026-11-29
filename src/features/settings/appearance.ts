@@ -62,6 +62,7 @@ export function connectAppearance() {
       ? matchMedia("(prefers-color-scheme: dark)")
       : undefined;
   let lastTheme: Theme | undefined;
+  let lastAuto: boolean | undefined;
   let lastAccent: string | undefined;
   let lastOpacity: number | undefined;
   let lastCustom: unknown;
@@ -78,14 +79,11 @@ export function connectAppearance() {
       lastExtensions = manifests;
       lastCustom = custom;
     }
+    const themeId = getSetting("appearance.theme");
+    const auto = themeId === "auto";
     const selected =
       themes.find(
-        ({ id }) =>
-          id ===
-          resolveThemeId(
-            getSetting("appearance.theme"),
-            scheme?.matches ?? false,
-          ),
+        ({ id }) => id === resolveThemeId(themeId, scheme?.matches ?? false),
       ) ?? themes[0];
     const accent = getSetting("appearance.accent");
     const background =
@@ -96,6 +94,7 @@ export function connectAppearance() {
       : undefined;
     if (
       selected !== lastTheme ||
+      auto !== lastAuto ||
       accent !== lastAccent ||
       opacity !== lastOpacity
     ) {
@@ -111,7 +110,9 @@ export function connectAppearance() {
             }
           : selected,
         opacity,
+        auto ? null : selected.type,
       );
+      lastAuto = auto;
       lastTheme = selected;
       lastAccent = accent;
       lastOpacity = opacity;

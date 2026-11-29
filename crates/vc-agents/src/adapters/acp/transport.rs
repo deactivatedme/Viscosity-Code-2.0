@@ -424,8 +424,7 @@ pub fn start(
         .stderr(Stdio::piped());
     #[cfg(unix)]
     command.process_group(0);
-    let mut child = command
-        .spawn()
+    let mut child = vc_platform::spawn_tree(&mut command)
         .map_err(|error| RpcError::unavailable(error.to_string()))?;
     let input = child
         .stdin
