@@ -104,6 +104,10 @@ import { registerCommand, runCommand } from "./commands";
 import { installKeybindings } from "./keybindings";
 import { registerPalette, setPaletteFiles } from "./palette";
 import { TitleBar } from "./TitleBar";
+import { CodeshareController } from "../features/codeshare/controller";
+import type { GuestSession } from "../features/codeshare/controller";
+import { linkCodeshare } from "../features/codeshare/editorLink";
+import { linkSharedTerminals } from "../features/codeshare/SharedTerminals";
 import { TooltipHost } from "../design/primitives/Tooltip";
 import { showError, ToastList } from "./toasts";
 import styles from "./shell.module.css";
@@ -161,12 +165,19 @@ export function AppShell({
   host,
   hello,
   remote,
+  codeshare,
 }: {
   host: HostConnection;
   hello: HelloResult;
   remote?: RemoteNavigation;
+  /** Set when this window shows someone else's Codeshare session. */
+  codeshare?: GuestSession;
 }) {
   const workspace = workspaceStore((state) => state.workspace);
+  useEffect(() => {
+    const controller = new CodeshareController(host, hello, codeshare);
+    return () => controller.dispose();
+  }, [host, hello, codeshare]);
   const [modal, setModal] = useState(false);
   const [standaloneSettings, setStandaloneSettings] = useState(false);
   const [standaloneStack, setStandaloneStack] = useState(false);
@@ -341,6 +352,7 @@ export function AppShell({
     next.indexAvailable = hasIndex;
     const stopIntelligence = hasIndex ? connectIntelligence(next) : undefined;
     const stop = registerEditorCommands(next);
+    const stopCodeshare = linkCodeshare(next);
     const stopTasks = hasTasks ? connectTasks(host, workspace.id) : undefined;
     const stopHealth = hasHealth ? connectHealth(next) : undefined;
     const stopTimeline = registerCommand({
@@ -373,6 +385,7 @@ export function AppShell({
     );
     terminalRef.current = terminal;
     setTerminalSession(terminal);
+    const stopSharedTerminals = linkSharedTerminals(terminal);
     const gitSession = hasGit ? new GitSession(host, next) : undefined;
     gitRef.current = gitSession;
     setGit(gitSession);
@@ -387,6 +400,8 @@ export function AppShell({
 
     return () => {
       stop();
+      stopCodeshare();
+      stopSharedTerminals();
       stopTasks?.();
       stopHealth?.();
       stopIntelligence?.();

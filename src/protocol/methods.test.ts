@@ -212,6 +212,14 @@ const methods = {
   "share.join": true,
   "share.leave": true,
   "share.reconnect": true,
+  "collab.open": true,
+  "collab.update": true,
+  "collab.awareness": true,
+  "collab.save": true,
+  "collab.close": true,
+  "agents.proposePrompt": true,
+  "agents.resolveProposal": true,
+  "agents.listProposals": true,
 } satisfies Record<keyof Methods, true>;
 
 const events = {
@@ -251,6 +259,11 @@ const events = {
   "share.guestState": true,
   "share.guestScope": true,
   "share.ended": true,
+  "collab.updated": true,
+  "collab.awareness": true,
+  "collab.saved": true,
+  "collab.externalChange": true,
+  "share.proposal": true,
 } satisfies Record<keyof Events, true>;
 
 test("the client and host expose the same protocol inventory", () => {

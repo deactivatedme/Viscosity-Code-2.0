@@ -78,6 +78,7 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens
                 text: "Change a.txt".into(),
                 context: None,
                 override_spending_limit: None,
+                proposed_by: None,
             },
             host.subscribe(),
         )

@@ -41,6 +41,7 @@ pub async fn turn(
             text: prompt,
             context: None,
             override_spending_limit: None,
+            proposed_by: None,
         })
     })
     .await?;

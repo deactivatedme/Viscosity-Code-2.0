@@ -23,6 +23,7 @@ import { useText } from "../voice/strings";
 import type { AgentUI } from "./AgentUI";
 import { conversation } from "./conversation";
 import type { Item } from "./conversation";
+import { ProposedByLabel } from "../codeshare/SharedSessions";
 import styles from "./agents.module.css";
 
 function token(value: number | null | undefined) {
@@ -333,6 +334,7 @@ export function AgentConversation({
                 data-agent-event={item.key}
                 tabIndex={chat ? 0 : -1}
               >
+                <ProposedByLabel author={item.data.proposedBy} />
                 {item.data.context.map((context, index) =>
                   context.kind === "projectMemory" ? (
                     <span

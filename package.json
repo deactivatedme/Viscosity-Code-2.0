@@ -10,7 +10,7 @@
     "lint": "eslint .",
     "format": "prettier --write src e2e *.ts *.json scripts",
     "test": "vitest run",
-    "e2e": "cargo build -p viscosityd && npm run build && playwright test",
+    "e2e": "cargo build -p viscosityd -p viscosity-relay && npm run build && playwright test",
     "tauri": "tauri",
     "dist": "node scripts/dist.mjs",
     "check": "node scripts/check.mjs",
@@ -32,6 +32,9 @@
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
+    "y-monaco": "^0.1.6",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

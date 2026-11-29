@@ -132,6 +132,9 @@ export function Welcome({
       >
         {openFolder} {binding && <kbd>{binding}</kbd>}
       </Button>
+      <Button onClick={() => void runCommand("share.join")}>
+        Join a session
+      </Button>
       <section className={styles.recent} aria-labelledby="recent-heading">
         <h2 id="recent-heading">{recent}</h2>
         {recents?.length === 0 && <p>{noRecent}</p>}

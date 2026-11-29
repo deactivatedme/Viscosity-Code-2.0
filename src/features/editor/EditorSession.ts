@@ -50,6 +50,7 @@ import {
 } from "./tabs";
 import type { RefDiff } from "./tabs";
 import { CANCEL } from "./EditorSaves";
+import type { CollabHook, CollabPatch } from "../codeshare/collabHook";
 
 type View = editor.IStandaloneCodeEditor;
 type SavedView = editor.ICodeEditorViewState | null;
@@ -467,8 +468,49 @@ export class EditorSession extends EditorDisk {
     return this.views.get(this.layout.activeGroupId);
   }
 
+  /** Starts or ends co-editing for this session's open documents. */
+  setCollab(hook: CollabHook | null) {
+    if (this.collab === hook) return;
+    const previous = this.collab;
+    if (previous) {
+      for (const stop of this.collabViews.values()) stop();
+      this.collabViews.clear();
+      for (const doc of [...this.readyDocuments()]) previous.detach(doc.path);
+      previous.dispose();
+    }
+    this.collab = hook;
+    for (const doc of [...this.readyDocuments()]) {
+      if (doc.shared) this.publish({ ...doc, shared: false });
+      if (hook && this.contains(doc.path) && doc.diskHash !== null) hook.attach(doc);
+    }
+    if (hook)
+      for (const view of this.views.values())
+        this.collabViews.set(view, hook.viewBound(view));
+  }
+
+  get collaboration() {
+    return this.collab;
+  }
+
+  /** State changes of a co-edited document (dirty, saved, external change). */
+  applyCollabPatch(path: string, patch: CollabPatch) {
+    const doc = this.ready(path);
+    if (!doc) return;
+    const next = { ...doc, ...patch };
+    if (patch.dirty === false) next.savedVersionId = doc.model.getAlternativeVersionId();
+    this.publish(next);
+    if (patch.dirty === false) void this.recovery.forget(path);
+  }
+
+  refreshCollabReadOnly() {
+    this.collab?.refreshReadOnly();
+  }
+
+  private collabViews = new Map<View, () => void>();
+
   bindView(group: string, path: string, view: View) {
     this.views.set(group, view);
+    if (this.collab) this.collabViews.set(view, this.collab.viewBound(view));
     const saved = this.viewStates.get(group)?.get(path);
     if (saved) view.restoreViewState(saved);
     this.applyReveal(group, path, view);
@@ -477,6 +519,8 @@ export class EditorSession extends EditorDisk {
       view.focus();
     }
     return () => {
+      this.collabViews.get(view)?.();
+      this.collabViews.delete(view);
       if (this.views.get(group) === view) this.views.delete(group);
       if (
         !this.layout.groups.some(
@@ -833,6 +877,7 @@ export class EditorSession extends EditorDisk {
         continue;
       // Outstanding loads publish only while the path is still in a group.
       if (this.reads.has(path)) continue;
+      this.collab?.detach(path);
       disposeTextModel(this.ready(path)?.model);
       this.docs.delete(path);
       this.readOptions.delete(path);
@@ -905,6 +950,7 @@ export class EditorSession extends EditorDisk {
   };
 
   dispose() {
+    this.setCollab(null);
     this.alive = false;
     this.flush();
     this.disposeSettings();

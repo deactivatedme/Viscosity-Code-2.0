@@ -17,6 +17,11 @@ interface Pending {
 }
 
 const CALL_TIMEOUT = 30_000;
+/** Joining waits for the Codeshare host to accept (up to two minutes). */
+const LONG_CALLS: Partial<Record<keyof Methods, number>> = {
+  "share.join": 150_000,
+  "share.reconnect": 60_000,
+};
 
 export function wsConnection(url: string, token: string): WsConnection {
   const socket = new WebSocket(url);
@@ -140,7 +145,7 @@ export function wsConnection(url: string, token: string): WsConnection {
         const timer = setTimeout(() => {
           pending.delete(id);
           reject(new HostError("timeout", `Host request timed out: ${method}`));
-        }, CALL_TIMEOUT);
+        }, LONG_CALLS[method] ?? CALL_TIMEOUT);
         pending.set(id, {
           frame,
           resolve: (value) => resolve(value as Methods[M]["result"]),

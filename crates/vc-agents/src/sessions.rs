@@ -24,6 +24,9 @@ use vc_store::Store;
 
 pub type SharedStore = Arc<Mutex<Store>>;
 type Result<T> = std::result::Result<T, RpcError>;
+// Entries dominate and are moved straight into the host's broadcast; boxing them would add an
+// allocation per streamed delta.
+#[allow(clippy::large_enum_variant)]
 pub enum Event {
     Entry(AgentEventEnvelope),
     Session(Box<AgentSession>),
@@ -465,6 +468,7 @@ impl SessionManager {
     pub fn get(&self, req: AgentGetParams) -> Result<AgentGetResult> {
         let store = mutex(&self.store)?;
         Ok(AgentGetResult {
+            sharing: None,
             options: store.agent_session_options(&req.session_id).map_err(db)?,
             session: store
                 .agent_session(&req.session_id)
@@ -665,6 +669,7 @@ impl SessionManager {
                     session,
                     events,
                     options,
+                    sharing: None,
                 })
                 .map_err(|error| RpcError::internal(error.to_string()))?
             }
@@ -749,10 +754,12 @@ impl SessionManager {
                     .map_err(db)?
                     .into_iter()
                     .filter_map(|entry| match entry.event {
-                        AgentEvent::UserMessage { text, context } => Some(vc_providers::Message {
-                            role: vc_providers::Role::User,
-                            content: format_prompt(&text, &context, Path::new(&session.cwd)),
-                        }),
+                        AgentEvent::UserMessage { text, context, .. } => {
+                            Some(vc_providers::Message {
+                                role: vc_providers::Role::User,
+                                content: format_prompt(&text, &context, Path::new(&session.cwd)),
+                            })
+                        }
                         AgentEvent::AssistantMessage { text, .. } => Some(vc_providers::Message {
                             role: vc_providers::Role::Assistant,
                             content: text,
@@ -812,7 +819,14 @@ impl SessionManager {
             None
         };
         session.status = AgentStatus::Running;
-        self.append(&mut session, AgentEvent::UserMessage { text, context })?;
+        self.append(
+            &mut session,
+            AgentEvent::UserMessage {
+                text,
+                context,
+                proposed_by: req.proposed_by.clone(),
+            },
+        )?;
         if let Some(error) = checkpoint_error {
             self.append(
                 &mut session,
@@ -869,13 +883,25 @@ impl SessionManager {
             }
         });
         drop(sink);
+        // Usage from a Codeshare guest's funded send is attributed to that guest.
+        let share_usage = req
+            .proposed_by
+            .as_ref()
+            .filter(|author| author.direct)
+            .map(|author| UsageShare {
+                share_id: author.share_id.clone(),
+                guest_id: author.guest_id.clone(),
+            });
         tokio::spawn(async move {
             let id = session.id.clone();
             let mut permissions = HashSet::new();
             let mut completed = false;
             while let Some(work) = rx.recv().await {
                 match work {
-                    Work::Event(event) => {
+                    Work::Event(mut event) => {
+                        if let AgentEvent::Usage { share, .. } = &mut event {
+                            share.clone_from(&share_usage);
+                        }
                         let was_completed = completed;
                         let finishes = matches!(event, AgentEvent::TurnCompleted { .. });
                         if was_completed && !matches!(event, AgentEvent::Diagnostic { .. }) {

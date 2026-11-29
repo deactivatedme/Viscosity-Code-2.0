@@ -235,6 +235,7 @@ pub(crate) async fn fixture() -> Fixture {
             &f.workspace_id,
             "Ada's laptop".into(),
             SharePermissions::ALL,
+            None,
         )
         .unwrap();
     f

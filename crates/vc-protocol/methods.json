@@ -208,7 +208,15 @@
     "share.openFile",
     "share.join",
     "share.leave",
-    "share.reconnect"
+    "share.reconnect",
+    "collab.open",
+    "collab.update",
+    "collab.awareness",
+    "collab.save",
+    "collab.close",
+    "agents.proposePrompt",
+    "agents.resolveProposal",
+    "agents.listProposals"
   ],
   "events": [
     "settings.changed",
@@ -246,6 +254,11 @@
     "share.chat",
     "share.guestState",
     "share.guestScope",
-    "share.ended"
+    "share.ended",
+    "collab.updated",
+    "collab.awareness",
+    "collab.saved",
+    "collab.externalChange",
+    "share.proposal"
   ]
 }

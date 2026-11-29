@@ -351,6 +351,7 @@ fn usage_preserves_null_zero_provenance_and_prunes_local_days() {
                     cost_provenance: cost_kind,
                     account_attribution: None,
                     context_window: None,
+                    share: None,
                 },
             )
             .unwrap();
@@ -427,6 +428,7 @@ fn usage_preserves_null_zero_provenance_and_prunes_local_days() {
                     alias: "Deleted mid-turn".into(),
                     metered: true,
                 }),
+                share: None,
             },
         )
         .unwrap();

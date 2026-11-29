@@ -2,5 +2,10 @@
 import type { AgentEventEntry } from "./AgentEventEntry";
 import type { AgentSession } from "./AgentSession";
 import type { AgentSessionOptions } from "./AgentSessionOptions";
+import type { SharedSessionInfo } from "./SharedSessionInfo";
 
-export type AgentGetResult = { session: AgentSession, events: Array<AgentEventEntry>, options?: AgentSessionOptions, };
+export type AgentGetResult = { session: AgentSession, events: Array<AgentEventEntry>, options?: AgentSessionOptions, 
+/**
+ * Codeshare guests only: how prompts reach this shared session.
+ */
+sharing?: SharedSessionInfo, };

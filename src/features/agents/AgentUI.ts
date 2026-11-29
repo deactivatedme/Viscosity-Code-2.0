@@ -25,6 +25,7 @@ import { builtinPersonas } from "../personas/personas";
 import { getSetting, setSetting } from "../settings/settingsStore";
 import type { TerminalSession } from "../terminal/TerminalSession";
 import { objectState, updateWorkspaceState } from "../workspace/workspaceState";
+import { codeshareStore, isCodeshareGuest } from "../codeshare/store";
 import { wrapPersona } from "./conversation";
 
 type State = {
@@ -72,6 +73,11 @@ export class AgentUI {
   ) {
     agentStore.setState(empty);
     this.stops = [
+      // A Codeshare guest's session list follows the sessions the host shares.
+      codeshareStore.subscribe((state, previous) => {
+        if (state.sharedSessions !== previous.sharedSessions && state.role === "guest")
+          void this.list(agentStore.getState().query).catch(showError);
+      }),
       host.on("extensions.changed", () => void this.refresh().catch(showError)),
       host.on("accounts.changed", () => {
         void this.refresh().catch(showError);
@@ -138,6 +144,8 @@ export class AgentUI {
   }
 
   async refresh() {
+    // Codeshare guests do not see the host's installed agents.
+    if (isCodeshareGuest()) return;
     const request = ++this.probed;
     agentStore.setState({ probing: true });
     try {
@@ -331,6 +339,7 @@ export class AgentUI {
   }
 
   async refreshPolicy() {
+    if (isCodeshareGuest()) return;
     const policy = await this.host.call("routing.getPolicy", {
       scope: `workspace:${this.editor.workspace.id}`,
     });

@@ -1,5 +1,5 @@
 //! Codeshare wire types. See docs/CODESHARE.md.
-use crate::{HelloResult, Secret};
+use crate::{ContextItem, HelloResult, Secret};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -73,6 +73,9 @@ dto!(ShareStart {
     permissions: SharePermissions,
     #[serde(default)] #[ts(optional)] share_new_sessions: Option<bool>,
     #[serde(default)] #[ts(optional)] funded_accounts: Option<Vec<FundedAccount>>,
+    /// Glob patterns of files guests cannot see; fixed for the life of the share. Absent:
+    /// the `share.hiddenFromGuests` setting, else the built-in list. `.git` is always hidden.
+    #[serde(default)] #[ts(optional)] hidden_from_guests: Option<Vec<String>>,
 });
 dto!(ShareUpdate {
     #[serde(default)] #[ts(optional)] permissions: Option<SharePermissions>,
@@ -101,6 +104,7 @@ dto!(ShareState {
     funded_accounts: Vec<FundedAccountState>,
     shared_sessions: Vec<String>,
     shared_terminals: Vec<String>,
+    hidden_from_guests: Vec<String>,
     pending_invites: Vec<ShareInviteInfo>,
     join_requests: Vec<ShareJoinRequested>,
     started_at: String,
@@ -254,4 +258,105 @@ dto!(ShareGuestScope {
     permissions: SharePermissions,
     shared_sessions: Vec<String>,
     shared_terminals: Vec<String>,
+    /// Funded API accounts and what is left of each budget.
+    funded_accounts: Vec<FundedAccountState>,
 });
+
+// Co-editing (`collab.*`). Documents are Yjs (`yrs`) documents held by the host; updates
+// and awareness states are Yjs v1 encodings in base64. The text is kept with `\n` line
+// endings; `eol` is restored on save.
+dto!(CollabPath { path: String });
+dto!(CollabAwarenessState {
+    origin: String,
+    state_b64: String
+});
+dto!(CollabOpened {
+    path: String,
+    state_b64: String,
+    state_vector_b64: String,
+    encoding: String,
+    has_bom: bool,
+    /// `lf` or `crlf`.
+    eol: String,
+    /// Hash of the file on disk when last read or saved.
+    hash: String,
+    /// The shared text differs from what was last read or saved.
+    dirty: bool,
+    /// The file changed on disk while the shared text had unsaved edits.
+    external_change: bool,
+    awareness: Vec<CollabAwarenessState>,
+});
+dto!(CollabUpdate {
+    path: String,
+    update_b64: String
+});
+dto!(CollabUpdateResult { dirty: bool });
+dto!(CollabAwareness {
+    path: String,
+    state_b64: String
+});
+dto!(CollabSave {
+    path: String,
+    /// Overwrite a file that changed on disk.
+    #[serde(default)] #[ts(optional)] force: Option<bool>,
+});
+dto!(CollabSaved {
+    path: String,
+    hash: String
+});
+// `origin` is `owner`, a guest id, or `disk` for an external change applied to a clean document.
+dto!(CollabUpdatedEvent {
+    share_id: String,
+    path: String,
+    update_b64: String,
+    origin: String,
+    dirty: bool
+});
+// `stateB64` is a y-protocols awareness update; on disconnect the host sends one that
+// removes the participant's states.
+dto!(CollabAwarenessEvent {
+    share_id: String,
+    path: String,
+    origin: String,
+    state_b64: String
+});
+dto!(CollabSavedEvent {
+    share_id: String,
+    path: String,
+    hash: String,
+    origin: String
+});
+dto!(CollabExternalChange {
+    share_id: String,
+    path: String,
+    hash: String
+});
+
+// Shared agent sessions: a guest proposes, the owner sends or dismisses.
+dto!(AgentProposePrompt {
+    session_id: String,
+    text: String,
+    #[serde(default)] #[ts(optional)] context: Option<Vec<ContextItem>>,
+});
+// `status` is `pending`, `sent`, or `dismissed`.
+dto!(ShareProposal {
+    id: String,
+    share_id: String,
+    session_id: String,
+    guest_id: String,
+    guest_name: String,
+    text: String,
+    context: Vec<ContextItem>,
+    created_at: String,
+    status: String,
+    #[ts(optional)] #[serde(default, skip_serializing_if = "Option::is_none")] resolved_at: Option<String>,
+});
+dto!(AgentResolveProposal {
+    id: String,
+    /// `send` or `dismiss`.
+    action: String,
+    /// The owner's edited text; the guest's text when absent.
+    #[serde(default)] #[ts(optional)] text: Option<String>,
+});
+dto!(AgentListProposals { #[serde(default)] #[ts(optional)] session_id: Option<String> });
+dto!(ShareProposals { proposals: Vec<ShareProposal> });

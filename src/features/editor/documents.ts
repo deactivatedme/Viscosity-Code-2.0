@@ -19,6 +19,8 @@ export interface ReadyDocument {
   savedVersionId: number;
   dirty: boolean;
   external: "modified" | "deleted" | null;
+  /** Bound to a Codeshare document: edits are shared live with participants. */
+  shared?: boolean;
 }
 export type Document =
   ReadyDocument | { path: string; loadState: "loading" | { error: HostError } };

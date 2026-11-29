@@ -115,6 +115,7 @@ impl Host {
                                 text,
                                 context: None,
                                 override_spending_limit: None,
+                                proposed_by: None,
                             },
                             stream,
                         )

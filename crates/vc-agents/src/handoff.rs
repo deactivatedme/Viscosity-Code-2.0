@@ -102,6 +102,7 @@ mod tests {
             entry(AgentEvent::UserMessage {
                 text: "Objective text".into(),
                 context: Vec::new(),
+                proposed_by: None,
             }),
             entry(AgentEvent::AssistantMessage {
                 message_id: "old".into(),

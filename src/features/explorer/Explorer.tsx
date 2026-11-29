@@ -38,6 +38,8 @@ import { useFileOperations } from "./useFileOperations";
 import { InlineName } from "./InlineName";
 import { joinPath } from "./paths";
 import styles from "./explorer.module.css";
+import { OpenByOthers, useOpenByOthers } from "../codeshare/ExplorerPresence";
+import { missingPermission, useAllowed } from "../codeshare/store";
 
 function initialState(workspace: Workspace) {
   const state = objectState(workspace.state);
@@ -69,6 +71,8 @@ export function Explorer({
 }) {
   const root = workspace.rootPath;
   const git = gitStore((state) => state.decorations);
+  const presence = useOpenByOthers();
+  const canEdit = useAllowed("edit");
   const [initial] = useState(() => initialState(workspace));
   const [tree, setTree] = useState(() =>
     newTree(root, initial.expanded, os === "windows" ? "\\" : "/"),
@@ -428,14 +432,22 @@ export function Explorer({
         <div className={styles.actions}>
           <IconButton
             size="sm"
-            label="New File"
+            label={
+              canEdit ? "New File" : `New File. ${missingPermission("edit")}`
+            }
+            disabled={!canEdit}
             onClick={() => void runCommand("explorer.newFile")}
           >
             <FilePlus size={14} />
           </IconButton>
           <IconButton
             size="sm"
-            label="New Folder"
+            label={
+              canEdit
+                ? "New Folder"
+                : `New Folder. ${missingPermission("edit")}`
+            }
+            disabled={!canEdit}
             onClick={() => void runCommand("explorer.newFolder")}
           >
             <FolderPlus size={14} />
@@ -603,6 +615,9 @@ export function Explorer({
                 >
                   {entry.name}
                 </span>
+                {!directory && presence.has(entry.path) && (
+                  <OpenByOthers participants={presence.get(entry.path) ?? []} />
+                )}
                 {git.has(entry.path) && (
                   <span
                     aria-hidden="true"

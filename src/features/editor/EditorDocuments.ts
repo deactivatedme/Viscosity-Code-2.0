@@ -14,6 +14,7 @@ import { fileName } from "./groups";
 import type { Groups } from "./groups";
 import { describeTab, workspaceFile } from "./tabs";
 import { Recovery } from "./recovery";
+import type { CollabHook } from "../codeshare/collabHook";
 
 type ReadOptions = { maxBytes?: number; encoding?: string };
 export const EDITOR_READ_LIMIT = 64 * 1024 * 1024;
@@ -24,6 +25,8 @@ export abstract class EditorDocuments {
   protected reads = new Map<string, Promise<void>>();
   protected readOptions = new Map<string, ReadOptions>();
   protected recovery: Recovery;
+  /** Set while a Codeshare session shares this workspace. */
+  protected collab: CollabHook | null = null;
 
   constructor(
     protected host: HostConnection,
@@ -146,6 +149,7 @@ export abstract class EditorDocuments {
     };
     this.publish(doc);
     model.onDidChangeContent(() => this.edited(path));
+    if (result && this.contains(path)) this.collab?.attach(doc);
     return doc;
   }
 
@@ -162,7 +166,9 @@ export abstract class EditorDocuments {
   protected edited(path: string) {
     const doc = this.ready(path);
     if (!doc) return;
-    const dirty = doc.model.getAlternativeVersionId() !== doc.savedVersionId;
+    const dirty = this.collab?.owns(path)
+      ? (this.collab.dirty(path) ?? doc.dirty)
+      : doc.model.getAlternativeVersionId() !== doc.savedVersionId;
     const eol = doc.model.getEOL() === "\r\n" ? "crlf" : "lf";
     if (dirty !== doc.dirty || eol !== doc.eol)
       this.publish({ ...doc, dirty, eol });

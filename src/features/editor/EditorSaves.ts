@@ -95,6 +95,7 @@ export abstract class EditorSaves extends EditorDocuments {
       (!doc.dirty && !restore && !encoding && doc.external !== "modified")
     )
       return true;
+    if (this.collab?.owns(path)) return this.saveShared(doc, automatic);
     if (automatic && doc.external) return false;
     if (!restore && doc.external === "modified")
       return this.conflict(doc, encoding);
@@ -109,6 +110,53 @@ export abstract class EditorSaves extends EditorDocuments {
       this.markConflict(path, error);
       if (automatic) return false;
       return this.conflict(doc, encoding);
+    }
+  }
+
+  /** Co-edited documents are saved by the host from the shared text. */
+  private async saveShared(doc: ReadyDocument, automatic?: boolean) {
+    const collab = this.collab;
+    if (!collab) return false;
+    if (!collab.canEdit()) {
+      if (!automatic)
+        showError(
+          new HostError(
+            "permission_denied",
+            "Saving needs the edit permission in this Codeshare session",
+          ),
+        );
+      return false;
+    }
+    if (automatic && doc.external) return false;
+    try {
+      const saved = await collab.save(doc.path, doc.external === "modified");
+      const current = this.ready(doc.path);
+      if (current)
+        this.publish({
+          ...current,
+          diskHash: saved.hash,
+          dirty: false,
+          external: null,
+          savedVersionId: current.model.getAlternativeVersionId(),
+        });
+      return true;
+    } catch (error) {
+      if (HostError.from(error).code !== "conflict") throw error;
+      const current = this.ready(doc.path);
+      if (current) this.publish({ ...current, external: "modified" });
+      if (automatic) return false;
+      const action = await confirm({
+        title: text("editor.dialog.conflict.title"),
+        body: `${fileName(doc.path)} changed on disk while it was being edited together. Overwrite it with the shared text?`,
+        actions: [{ id: "overwrite", label: "Overwrite", variant: "primary" }, CANCEL],
+        cancelId: CANCEL.id,
+      });
+      if (action !== "overwrite") return false;
+      const saved = await collab.save(doc.path, true);
+      const latest = this.ready(doc.path);
+      if (latest)
+        this.publish({ ...latest, diskHash: saved.hash, dirty: false, external: null });
+      return true;
     }
   }
 

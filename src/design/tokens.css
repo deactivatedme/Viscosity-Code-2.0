@@ -194,3 +194,22 @@
     --vc-motion-toast: 0ms;
   }
 }
+
+/*
+ * Codeshare participant identity. Defined here rather than in theme JSON so that existing
+ * and user themes stay valid; identity needs colour even in the monochrome themes.
+ * Muted hues: 1 blue (the host), 2 terracotta, 3 green, 4 violet.
+ */
+:root {
+  --vc-collab-1: #7fa7d9;
+  --vc-collab-2: #d38d6c;
+  --vc-collab-3: #7fbf8e;
+  --vc-collab-4: #b892d6;
+  --vc-motion-collab-flag: 300ms;
+}
+:root[data-theme-type="light"] {
+  --vc-collab-1: #2f63a8;
+  --vc-collab-2: #b0532c;
+  --vc-collab-3: #2f7d47;
+  --vc-collab-4: #7a4aa3;
+}

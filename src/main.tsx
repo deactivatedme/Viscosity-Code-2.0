@@ -35,6 +35,11 @@ import { useAction } from "./shell/useAction";
 import { Button } from "./design/primitives/controls";
 import { ModalFrame } from "./design/primitives/Dialog";
 import styles from "./shell/shell.module.css";
+import type { ShareJoined } from "./protocol/generated/ShareJoined";
+import type { GuestSession } from "./features/codeshare/controller";
+import { guestConnection } from "./features/codeshare/guestConnection";
+import { joinActions } from "./features/codeshare/JoinDialog";
+import { guestActions } from "./features/codeshare/GuestIndicator";
 
 const container = document.getElementById("root");
 if (!container) throw new Error("Missing application root");
@@ -45,6 +50,7 @@ type Page = {
   hello: HelloResult;
   key: number;
   target?: RemoteTarget;
+  codeshare?: GuestSession;
   lost?: boolean;
   reveal?: string;
 };
@@ -83,7 +89,9 @@ function render(page: Page) {
   };
   document.title = page.target
     ? `${page.target.profile.options.name} · Viscosity Code`
-    : "Viscosity Code";
+    : page.codeshare
+      ? `Codeshare · ${page.codeshare.hostName} · Viscosity Code`
+      : "Viscosity Code";
   root.render(
     <>
       <BackgroundLayer key={`background:${page.key}`} host={page.host} />
@@ -91,9 +99,11 @@ function render(page: Page) {
         key={page.key}
         host={page.host}
         hello={page.hello}
-        remote={remote}
+        remote={page.codeshare ? undefined : remote}
+        codeshare={page.codeshare}
       />
       {page.target && page.lost && <ConnectionLost target={page.target} />}
+      {page.codeshare && page.lost && <CodeshareLost session={page.codeshare} />}
     </>,
   );
 }
@@ -125,6 +135,92 @@ function ConnectionLost({ target }: { target: RemoteTarget }) {
     </>
   );
 }
+function CodeshareLost({ session }: { session: GuestSession }) {
+  const tryAgain = useAction("share.reconnect", "Reconnect", "Codeshare", () =>
+    reconnectCodeshare(session),
+  );
+  const leave = useAction("share.leaveLost", "Leave Session", "Codeshare", () =>
+    leaveCodeshare(),
+  );
+  const title = `Connection to ${session.hostName} lost`;
+  return (
+    <ModalFrame label={title} cancel={() => {}}>
+      <h2>{title}</h2>
+      <p>
+        You can reconnect for five minutes after the connection dropped, unless{" "}
+        {session.hostName} removed you or stopped sharing. Edits that reached the host
+        are kept there.
+      </p>
+      <Button variant="primary" onClick={tryAgain}>
+        Reconnect
+      </Button>
+      <Button onClick={leave}>Leave</Button>
+    </ModalFrame>
+  );
+}
+async function openCodeshare(joined: ShareJoined, name: string) {
+  if (!current?.target && !current?.codeshare)
+    local.lastPath = workspaceStore.getState().workspace?.rootPath;
+  const proxy = wsConnection(joined.url, joined.token);
+  const host = guestConnection(proxy, local.host);
+  try {
+    const hello = await host.call("host.hello", {});
+    if (hello.protocolVersion !== PROTOCOL_VERSION)
+      throw new HostError("unsupported", "The host's protocol version differs");
+    const workspace = await host.call("workspace.open", { path: joined.root });
+    const previous = current?.codeshare ? current.host : undefined;
+    if (previous && previous !== host) previous.close();
+    flushSync(() => blocking(`Joining ${joined.hostName}`));
+    workspaceStore.setState({ workspace: null, selectedPath: null });
+    await loadWorkspaceSettings(workspace.id);
+    workspaceStore.setState({ workspace, selectedPath: null });
+    const codeshare: GuestSession = {
+      guestId: joined.guestId,
+      hostName: joined.hostName,
+      root: workspace.rootPath,
+      permissions: joined.permissions,
+      name,
+    };
+    render({ host, hello, key: ++sequence, codeshare });
+    proxy.onStateChange((state) => {
+      if (state === "closed" && current?.host === host && !switching)
+        render({ ...current, lost: true });
+    });
+    if (proxy.state === "closed" && current?.host === host)
+      render({ ...current, lost: true });
+  } catch (error) {
+    proxy.close();
+    throw error;
+  }
+}
+async function reconnectCodeshare(session: GuestSession) {
+  if (switching) return;
+  switching = true;
+  try {
+    const joined = await local.host.call("share.reconnect", {});
+    await openCodeshare(joined, session.name);
+  } finally {
+    switching = false;
+  }
+}
+async function leaveCodeshare() {
+  if (!current?.codeshare || switching) return;
+  switching = true;
+  try {
+    const { host } = current;
+    await local.host.call("share.leave", {}).catch(() => {});
+    host.close();
+    flushSync(() => blocking("Returning to your workspace"));
+    workspaceStore.setState({ workspace: null, selectedPath: null });
+    const values = (await connectSettings(local.host)) ?? {};
+    await restoreWorkspace(local.host, values, local.lastPath ?? null);
+    render({ host: local.host, hello: local.hello, key: ++sequence });
+  } finally {
+    switching = false;
+  }
+}
+joinActions.joined = (joined, name) => openCodeshare(joined, name);
+guestActions.leave = () => leaveCodeshare();
 function rememberBuffers(target: RemoteTarget) {
   const dirty: Omit<PutRecoveryParams, "workspaceId">[] = [];
   for (const doc of editorStore.getState().documents.values()) {

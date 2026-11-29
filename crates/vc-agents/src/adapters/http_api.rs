@@ -192,6 +192,7 @@ impl AgentAdapter for HttpApi {
                             cache_write_tokens: usage.cache_write,
                             cost_usd: cost,
                             context_window: metadata.and_then(|m| m.context_window),
+                            share: None,
                         });
                     }
                     sink.event(AgentEvent::TurnCompleted {

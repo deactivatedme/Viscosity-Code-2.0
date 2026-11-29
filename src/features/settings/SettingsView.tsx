@@ -38,6 +38,7 @@ import {
 } from "./settingsStore";
 import type { Scope } from "./settingsStore";
 import { ThemeSettings } from "./ThemeSettings";
+import { CodeshareDefaults } from "../codeshare/CodeshareSettings";
 import styles from "./settings.module.css";
 
 const categories = [
@@ -46,6 +47,7 @@ const categories = [
   "Notifications",
   "Checkpoints",
   "Share",
+  "Codeshare",
   "Themes",
   "Background",
   "Editor",
@@ -428,6 +430,7 @@ export function SettingsView({
           )}
           {showAcp && <AcpSettings />}
           {!text && category === "Editor" && <LanguageSettings />}
+          {!text && category === "Codeshare" && <CodeshareDefaults />}
           {!text && category === "Privacy" && <PrivacySettings host={host} />}
           {!text && category === "Appearance" && (
             <VoiceSettings scope={scope} />

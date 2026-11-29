@@ -50,7 +50,8 @@
         "agents.cancel",
         "agents.respondPermission",
         "agents.updateSession",
-        "agents.deleteSession"
+        "agents.deleteSession",
+        "agents.proposePrompt"
       ]
     },
     {
@@ -196,6 +197,19 @@
       "methods": [
         "tunnels.check",
         "tunnels.remove"
+      ]
+    },
+    {
+      "prefix": "collab",
+      "fields": [
+        "path"
+      ],
+      "methods": [
+        "collab.open",
+        "collab.update",
+        "collab.awareness",
+        "collab.save",
+        "collab.close"
       ]
     }
   ],
@@ -343,6 +357,8 @@
     "share.openFile",
     "share.join",
     "share.leave",
-    "share.reconnect"
+    "share.reconnect",
+    "agents.resolveProposal",
+    "agents.listProposals"
   ]
 }

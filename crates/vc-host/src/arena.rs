@@ -251,6 +251,7 @@ impl Host {
                     text: arena.prompt.clone(),
                     context: None,
                     override_spending_limit: None,
+                    proposed_by: None,
                 },
                 self.subscribe(),
             )

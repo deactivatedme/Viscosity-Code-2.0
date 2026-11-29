@@ -37,6 +37,7 @@ import {
 } from "./layout";
 import type { TerminalLayout } from "./layout";
 import { decodeBytes, dedupeChunk, mergeTerminalInput } from "./output";
+import { allowed, missingPermission } from "../codeshare/store";
 import { terminalStore } from "./terminalStore";
 
 interface PaneView {
@@ -71,6 +72,7 @@ export class TerminalSession {
   private queuedHeight: number | undefined;
   private layoutWrites: Promise<void> = Promise.resolve();
   private closing = new Set<string>();
+  private inputRefused = new Set<string>();
 
   constructor(
     private host: HostConnection,
@@ -254,6 +256,28 @@ export class TerminalSession {
         tab.id === id ? { ...tab, sizes } : tab,
       ),
     });
+  }
+
+  /** Codeshare guest: one tab per terminal the host shares. */
+  async syncShared() {
+    await this.initializing;
+    const { sessions } = await this.host.call("pty.list", {});
+    if (!this.alive) return;
+    const ids = new Set(sessions.map((info) => info.ptyId));
+    let layout = this.layout;
+    for (const info of sessions) {
+      this.record(info);
+      if (!layout.tabs.some((tab) => tab.panes.includes(info.ptyId)))
+        layout = addTab(layout, info);
+    }
+    for (const id of [...this.sessions.keys()])
+      if (!ids.has(id)) {
+        this.sessions.delete(id);
+        layout = closePane(layout, id);
+      }
+    terminalStore.setState({ sessions: new Map(this.sessions) });
+    this.update(layout);
+    this.show(layout.tabs.length > 0, false);
   }
 
   async chooseShell() {
@@ -482,6 +506,16 @@ export class TerminalSession {
       this.closing.has(id)
     )
       return;
+    if (!allowed("terminal")) {
+      // A Codeshare guest without terminal input sees the output only.
+      if (!this.inputRefused.has(id)) {
+        this.inputRefused.add(id);
+        this.streams
+          .get(id)
+          ?.view.write(`\r\n\x1b[2m[${missingPermission("terminal")}]\x1b[0m\r\n`);
+      }
+      return;
+    }
     let writer = this.writes.get(id);
     if (!writer) {
       writer = new SingleFlight(
@@ -518,6 +552,8 @@ export class TerminalSession {
       (previous.cols === cols && previous.rows === rows)
     )
       return;
+    // Guests without terminal input follow the host's size.
+    if (!allowed("terminal")) return;
     const requested = { ...previous, cols, rows };
     this.sessions.set(id, requested);
     try {

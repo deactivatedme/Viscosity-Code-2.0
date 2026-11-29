@@ -1,0 +1,104 @@
+.panel {
+  position: fixed;
+  top: calc(var(--vc-titlebar-h) + var(--vc-space-2));
+  right: var(--vc-space-6);
+  z-index: 20;
+}
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--vc-space-3);
+  height: 24px;
+  padding-inline: var(--vc-space-4);
+  border: var(--vc-border-strong);
+  border-radius: var(--vc-radius-pill);
+  background: var(--vc-bg-2-solid);
+  color: var(--vc-fg-1);
+  font: var(--vc-weight-medium) var(--vc-text-sm) / 1 var(--vc-font-ui);
+  cursor: pointer;
+}
+.unread {
+  min-width: 16px;
+  padding: 0 var(--vc-space-2);
+  border-radius: var(--vc-radius-pill);
+  background: var(--vc-accent);
+  color: var(--vc-accent-fg);
+  font-size: var(--vc-text-xs);
+  line-height: 16px;
+}
+.panel {
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  max-height: 360px;
+  border: var(--vc-border-strong);
+  border-radius: var(--vc-radius-2);
+  background: var(--vc-bg-1-solid);
+  box-shadow: 0 8px 24px var(--vc-shadow);
+}
+.panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--vc-space-3) var(--vc-space-4);
+  border-bottom: var(--vc-border);
+}
+.panel h2 {
+  margin: 0;
+  color: var(--vc-fg-0);
+  font-size: var(--vc-text-sm);
+  font-weight: var(--vc-weight-semibold);
+}
+.messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--vc-space-3);
+  margin: 0;
+  padding: var(--vc-space-4);
+  overflow-y: auto;
+  list-style: none;
+  font-size: var(--vc-text-sm);
+}
+.messages li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vc-space-1);
+  color: var(--vc-fg-1);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.messages strong {
+  color: var(--vc-fg-0);
+  font-size: var(--vc-text-xs);
+}
+.empty {
+  color: var(--vc-fg-2);
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vc-space-2);
+  padding: var(--vc-space-3) var(--vc-space-4) var(--vc-space-4);
+  border-top: var(--vc-border);
+}
+.form textarea {
+  border: var(--vc-border-strong);
+  border-radius: var(--vc-radius-2);
+  background: var(--vc-bg-0);
+  color: var(--vc-fg-0);
+  font: var(--vc-text-sm) / var(--vc-leading-normal) var(--vc-font-ui);
+  resize: none;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--vc-fg-2);
+  font-size: var(--vc-text-xs);
+}
+.form p {
+  margin: 0;
+  color: var(--vc-err);
+  font-size: var(--vc-text-xs);
+}

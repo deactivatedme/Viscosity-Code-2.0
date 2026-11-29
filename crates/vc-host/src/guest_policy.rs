@@ -111,10 +111,24 @@ pub(crate) fn authorize(
         _ => {}
     }
     for (field, constraint) in &rule.params {
-        check(scope, guest, *constraint, params.get(field))
-            .map_err(|message| denied(format!("{method}: {field} {message}")))?;
+        check(scope, guest, *constraint, params.get(field)).map_err(|refusal| match refusal {
+            Refusal::Denied(message) => denied(format!("{method}: {field} {message}")),
+            Refusal::Hidden => crate::share::hidden::not_found(),
+        })?;
     }
     Ok(rule)
+}
+
+/// Why a constraint failed. Hidden files are reported as missing, not as refused.
+enum Refusal {
+    Denied(&'static str),
+    Hidden,
+}
+
+impl From<&'static str> for Refusal {
+    fn from(message: &'static str) -> Self {
+        Self::Denied(message)
+    }
 }
 
 fn strings(value: &Value) -> Result<Vec<&str>, &'static str> {
@@ -136,15 +150,21 @@ fn root_policy(scope: &Scope) -> Result<PathPolicy, &'static str> {
     Ok(policy)
 }
 
-fn inside(policy: &PathPolicy, scope: &Scope, path: &Path) -> Result<(), &'static str> {
+/// Inside the shared root (symlinks followed) and not hidden, lexically or once resolved.
+fn inside(policy: &PathPolicy, scope: &Scope, path: &Path) -> Result<(), Refusal> {
+    if scope.hidden.is_hidden(&scope.root, path) {
+        return Err(Refusal::Hidden);
+    }
     let resolved = policy
         .resolve(path)
         .map_err(|_| "is outside the shared folder")?;
-    if resolved.starts_with(&scope.root) {
-        Ok(())
-    } else {
-        Err("is outside the shared folder")
+    if !resolved.starts_with(&scope.root) {
+        return Err("is outside the shared folder".into());
     }
+    if scope.hidden.is_hidden(&scope.root, &resolved) {
+        return Err(Refusal::Hidden);
+    }
+    Ok(())
 }
 
 fn check(
@@ -152,7 +172,7 @@ fn check(
     guest: &GuestIdentity,
     constraint: Constraint,
     value: Option<&Value>,
-) -> Result<(), &'static str> {
+) -> Result<(), Refusal> {
     // An absent optional argument falls back to a default that another constrained
     // argument already scopes (for example the whole repository of a checked root).
     let Some(value) = value.filter(|value| !value.is_null()) else {
@@ -161,14 +181,14 @@ fn check(
     match constraint {
         Constraint::AbsentOrFalse => match value {
             Value::Bool(false) => Ok(()),
-            _ => Err("is not available to guests"),
+            _ => Err("is not available to guests".into()),
         },
         Constraint::PathInSharedRoot => {
             let policy = root_policy(scope)?;
             for path in strings(value)? {
                 let path = Path::new(path);
                 if !path.is_absolute() {
-                    return Err("must be an absolute path");
+                    return Err("must be an absolute path".into());
                 }
                 inside(&policy, scope, path)?;
             }
@@ -183,7 +203,7 @@ fn check(
                         .components()
                         .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
                 {
-                    return Err("must be a relative path inside the shared folder");
+                    return Err("must be a relative path inside the shared folder".into());
                 }
                 inside(&policy, scope, &scope.root.join(relative))?;
             }
@@ -192,40 +212,40 @@ fn check(
         Constraint::PathIsSharedRoot | Constraint::GitRootIsSharedRoot => {
             let policy = root_policy(scope)?;
             let [path] = strings(value)?[..] else {
-                return Err("must be one path");
+                return Err("must be one path".into());
             };
             let resolved = policy
                 .resolve(Path::new(path))
                 .map_err(|_| "is not the shared folder")?;
             if resolved != scope.root {
-                return Err("is not the shared folder");
+                return Err("is not the shared folder".into());
             }
             if constraint == Constraint::GitRootIsSharedRoot
                 && std::fs::symlink_metadata(scope.root.join(".git")).is_err()
             {
-                return Err("is not the top level of a Git repository");
+                return Err("is not the top level of a Git repository".into());
             }
             Ok(())
         }
         Constraint::WorkspaceIsShared => match value.as_str() {
             Some(id) if id == scope.workspace_id => Ok(()),
-            _ => Err("is not the shared workspace"),
+            _ => Err("is not the shared workspace".into()),
         },
         Constraint::SessionIsShared => match value.as_str() {
             Some(id) if scope.sessions.contains(id) => Ok(()),
-            _ => Err("is not a shared session"),
+            _ => Err("is not a shared session".into()),
         },
         Constraint::TerminalIsShared => match value.as_str() {
             Some(id) if scope.terminals.contains(id) => Ok(()),
-            _ => Err("is not a shared terminal"),
+            _ => Err("is not a shared terminal".into()),
         },
         Constraint::WatchOwnedByGuest => match value.as_u64() {
             Some(id) if guest.owns_watch(id) => Ok(()),
-            _ => Err("was not created by this guest"),
+            _ => Err("was not created by this guest".into()),
         },
         Constraint::SearchOwnedByGuest => match value.as_str() {
             Some(id) if guest.owns_search(id) => Ok(()),
-            _ => Err("was not started by this guest"),
+            _ => Err("was not started by this guest".into()),
         },
     }
 }
@@ -238,7 +258,14 @@ pub(crate) fn guest_event(
 ) -> Option<EventEnvelope> {
     let payload = &event.payload;
     let Some(constraint) = POLICY.events.get(&event.event) else {
-        return crate::share::share_event(scope, guest, event);
+        let mut event = crate::share::share_event(scope, guest, event)?;
+        return crate::share::hidden::filter_event(
+            &scope.root,
+            &scope.hidden,
+            &event.event,
+            &mut event.payload,
+        )
+        .then_some(event);
     };
     let visible = match constraint {
         Constraint::WatchOwnedByGuest => payload["watchId"]
@@ -262,5 +289,10 @@ pub(crate) fn guest_event(
         }
         _ => false,
     };
-    visible.then(|| event.clone())
+    if !visible {
+        return None;
+    }
+    let mut event = event.clone();
+    crate::share::hidden::filter_event(&scope.root, &scope.hidden, &event.event, &mut event.payload)
+        .then_some(event)
 }

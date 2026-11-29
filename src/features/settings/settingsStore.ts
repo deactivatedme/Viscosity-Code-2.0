@@ -31,6 +31,7 @@ function storedValue(key: SettingKey, value: unknown) {
 export function userOnlySetting(key: SettingKey) {
   return (
     key.startsWith("background.") ||
+    key.startsWith("share.") ||
     key.startsWith("lsp.") ||
     key === "workflows.items" ||
     key.startsWith("notifications.") ||

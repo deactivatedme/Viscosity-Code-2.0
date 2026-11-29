@@ -306,6 +306,14 @@ handlers! {
     "share.join" => share_join,
     "share.leave" => share_leave,
     "share.reconnect" => share_reconnect,
+    "collab.open" => owner_collab_open,
+    "collab.update" => owner_collab_update,
+    "collab.awareness" => owner_collab_awareness,
+    "collab.save" => owner_collab_save,
+    "collab.close" => owner_collab_close,
+    "agents.proposePrompt" => owner_propose,
+    "agents.resolveProposal" => owner_resolve,
+    "agents.listProposals" => owner_proposals,
 }
 
 const ACCOUNTS_CHANGED: &str = "accounts.changed";
@@ -319,7 +327,7 @@ const AGENT_CHANGED: &str = "agents.sessionChanged";
 const SETTINGS_CHANGED: &str = "settings.changed";
 const PTY_DATA: &str = "pty.data";
 const PTY_EXIT: &str = "pty.exit";
-const FS_CHANGED: &str = "fs.changed";
+pub(crate) const FS_CHANGED: &str = "fs.changed";
 
 impl Host {
     pub fn new(config: HostConfig) -> anyhow::Result<Arc<Self>> {
@@ -578,6 +586,11 @@ impl Host {
             "share.guestState",
             "share.guestScope",
             "share.ended",
+            "collab.updated",
+            "collab.awareness",
+            "collab.saved",
+            "collab.externalChange",
+            "share.proposal",
         ]
     }
 
@@ -1198,3 +1211,12 @@ mod share_tests;
 
 #[cfg(test)]
 mod share_net_tests;
+
+#[cfg(test)]
+mod share_hidden_tests;
+
+#[cfg(test)]
+mod share_collab_tests;
+
+#[cfg(test)]
+mod share_agents_tests;

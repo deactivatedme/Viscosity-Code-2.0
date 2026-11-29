@@ -8,6 +8,7 @@ import { useShortcut } from "./keybindings";
 import { showError } from "./toasts";
 import { detectPlatform, titleBarState } from "./titleBarModel";
 import styles from "./titleBar.module.css";
+import { CodeshareStatus } from "../features/codeshare/TitleStatus";
 
 const platform = detectPlatform();
 
@@ -70,9 +71,9 @@ function Glyph({
   );
 }
 
-/** Reserved for remote and codeshare status; renders nothing until those land. */
+/** Codeshare status: participants, the share control, or the guest indicator. */
 export function TitleBarStatus() {
-  return null;
+  return <CodeshareStatus />;
 }
 
 export function TitleBar({

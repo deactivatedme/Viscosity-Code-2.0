@@ -18,6 +18,11 @@ import { branchText, groupChanges } from "./status";
 import type { ChangeRow, GitSection } from "./status";
 import { commitReason, gitStore } from "./GitSession";
 import type { GitSession } from "./GitSession";
+import {
+  codeshareStore,
+  missingPermission,
+  useAllowed,
+} from "../codeshare/store";
 import styles from "./git.module.css";
 
 const sectionNames = {
@@ -54,6 +59,7 @@ export function GitView({
   session: GitSession;
   editor?: EditorSession;
 }) {
+  const guest = codeshareStore((state) => state.controller?.guest === true);
   const state = gitStore();
   const groups = groupChanges(state.files);
   const rows = useRef<HTMLDivElement>(null);
@@ -134,7 +140,8 @@ export function GitView({
     void runGitCommand(`git.row.${name}`);
   }
 
-  const reason = commitReason(state);
+  const canCommit = useAllowed("git");
+  const reason = canCommit ? commitReason(state) : missingPermission("git");
   return (
     <section aria-label="Source Control view" className={styles.view}>
       <header className={styles.header}>
@@ -366,7 +373,7 @@ export function GitView({
           </>
         )
       )}
-      {editor && <CheckpointsList session={editor} />}
+      {editor && !guest && <CheckpointsList session={editor} />}
     </section>
   );
 }

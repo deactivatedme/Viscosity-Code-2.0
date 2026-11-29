@@ -42,11 +42,65 @@ function setting<K extends string, E extends Entry>(
       background: "Background",
       keybindings: "Keyboard Shortcuts",
       checkpoints: "Checkpoints",
+      share: "Codeshare",
     }[key.split(".")[0]] ?? "General";
   return { key, title, description, category, ...entry };
 }
 
+/** Files guests cannot see. The host uses the same list when none is given. */
+export const DEFAULT_HIDDEN_FROM_GUESTS = [
+  ".git/**",
+  ".env",
+  ".env.*",
+  "**/.env",
+  "**/.env.*",
+  "*.pem",
+  "*.key",
+  "*.p12",
+  "*.pfx",
+  "id_rsa*",
+  "id_ed25519*",
+  "**/.aws/**",
+  "**/.ssh/**",
+  "**/.npmrc",
+  "**/.netrc",
+  "**/secrets.*",
+] as const;
+
 export const registry = {
+  "share.displayName": setting(
+    "share.displayName",
+    "Display name",
+    "The name other participants see in Codeshare sessions.",
+    { type: "string", default: "" },
+  ),
+  "share.relayUrl": setting(
+    "share.relayUrl",
+    "Relay URL",
+    "A viscosity-relay you trust (ws:// or wss://). Used when you share through a relay.",
+    { type: "string", default: "" },
+  ),
+  "share.defaultPermissions": setting(
+    "share.defaultPermissions",
+    "Default guest permissions",
+    "What a guest may do when you start sharing. You can change it per guest.",
+    {
+      type: "json-map",
+      default: {
+        edit: true,
+        propose: true,
+        terminal: false,
+        git: false,
+        meteredDirect: false,
+      },
+    },
+  ),
+  "share.hiddenFromGuests": setting(
+    "share.hiddenFromGuests",
+    "Hidden from guests",
+    "Glob patterns of files guests cannot see, list, search, or open. A pattern without / matches a name at any depth. .git is always hidden.",
+    { type: "string[]", default: DEFAULT_HIDDEN_FROM_GUESTS },
+  ),
   "index.enabled": setting(
     "index.enabled",
     "Project index",

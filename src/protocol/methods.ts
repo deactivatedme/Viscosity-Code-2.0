@@ -77,6 +77,22 @@ import type { ShareChatSend } from "./generated/ShareChatSend";
 import type { ShareOpenFile } from "./generated/ShareOpenFile";
 import type { ShareJoin } from "./generated/ShareJoin";
 import type { ShareJoined } from "./generated/ShareJoined";
+import type { AgentProposePrompt } from "./generated/AgentProposePrompt";
+import type { ShareProposal } from "./generated/ShareProposal";
+import type { AgentResolveProposal } from "./generated/AgentResolveProposal";
+import type { AgentListProposals } from "./generated/AgentListProposals";
+import type { ShareProposals } from "./generated/ShareProposals";
+import type { CollabPath } from "./generated/CollabPath";
+import type { CollabOpened } from "./generated/CollabOpened";
+import type { CollabUpdate } from "./generated/CollabUpdate";
+import type { CollabUpdateResult } from "./generated/CollabUpdateResult";
+import type { CollabAwareness } from "./generated/CollabAwareness";
+import type { CollabSave } from "./generated/CollabSave";
+import type { CollabSaved } from "./generated/CollabSaved";
+import type { CollabUpdatedEvent } from "./generated/CollabUpdatedEvent";
+import type { CollabAwarenessEvent } from "./generated/CollabAwarenessEvent";
+import type { CollabSavedEvent } from "./generated/CollabSavedEvent";
+import type { CollabExternalChange } from "./generated/CollabExternalChange";
 import type { ShareJoinRequested } from "./generated/ShareJoinRequested";
 import type { ShareAuditAppended } from "./generated/ShareAuditAppended";
 import type { ShareChat } from "./generated/ShareChat";
@@ -509,6 +525,14 @@ export interface Methods {
   "share.join": { params: ShareJoin; result: ShareJoined };
   "share.leave": { params: Empty; result: Empty };
   "share.reconnect": { params: Empty; result: ShareJoined };
+  "collab.open": { params: CollabPath; result: CollabOpened };
+  "collab.update": { params: CollabUpdate; result: CollabUpdateResult };
+  "collab.awareness": { params: CollabAwareness; result: Empty };
+  "collab.save": { params: CollabSave; result: CollabSaved };
+  "collab.close": { params: CollabPath; result: Empty };
+  "agents.proposePrompt": { params: AgentProposePrompt; result: ShareProposal };
+  "agents.resolveProposal": { params: AgentResolveProposal; result: ShareProposal };
+  "agents.listProposals": { params: AgentListProposals; result: ShareProposals };
 }
 
 export interface Events {
@@ -548,4 +572,9 @@ export interface Events {
   "share.guestState": ShareGuestState;
   "share.guestScope": ShareGuestScope;
   "share.ended": ShareIdParams;
+  "collab.updated": CollabUpdatedEvent;
+  "collab.awareness": CollabAwarenessEvent;
+  "collab.saved": CollabSavedEvent;
+  "collab.externalChange": CollabExternalChange;
+  "share.proposal": ShareProposal;
 }

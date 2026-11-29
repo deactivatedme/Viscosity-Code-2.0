@@ -10,6 +10,7 @@ import { registerCommand } from "../../shell/commands";
 import type { Command } from "../../shell/commands";
 import { showError } from "../../shell/toasts";
 import { copyName, joinPath, parentPath, validateInlineName } from "./paths";
+import { allowed } from "../codeshare/store";
 import type { Separator } from "./paths";
 
 const separator = { separator: true } as const;
@@ -200,24 +201,37 @@ export function useFileOperations(options: Options) {
           : path,
       );
     };
+    // Codeshare guests change files only with the edit permission.
+    const editable = () => allowed("edit");
     const entries: Omit<Command, "category">[] = [
-      { id: "explorer.newFile", title: "New File", run: () => begin("file") },
+      {
+        id: "explorer.newFile",
+        title: "New File",
+        when: editable,
+        run: () => begin("file"),
+      },
       {
         id: "explorer.newFolder",
         title: "New Folder",
+        when: editable,
         run: () => begin("dir"),
       },
       {
         id: "explorer.rename",
         title: "Rename",
-        when: selected,
+        when: () => selected() && editable(),
         run: () => begin("rename"),
       },
-      { id: "explorer.delete", title: "Delete", when: selected, run: remove },
+      {
+        id: "explorer.delete",
+        title: "Delete",
+        when: () => selected() && editable(),
+        run: remove,
+      },
       {
         id: "explorer.cut",
         title: "Cut",
-        when: selected,
+        when: () => selected() && editable(),
         run: () => copy(true),
       },
       {
@@ -229,7 +243,7 @@ export function useFileOperations(options: Options) {
       {
         id: "explorer.paste",
         title: "Paste",
-        when: () => !!contents.current,
+        when: () => !!contents.current && editable(),
         run: paste,
       },
       {

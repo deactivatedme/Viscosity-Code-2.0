@@ -58,6 +58,8 @@ export abstract class EditorDisk extends EditorSaves {
   }
 
   private async checkDisk(path: string) {
+    // The host applies disk changes to co-edited documents itself.
+    if (this.collab?.owns(path)) return;
     const version = Symbol(path);
     this.changes.set(path, version);
     const current = () =>

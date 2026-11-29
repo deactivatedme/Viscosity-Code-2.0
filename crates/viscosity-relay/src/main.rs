@@ -4,7 +4,6 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use tokio::net::TcpListener;
 
 /// Codeshare relay: forwards end-to-end encrypted frames between a host and up to four guests.
@@ -34,22 +33,6 @@ struct Args {
     max_connections_per_ip: usize,
 }
 
-fn tls(cert: &PathBuf, key: &PathBuf) -> Result<tokio_rustls::TlsAcceptor> {
-    let chain = CertificateDer::pem_file_iter(cert)
-        .context("Cannot read the TLS certificate")?
-        .collect::<Result<Vec<_>, _>>()
-        .context("Invalid TLS certificate")?;
-    let key = PrivateKeyDer::from_pem_file(key).context("Cannot read the TLS private key")?;
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_no_client_auth()
-    .with_single_cert(chain, key)
-    .context("The TLS certificate and key do not match")?;
-    Ok(tokio_rustls::TlsAcceptor::from(Arc::new(config)))
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -57,7 +40,7 @@ async fn main() -> Result<()> {
         .init();
     let args = Args::parse();
     let tls = match (&args.tls_cert, &args.tls_key) {
-        (Some(cert), Some(key)) => Some(Arc::new(tls(cert, key)?)),
+        (Some(cert), Some(key)) => Some(Arc::new(viscosity_relay::tls_acceptor(cert, key)?)),
         _ => None,
     };
     let config = viscosity_relay::Config {

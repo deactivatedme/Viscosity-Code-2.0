@@ -1,9 +1,12 @@
 //! Codeshare host state: the active share, its guests, and guest-scoped dispatch.
 //! Transport lives in `vc-share`; policy evaluation in `guest_policy`.
 
+pub(crate) mod collab;
 mod guest_side;
+pub(crate) mod hidden;
 pub(crate) mod network;
 mod owner;
+pub(crate) mod proposals;
 pub(crate) use guest_side::GuestSide;
 mod serve;
 pub use serve::{GuestEnd, GuestLink, serve_guest};
@@ -83,6 +86,8 @@ pub struct Scope {
     pub root: PathBuf,
     pub sessions: HashSet<String>,
     pub terminals: HashSet<String>,
+    /// Fixed for the life of the share.
+    pub hidden: Arc<hidden::Hidden>,
 }
 
 pub(crate) struct GuestRecord {
@@ -109,6 +114,9 @@ pub(crate) struct Active {
     pub net: Option<network::Network>,
     pub joins: BTreeMap<String, network::PendingJoin>,
     pub funded: Vec<FundedAccountState>,
+    pub collab: BTreeMap<String, collab::CollabDoc>,
+    pub collab_listener: bool,
+    pub proposals: Vec<ShareProposal>,
 }
 
 impl Active {
@@ -117,6 +125,7 @@ impl Active {
         root: PathBuf,
         display_name: String,
         defaults: SharePermissions,
+        hidden: hidden::Hidden,
     ) -> Self {
         Self {
             scope: Arc::new(Scope {
@@ -125,6 +134,7 @@ impl Active {
                 root,
                 sessions: HashSet::new(),
                 terminals: HashSet::new(),
+                hidden: Arc::new(hidden),
             }),
             display_name,
             defaults,
@@ -136,6 +146,9 @@ impl Active {
             net: None,
             joins: BTreeMap::new(),
             funded: Vec::new(),
+            collab: BTreeMap::new(),
+            collab_listener: false,
+            proposals: Vec::new(),
         }
     }
 
@@ -220,16 +233,39 @@ impl Host {
         workspace_id: &str,
         display_name: String,
         defaults: SharePermissions,
+        hidden: Option<Vec<String>>,
     ) -> Result<Arc<Scope>> {
         let root = self.workspace_root(workspace_id)?;
+        let patterns = match hidden {
+            Some(patterns) => patterns,
+            None => self.default_hidden()?,
+        };
+        let hidden = hidden::Hidden::for_platform(&patterns)?;
         let mut state = self.share_state()?;
         if state.is_some() {
             return Err(RpcError::conflict("A share is already running"));
         }
-        let active = Active::new(workspace_id.into(), root, display_name, defaults);
+        let active = Active::new(workspace_id.into(), root, display_name, defaults, hidden);
         let scope = active.scope.clone();
         *state = Some(active);
         Ok(scope)
+    }
+
+    /// The `share.hiddenFromGuests` user setting, or the built-in list.
+    fn default_hidden(&self) -> Result<Vec<String>> {
+        let values = crate::lock(&self.store)?
+            .get_all("user")
+            .map_err(crate::store_error)?;
+        if let Some(Value::Array(items)) = values.get("share.hiddenFromGuests") {
+            return Ok(items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect());
+        }
+        Ok(hidden::DEFAULT_HIDDEN
+            .iter()
+            .map(|text| (*text).to_owned())
+            .collect())
     }
 
     /// Creates a guest principal after the owner accepted a join.
@@ -319,6 +355,11 @@ impl Host {
         guest_id: &str,
         permissions: SharePermissions,
     ) {
+        let funded_accounts = self
+            .share_state()
+            .ok()
+            .and_then(|state| state.as_ref().map(|active| active.funded.clone()))
+            .unwrap_or_default();
         emit(
             &self.events,
             SHARE_GUEST_SCOPE,
@@ -328,6 +369,7 @@ impl Host {
                 permissions,
                 shared_sessions: scope.sessions.iter().cloned().collect(),
                 shared_terminals: scope.terminals.iter().cloned().collect(),
+                funded_accounts,
             },
         );
     }
@@ -391,6 +433,7 @@ impl Host {
         let participants = active.participants();
         drop(state);
         emit(&self.events, SHARE_PARTICIPANTS, participants);
+        self.collab_participant_left(&guest.share_id, &guest.guest_id);
     }
 
     /// Guest-visible `host.hello`: no data directory, launch path, version, or host name.
@@ -465,20 +508,54 @@ impl Host {
     ) -> Result<Value> {
         match method {
             "host.hello" => return self.guest_hello(scope),
-            "agents.send" => self.guest_send_check(scope, params)?,
-            "share.participants" => return self.guest_participants(guest),
-            "share.chatSend" | "share.openFile" => {
+            "agents.send" => {
+                let author = self.guest_send_check(guest, scope, params)?;
+                let mut request: AgentSendParams = parse(params.clone())?;
+                request.proposed_by = Some(author);
+                let host = self.clone();
+                return tokio::task::spawn_blocking(move || {
+                    crate::encode(host.agents_send(request)?)
+                })
+                .await
+                .map_err(|error| RpcError::internal(error.to_string()))?;
+            }
+            "agents.proposePrompt" | "agents.listProposals" => {
                 let host = self.clone();
                 let guest = guest.clone();
                 let method = method.to_owned();
                 let params = params.clone();
                 return tokio::task::spawn_blocking(move || {
-                    if method == "share.chatSend" {
-                        host.chat(Some(&guest), parse(params)?)
+                    if method == "agents.proposePrompt" {
+                        crate::encode(host.propose_prompt(Some(&guest), parse(params)?)?)
                     } else {
-                        host.open_file(Some(&guest), parse(params)?)
+                        crate::encode(host.list_proposals(Some(&guest), parse(params)?)?)
                     }
-                    .and_then(crate::encode)
+                })
+                .await
+                .map_err(|error| RpcError::internal(error.to_string()))?;
+            }
+            "share.participants" => return self.guest_participants(guest),
+            "share.chatSend" | "share.openFile" | "collab.open" | "collab.update"
+            | "collab.awareness" | "collab.save" | "collab.close" => {
+                let host = self.clone();
+                let guest = guest.clone();
+                let method = method.to_owned();
+                let params = params.clone();
+                return tokio::task::spawn_blocking(move || {
+                    let guest = Some(&*guest);
+                    match method.as_str() {
+                        "share.chatSend" => crate::encode(host.chat(guest, parse(params)?)?),
+                        "share.openFile" => crate::encode(host.open_file(guest, parse(params)?)?),
+                        "collab.open" => crate::encode(host.collab_open(guest, parse(params)?)?),
+                        "collab.update" => {
+                            crate::encode(host.collab_update(guest, parse(params)?)?)
+                        }
+                        "collab.awareness" => {
+                            crate::encode(host.collab_awareness(guest, parse(params)?)?)
+                        }
+                        "collab.save" => crate::encode(host.collab_save(guest, parse(params)?)?),
+                        _ => crate::encode(host.collab_close(guest, parse(params)?)?),
+                    }
                 })
                 .await
                 .map_err(|error| RpcError::internal(error.to_string()))?;
@@ -486,6 +563,20 @@ impl Host {
             _ => {}
         }
         let mut result = handler(self, params.clone()).await?;
+        hidden::filter_result(&scope.root, &scope.hidden, method, &mut result);
+        if method == "agents.getSession" {
+            let info = {
+                let host = self.clone();
+                let scope = scope.clone();
+                let session = result["session"].clone();
+                tokio::task::spawn_blocking(move || host.shared_session_info(&scope, &session))
+                    .await
+                    .map_err(|error| RpcError::internal(error.to_string()))?
+            };
+            if let Some(info) = info {
+                result["sharing"] = crate::encode(info)?;
+            }
+        }
         match method {
             "fs.watch" => {
                 if let Some(id) = result["watchId"].as_u64() {
@@ -533,7 +624,12 @@ impl Host {
 
     /// Hard rule: a guest request never reaches a subscription-backed agent. Only
     /// `http-api` sessions on a funded, metered account can be sent to directly.
-    fn guest_send_check(&self, scope: &Scope, params: &Value) -> Result<()> {
+    fn guest_send_check(
+        &self,
+        guest: &GuestIdentity,
+        scope: &Scope,
+        params: &Value,
+    ) -> Result<ProposedBy> {
         let session_id = params["sessionId"]
             .as_str()
             .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
@@ -548,15 +644,15 @@ impl Host {
             )
             .with_details(json!({ "proposeInstead": true })));
         }
-        self.funded_send_check(&session)
-    }
-
-    /// `metered_direct` funding is configured by the owner; without it a guest cannot send.
-    pub(crate) fn funded_send_check(&self, session: &AgentSession) -> Result<()> {
-        let _ = session;
-        Err(RpcError::permission_denied(
-            "The host has not funded an API account for guests in this share",
-        ))
+        if params
+            .get("overrideSpendingLimit")
+            .is_some_and(|value| value == true)
+        {
+            return Err(RpcError::permission_denied(
+                "Only the host can override a spending limit",
+            ));
+        }
+        self.funded_send(guest, &session)
     }
 }
 
@@ -599,28 +695,58 @@ pub(crate) fn share_event(
     match event.event.as_str() {
         SHARE_PARTICIPANTS => {
             let mut payload = payload.clone();
-            if let Some(list) = payload["participants"].as_array_mut() {
-                for item in list {
-                    if item["id"].as_str() != Some(guest.guest_id.as_str())
-                        && let Some(map) = item.as_object_mut()
-                    {
-                        map.remove("permissions");
-                        map.remove("fingerprint");
-                    }
-                }
-            }
+            redact_participants(scope, guest, &mut payload);
             Some(EventEnvelope {
                 event: event.event.clone(),
                 payload,
             })
         }
-        SHARE_GUEST_SCOPE | "share.proposal" => {
+        SHARE_GUEST_SCOPE | proposals::SHARE_PROPOSAL => {
             (payload["guestId"].as_str() == Some(guest.guest_id.as_str())).then(|| event.clone())
         }
-        "share.chat" | "collab.saved" | "share.ended" => Some(event.clone()),
+        "share.chat" | "collab.saved" | "collab.externalChange" | "share.ended" => {
+            Some(event.clone())
+        }
         "collab.updated" | "collab.awareness" => {
             (payload["origin"].as_str() != Some(guest.guest_id.as_str())).then(|| event.clone())
         }
         _ => None,
+    }
+}
+
+/// What a guest may see of the participant list: names, colours, connection state, and
+/// open files that are not hidden; permissions and fingerprints only for itself.
+pub(crate) fn redact_participants(scope: &Scope, guest: &GuestIdentity, payload: &mut Value) {
+    let Some(list) = payload["participants"].as_array_mut() else {
+        return;
+    };
+    for item in list {
+        let Some(map) = item.as_object_mut() else {
+            continue;
+        };
+        if map.get("id").and_then(Value::as_str) != Some(guest.guest_id.as_str()) {
+            map.remove("permissions");
+            map.remove("fingerprint");
+        }
+        if map
+            .get("openFile")
+            .and_then(Value::as_str)
+            .is_some_and(|path| scope.hidden.is_hidden_text(&scope.root, path))
+        {
+            map.remove("openFile");
+        }
+        map.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "id" | "role"
+                    | "name"
+                    | "colour"
+                    | "permissions"
+                    | "fingerprint"
+                    | "openFile"
+                    | "connected"
+                    | "joinedAt"
+            )
+        });
     }
 }

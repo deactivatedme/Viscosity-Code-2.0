@@ -34,6 +34,12 @@ import type { AgentUI } from "./AgentUI";
 import { AgentConversation } from "./AgentConversation";
 import { displayAgentPath } from "./agentPaths";
 import { contextUsage } from "./conversation";
+import { codeshareStore } from "../codeshare/store";
+import {
+  GuestComposer,
+  ProposalCards,
+  SessionShareToggle,
+} from "../codeshare/SharedSessions";
 import styles from "./agents.module.css";
 
 const statusLabels = {
@@ -95,6 +101,7 @@ export function AgentPanel({
     policy,
   } = agentStore();
   const editorLayout = editorStore((state) => state.layout);
+  const guest = codeshareStore((state) => state.controller?.guest === true);
   const selectionSize = editorStore((state) => state.status?.selected ?? 0);
   const [replay, setReplay] = useState(false);
   const [prompt, setPrompt] = useState("");
@@ -358,15 +365,10 @@ export function AgentPanel({
     () => ui.cancel(),
     !running,
   );
-  useAction(
-    "agents.chooseOptions",
-    "Agent Options",
-    "Agents",
-    async () => {
-      if (!selected) await ui.create();
-      setPicker(!picker);
-    },
-  );
+  useAction("agents.chooseOptions", "Agent Options", "Agents", async () => {
+    if (!selected) await ui.create();
+    setPicker(!picker);
+  });
   const currentAdapter = adapters.find(
     ({ descriptor }) => descriptor.id === selected?.adapterId,
   );
@@ -715,25 +717,28 @@ export function AgentPanel({
                   if (event.key === "Enter") event.currentTarget.blur();
                 }}
               />
-              <IconButton
-                size="sm"
-                label="Agent session options"
-                onClick={(event) =>
-                  showMenu({ anchor: event.currentTarget }, [
-                    { command: "agents.instructions" },
-                    { command: "agents.replay.export" },
-                    { command: "agents.handoff.manual" },
-                  ])
-                }
-              >
-                <Ellipsis size={15} />
-              </IconButton>
+              <SessionShareToggle session={selected} />
+              {!guest && (
+                <IconButton
+                  size="sm"
+                  label="Agent session options"
+                  onClick={(event) =>
+                    showMenu({ anchor: event.currentTarget }, [
+                      { command: "agents.instructions" },
+                      { command: "agents.replay.export" },
+                      { command: "agents.handoff.manual" },
+                    ])
+                  }
+                >
+                  <Ellipsis size={15} />
+                </IconButton>
+              )}
             </div>
-            {!chat && options}
-            {!chat && selected.lastSeq === 0 && !running && (
+            {!chat && !guest && options}
+            {!chat && !guest && selected.lastSeq === 0 && !running && (
               <RoutingHint key={selected.id} ui={ui} session={selected} />
             )}
-            {!chat && notices}
+            {!chat && !guest && notices}
           </header>
           {replay && (
             <ReplayDialog
@@ -776,7 +781,16 @@ export function AgentPanel({
               prepareReview={setPrompt}
             />
           )}
-          {composer}
+          {!guest && <ProposalCards sessionId={selected.id} />}
+          {guest ? (
+            <GuestComposer
+              session={selected}
+              context={items}
+              clearContext={() => setItems([])}
+            />
+          ) : (
+            composer
+          )}
           {greeting && !running && !chat && (
             <div className={styles.greetingHint}>
               <RoutingHint key={selected.id} ui={ui} session={selected} />

@@ -64,6 +64,10 @@ fn client_tls() -> Result<rustls::ClientConfig> {
     for certificate in rustls_native_certs::load_native_certs().certs {
         let _ = roots.add(certificate);
     }
+    #[cfg(feature = "test-roots")]
+    for certificate in test_roots::all() {
+        let _ = roots.add(certificate);
+    }
     Ok(rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
@@ -71,6 +75,31 @@ fn client_tls() -> Result<rustls::ClientConfig> {
     .map_err(|error| Error::Relay(error.to_string()))?
     .with_root_certificates(roots)
     .with_no_client_auth())
+}
+
+/// Extra trust anchors for tests (a self-signed test CA). Compiled only with the
+/// `test-roots` feature, which only test builds enable; certificate verification itself is
+/// never disabled.
+#[cfg(feature = "test-roots")]
+pub mod test_roots {
+    use rustls::pki_types::CertificateDer;
+    use std::sync::Mutex;
+
+    static ROOTS: Mutex<Vec<CertificateDer<'static>>> = Mutex::new(Vec::new());
+
+    pub fn trust(certificate: CertificateDer<'static>) {
+        ROOTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(certificate);
+    }
+
+    pub(crate) fn all() -> Vec<CertificateDer<'static>> {
+        ROOTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
 }
 
 /// Validates a relay URL: `ws://` or `wss://`, no credentials, query, or fragment.

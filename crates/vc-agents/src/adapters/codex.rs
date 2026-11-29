@@ -160,6 +160,7 @@ impl process::Parser for CodexParser {
                         cache_write_tokens: usage["cache_write_input_tokens"].as_u64(),
                         cost_usd: None,
                         context_window: None,
+                        share: None,
                     },
                     AgentEvent::TurnCompleted {
                         stop_reason: str_at(&row, "stop_reason"),

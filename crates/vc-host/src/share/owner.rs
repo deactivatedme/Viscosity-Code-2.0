@@ -56,7 +56,12 @@ impl Host {
             .weak
             .upgrade()
             .ok_or_else(|| RpcError::unavailable("Host is shutting down"))?;
-        self.begin_share(&params.workspace_id, name, params.permissions)?;
+        self.begin_share(
+            &params.workspace_id,
+            name,
+            params.permissions,
+            params.hidden_from_guests.clone(),
+        )?;
         let net = tokio::runtime::Handle::current().block_on(network::open(&host, &params));
         let net = match net {
             Ok(net) => net,
@@ -75,6 +80,13 @@ impl Host {
                 spent_usd: 0.0,
             })
             .collect();
+        super::proposals::spawn_usage_listener(Arc::downgrade(&host), {
+            let state = self.share_state()?;
+            state
+                .as_ref()
+                .map(|active| active.scope.share_id.clone())
+                .unwrap_or_default()
+        });
         let status = self.with_share(|active| {
             active.net = Some(net);
             active.share_new_sessions = params.share_new_sessions.unwrap_or(false);
@@ -98,7 +110,7 @@ impl Host {
         for guest in active.guests.values() {
             guest.close.send_replace(true);
         }
-        drop(active);
+        self.collab_release(active.collab);
         self.emit_share_state();
         Ok(Empty {})
     }
@@ -135,6 +147,7 @@ impl Host {
             Ok(active.status())
         })?;
         self.emit_share_state();
+        self.emit_all_guest_scopes();
         Ok(status)
     }
 
@@ -270,6 +283,22 @@ impl Host {
         }
     }
 
+    pub(crate) fn owner_collab_open(&self, params: CollabPath) -> Result<CollabOpened> {
+        self.collab_open(None, params)
+    }
+    pub(crate) fn owner_collab_update(&self, params: CollabUpdate) -> Result<CollabUpdateResult> {
+        self.collab_update(None, params)
+    }
+    pub(crate) fn owner_collab_awareness(&self, params: CollabAwareness) -> Result<Empty> {
+        self.collab_awareness(None, params)
+    }
+    pub(crate) fn owner_collab_save(&self, params: CollabSave) -> Result<CollabSaved> {
+        self.collab_save(None, params)
+    }
+    pub(crate) fn owner_collab_close(&self, params: CollabPath) -> Result<Empty> {
+        self.collab_close(None, params)
+    }
+
     pub(crate) fn share_chat_send(&self, params: ShareChatSend) -> Result<Empty> {
         self.chat(None, params)
     }
@@ -336,18 +365,10 @@ impl Host {
 
     /// The participant list a guest may see: names, colours, open files, and only its own permissions.
     pub(crate) fn guest_participants(&self, guest: &Arc<GuestIdentity>) -> Result<Value> {
+        let (scope, _) = self.guest_context(guest)?;
         let participants = self.share_participants(Empty {})?;
         let mut value = crate::encode(participants)?;
-        if let Some(list) = value["participants"].as_array_mut() {
-            for item in list {
-                if item["id"].as_str() != Some(guest.guest_id.as_str())
-                    && let Some(map) = item.as_object_mut()
-                {
-                    map.remove("permissions");
-                    map.remove("fingerprint");
-                }
-            }
-        }
+        super::redact_participants(&scope, guest, &mut value);
         Ok(value)
     }
 }

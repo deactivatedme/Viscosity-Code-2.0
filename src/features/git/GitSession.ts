@@ -15,6 +15,11 @@ import {
   gitPath,
   relativeGitPath,
 } from "./status";
+import {
+  allowed,
+  isCodeshareGuest,
+  missingPermission,
+} from "../codeshare/store";
 import type { ChangeRow, GitDecoration } from "./status";
 
 interface State {
@@ -85,28 +90,37 @@ export class GitSession {
         title: "Commit",
         category: "Git",
         when: () =>
-          !gitStore.getState().busy && !commitReason(gitStore.getState()),
+          allowed("git") &&
+          !gitStore.getState().busy &&
+          !commitReason(gitStore.getState()),
         run: () => this.commit().catch(showError),
       }),
       registerCommand({
         id: "git.stageAll",
         title: "Stage All",
         category: "Git",
-        when: () => this.stageable().length > 0 && !gitStore.getState().busy,
+        when: () =>
+          allowed("git") &&
+          this.stageable().length > 0 &&
+          !gitStore.getState().busy,
         run: () => this.change("stage", this.stageable()).catch(showError),
       }),
       registerCommand({
         id: "git.unstageAll",
         title: "Unstage All",
         category: "Git",
-        when: () => this.staged().length > 0 && !gitStore.getState().busy,
+        when: () =>
+          allowed("git") &&
+          this.staged().length > 0 &&
+          !gitStore.getState().busy,
         run: () => this.change("unstage", this.staged()).catch(showError),
       }),
       registerCommand({
         id: "git.checkout",
         title: "Switch Git Branch",
         category: "Git",
-        when: () => !!gitStore.getState().info?.isRepo,
+        // Codeshare guests cannot switch the host's branch.
+        when: () => !isCodeshareGuest() && !!gitStore.getState().info?.isRepo,
         run: () => this.checkout().catch(showError),
       }),
       registerCommand({
@@ -253,6 +267,13 @@ export class GitSession {
     files: readonly GitStatusFile[],
   ) {
     if (files.length === 0 || !this.alive) return;
+    if (isCodeshareGuest() && (action === "discard" || !allowed("git")))
+      throw new HostError(
+        "permission_denied",
+        action === "discard"
+          ? "Discarding changes is not available to Codeshare guests"
+          : missingPermission("git"),
+      );
     if (action === "discard") {
       const file = files[0];
       const noun =

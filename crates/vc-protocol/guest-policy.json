@@ -827,6 +827,51 @@
     },
     "share.reconnect": {
       "access": "denied"
+    },
+    "collab.open": {
+      "access": "allowed",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "collab.update": {
+      "access": "allowed_with:edit",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "collab.awareness": {
+      "access": "allowed",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "collab.save": {
+      "access": "allowed_with:edit",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "collab.close": {
+      "access": "allowed",
+      "params": {
+        "path": "path_in_shared_root"
+      }
+    },
+    "agents.proposePrompt": {
+      "access": "allowed_with:propose",
+      "params": {
+        "sessionId": "session_is_shared"
+      }
+    },
+    "agents.resolveProposal": {
+      "access": "denied"
+    },
+    "agents.listProposals": {
+      "access": "allowed",
+      "params": {
+        "sessionId": "session_is_shared"
+      }
     }
   },
   "events": {

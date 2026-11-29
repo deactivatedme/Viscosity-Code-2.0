@@ -9,4 +9,4 @@ export type ShareState = { shareId: string, workspaceId: string, root: string, d
 /**
  * `active` while accepting guests, `relay_lost` while the relay link is down.
  */
-state: string, detail?: string, endpoints: Array<ShareEndpoint>, permissions: SharePermissions, shareNewSessions: boolean, fundedAccounts: Array<FundedAccountState>, sharedSessions: Array<string>, sharedTerminals: Array<string>, pendingInvites: Array<ShareInviteInfo>, joinRequests: Array<ShareJoinRequested>, startedAt: string, };
+state: string, detail?: string, endpoints: Array<ShareEndpoint>, permissions: SharePermissions, shareNewSessions: boolean, fundedAccounts: Array<FundedAccountState>, sharedSessions: Array<string>, sharedTerminals: Array<string>, hiddenFromGuests: Array<string>, pendingInvites: Array<ShareInviteInfo>, joinRequests: Array<ShareJoinRequested>, startedAt: string, };

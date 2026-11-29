@@ -524,8 +524,10 @@ impl Host {
             net.tickets.remove_where(|ticket| ticket == &kind);
         }
         let participants = active.participants();
+        let share_id = active.scope.share_id.clone();
         drop(state);
         emit(&self.events, SHARE_PARTICIPANTS, participants);
+        self.collab_participant_left(&share_id, guest_id);
         true
     }
 
@@ -595,6 +597,7 @@ impl super::Active {
             funded_accounts: self.funded.clone(),
             shared_sessions: self.scope.sessions.iter().cloned().collect(),
             shared_terminals: self.scope.terminals.iter().cloned().collect(),
+            hidden_from_guests: self.scope.hidden.patterns().to_vec(),
             pending_invites: invites,
             join_requests: self
                 .joins

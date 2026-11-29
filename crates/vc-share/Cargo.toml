@@ -23,5 +23,9 @@ tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
 
+[features]
+# Test builds only: lets a test trust its own CA for wss:// relays.
+test-roots = []
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

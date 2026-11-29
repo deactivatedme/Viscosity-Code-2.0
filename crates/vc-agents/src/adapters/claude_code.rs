@@ -353,6 +353,7 @@ impl process::Parser for ClaudeParser {
                     context_window: row["modelUsage"]
                         .as_object()
                         .and_then(|v| v.values().filter_map(|v| v["contextWindow"].as_u64()).max()),
+                    share: None,
                 };
                 let err = row["is_error"] == true;
                 let mut events = vec![event];

@@ -19,6 +19,8 @@ import { agentStore } from "./AgentUI";
 import { useSetting } from "../settings/settingsStore";
 import { availability, visibleAdapters } from "./catalog";
 import type { AgentUI } from "./AgentUI";
+import { codeshareStore } from "../codeshare/store";
+import { ProposalBadge } from "../codeshare/SharedSessions";
 import styles from "./agents.module.css";
 
 function relative(timestamp: string) {
@@ -51,6 +53,7 @@ export function AgentSidebar({
   const target = useRef<AgentSession | undefined>(undefined);
   const newChat = useText("agents.newChat");
   const showCli = useSetting("agents.showCliIntegrations");
+  const guest = codeshareStore((state) => state.controller?.guest === true);
   useEffect(() => {
     const timer = setTimeout(() => void ui.list(search).catch(showError), 250);
     return () => clearTimeout(timer);
@@ -188,26 +191,28 @@ export function AgentSidebar({
       {chat ? (
         <header>
           <h2>Chats</h2>
-          <IconButton
-            label="Chat options"
-            size="sm"
-            onClick={(event) =>
-              showMenu({ anchor: event.currentTarget }, [
-                { command: "timeline.open", label: "Agent Timeline" },
-                { command: "arena.new" },
-                { command: "arena.scoreboard" },
-                { separator: true },
-                {
-                  command: "agents.toggleMissionSessions",
-                  checked: showMissionSessions,
-                },
-              ])
-            }
-          >
-            <Ellipsis size={16} />
-          </IconButton>
+          {!guest && (
+            <IconButton
+              label="Chat options"
+              size="sm"
+              onClick={(event) =>
+                showMenu({ anchor: event.currentTarget }, [
+                  { command: "timeline.open", label: "Agent Timeline" },
+                  { command: "arena.new" },
+                  { command: "arena.scoreboard" },
+                  { separator: true },
+                  {
+                    command: "agents.toggleMissionSessions",
+                    checked: showMissionSessions,
+                  },
+                ])
+              }
+            >
+              <Ellipsis size={16} />
+            </IconButton>
+          )}
         </header>
-      ) : (
+      ) : guest ? null : (
         <>
           <Button size="sm" onClick={() => void runCommand("timeline.open")}>
             Agent Timeline
@@ -220,28 +225,32 @@ export function AgentSidebar({
           </Button>
         </>
       )}
-      {!chat && adapterPanel}
+      {!chat && !guest && adapterPanel}
       {!chat && (
         <header>
-          <h2>Sessions</h2>
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => void runCommand("agents.newChat")}
-          >
-            {newChat}
-          </Button>
+          <h2>{guest ? "Shared sessions" : "Sessions"}</h2>
+          {!guest && (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => void runCommand("agents.newChat")}
+            >
+              {newChat}
+            </Button>
+          )}
         </header>
       )}
-      <div className={styles.search}>
-        <TextInput
-          aria-label="Search sessions"
-          placeholder="Search sessions"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-      </div>
-      {!chat && (
+      {!guest && (
+        <div className={styles.search}>
+          <TextInput
+            aria-label="Search sessions"
+            placeholder="Search sessions"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+      )}
+      {!chat && !guest && (
         <div className={styles.search}>
           Show mission sessions{" "}
           <Switch
@@ -283,7 +292,9 @@ export function AgentSidebar({
               ({ descriptor }) => descriptor.id === session.adapterId,
             )?.descriptor.name ??
             (session.adapterId.startsWith("api:")
-              ? "API account unavailable"
+              ? guest
+                ? "API account"
+                : "API account unavailable"
               : session.adapterId);
           return editing === session.id ? (
             <form
@@ -325,6 +336,7 @@ export function AgentSidebar({
                 }}
               >
                 <span className={styles.sessionTitle}>{session.title}</span>
+                <ProposalBadge sessionId={session.id} />
                 {session.status !== "idle" && (
                   <span
                     className={styles.dot}
@@ -354,7 +366,7 @@ export function AgentSidebar({
           );
         })}
       </div>
-      {chat && (
+      {chat && !guest && (
         <details className={styles.adaptersDisclosure}>
           <summary>Agents</summary>
           {adapterPanel}

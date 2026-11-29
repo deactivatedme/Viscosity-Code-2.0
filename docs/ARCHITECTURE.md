@@ -106,7 +106,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | `pty:{ptyId}` | `pty.write`, `pty.resize`, `pty.kill`, `pty.close`, `pty.attach` |
 | `remote-pty:{connectionId}:{terminalId}` | `servers.terminal.write`, `servers.terminal.resize`, `servers.terminal.close`, `servers.terminal.attach` |
 | `lsp:{workspaceId}:{path}` | `lsp.open`, `lsp.change`, `lsp.save`, `lsp.close` |
-| `agent-session:{sessionId}` | `agents.send`, `agents.cancel`, `agents.respondPermission`, `agents.updateSession`, `agents.deleteSession` |
+| `agent-session:{sessionId}` | `agents.send`, `agents.cancel`, `agents.respondPermission`, `agents.updateSession`, `agents.deleteSession`, `agents.proposePrompt` |
 | `task:{taskRunId}` | `tasks.cancel` |
 | `setting:{scope}:{key}` | `settings.set`, `settings.remove` |
 | `workspace:{id}` | `workspace.saveState`, `workspace.forget` |
@@ -119,6 +119,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | `server:{serverId}` | `servers.connect`, `servers.update`, `servers.delete` |
 | `ssh-connection:{connectionId}` | `servers.disconnect`, `servers.helperInstall`, `servers.helperUninstall`, `servers.attach`, `servers.detach` |
 | `tunnel:{tunnelId}` | `tunnels.check`, `tunnels.remove` |
+| `collab:{path}` | `collab.open`, `collab.update`, `collab.awareness`, `collab.save`, `collab.close` |
 | Unordered (host) | `host.hello` |
 | Unordered (workspace) | `workspace.open`, `workspace.recent`, `workspace.forgetAll` |
 | Unordered (settings) | `settings.getAll` |
@@ -146,6 +147,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | Unordered (timeline) | `timeline.query` |
 | Unordered (review) | `review.start` |
 | Unordered (arena) | `arena.create`, `arena.list`, `arena.get`, `arena.scoreboard` |
+| Unordered (proposals) | `agents.resolveProposal`, `agents.listProposals` |
 | Unordered (share) | `share.start`, `share.stop`, `share.status`, `share.update`, `share.createInvite`, `share.revokeInvite`, `share.participants`, `share.acceptJoin`, `share.rejectJoin`, `share.setPermissions`, `share.kick`, `share.audit`, `share.markSessionShared`, `share.markTerminalShared`, `share.chatSend`, `share.openFile`, `share.join`, `share.leave`, `share.reconnect` |
 
 ### Method inventory

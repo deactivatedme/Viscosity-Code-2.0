@@ -1,10 +1,10 @@
 # Codeshare — design
 
-Status: **partly implemented.** Implemented and tested: the guest policy and principals in the
-dispatcher (§2), the encrypted transport, invites, the join/accept flow, resumption, and the relay
-(§2, §5), and the `share.*` RPC methods. Not implemented yet: co-editing and presence (§3),
-shared-session proposals and funded `metered_direct` sends (§4; guests are refused on every agent
-send), and the user interface. `docs/ROADMAP.md` records what exists.
+Status: **implemented; verified on Linux.** The guest policy, files hidden from guests and
+result filtering (§2), the encrypted transport, invites, join/accept, resumption, and the relay
+(§2, §5), co-editing and presence (§3), shared-session proposals, funded `metered_direct` sends,
+shared terminals, and chat (§4), and the user interface are implemented and covered by Rust and
+two-browser Playwright tests. Windows, macOS, and a relay on a separate machine are unverified.
 
 Codeshare lets two to four people work in the same project at the same time. One person hosts: the
 project, the files, the terminals, and the agents all live on the host's machine. Guests join from

@@ -10,6 +10,11 @@ import type { TerminalTab as Tab } from "./layout";
 import type { TerminalSession } from "./TerminalSession";
 import { TerminalPane } from "./TerminalPane";
 import { terminalStore } from "./terminalStore";
+import {
+  TerminalShareBadge,
+  terminalTabMenu,
+} from "../codeshare/SharedTerminals";
+import { codeshareStore } from "../codeshare/store";
 import styles from "./terminal.module.css";
 
 function TerminalTab({
@@ -23,6 +28,7 @@ function TerminalTab({
 }) {
   const info = terminalStore((state) => state.sessions.get(tab.activePaneId));
   const editing = terminalStore((state) => state.renameId === tab.id);
+  const guest = codeshareStore((state) => state.role === "guest");
   const field = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const select = `terminal.tab.select:${tab.id}`;
@@ -119,8 +125,18 @@ function TerminalTab({
           className={styles.tabLabel}
           onClick={() => void runCommand(select)}
           onDoubleClick={() => void runCommand(rename)}
+          onContextMenu={(event) => {
+            if (
+              terminalTabMenu(tab.activePaneId, {
+                x: event.clientX,
+                y: event.clientY,
+              })
+            )
+              event.preventDefault();
+          }}
         >
           <span>{tab.name}</span>
+          <TerminalShareBadge ptyId={tab.activePaneId} />
           {info?.exited && info.exitCode !== null && (
             <span
               className={
@@ -133,14 +149,16 @@ function TerminalTab({
           )}
         </button>
       )}
-      <IconButton
-        label={`Close ${tab.name}`}
-        size="sm"
-        className={styles.tabClose}
-        onClick={() => void runCommand(close)}
-      >
-        <X size={12} />
-      </IconButton>
+      {!guest && (
+        <IconButton
+          label={`Close ${tab.name}`}
+          size="sm"
+          className={styles.tabClose}
+          onClick={() => void runCommand(close)}
+        >
+          <X size={12} />
+        </IconButton>
+      )}
     </div>
   );
 }
@@ -238,6 +256,7 @@ export default function TerminalPanel({
 }) {
   const heading = useText("terminal.header");
   const layout = terminalStore((state) => state.layout);
+  const guestPanel = codeshareStore((state) => state.role === "guest");
   const visible = terminalStore((state) => state.visible);
   const height = terminalStore((state) => state.height);
   const drag = useRef<{ y: number; height: number; max: number } | null>(null);
@@ -300,20 +319,21 @@ export default function TerminalPanel({
           ))}
         </div>
         <div className={styles.actions}>
-          {actions.map(([id, label, Icon]) => (
-            <IconButton
-              key={id}
-              label={label}
-              size="sm"
-              disabled={
-                (id === "terminal.split" || id === "terminal.kill") &&
-                !layout.tabs.length
-              }
-              onClick={() => void runCommand(id)}
-            >
-              <Icon size={14} />
-            </IconButton>
-          ))}
+          {!guestPanel &&
+            actions.map(([id, label, Icon]) => (
+              <IconButton
+                key={id}
+                label={label}
+                size="sm"
+                disabled={
+                  (id === "terminal.split" || id === "terminal.kill") &&
+                  !layout.tabs.length
+                }
+                onClick={() => void runCommand(id)}
+              >
+                <Icon size={14} />
+              </IconButton>
+            ))}
         </div>
       </div>
       {layout.tabs.map((tab) => (

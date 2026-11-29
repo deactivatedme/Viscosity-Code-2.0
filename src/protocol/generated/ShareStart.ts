@@ -3,4 +3,9 @@ import type { FundedAccount } from "./FundedAccount";
 import type { ShareMode } from "./ShareMode";
 import type { SharePermissions } from "./SharePermissions";
 
-export type ShareStart = { workspaceId: string, mode: ShareMode, relayUrl?: string, address?: string, port?: number, allowNonLoopback?: boolean, displayName: string, permissions: SharePermissions, shareNewSessions?: boolean, fundedAccounts?: Array<FundedAccount>, };
+export type ShareStart = { workspaceId: string, mode: ShareMode, relayUrl?: string, address?: string, port?: number, allowNonLoopback?: boolean, displayName: string, permissions: SharePermissions, shareNewSessions?: boolean, fundedAccounts?: Array<FundedAccount>, 
+/**
+ * Glob patterns of files guests cannot see; fixed for the life of the share. Absent:
+ * the `share.hiddenFromGuests` setting, else the built-in list. `.git` is always hidden.
+ */
+hiddenFromGuests?: Array<string>, };

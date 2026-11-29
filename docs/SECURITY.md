@@ -122,11 +122,37 @@ What is enforced, and where:
   ([dispatch and filter](../crates/vc-host/src/share/mod.rs),
   [connection loop](../crates/vc-host/src/share/serve.rs)). `host.hello` omits the data directory,
   launch path, version, and machine name.
-- **Agents.** A guest request never reaches an agent session that is not an `http-api` adapter;
-  funded API sends are not implemented, so every guest `agents.send` is refused. Tool-permission
-  answers, session creation, and cancellation are owner-only.
+- **Files hidden from guests.** Each share has a list of glob patterns, fixed while it runs (the
+  owner edits it when starting; default from the `share.hiddenFromGuests` setting: `.env` files,
+  keys and certificates, SSH and cloud credentials, `.npmrc`, `.netrc`, `secrets.*`). `.git` is
+  always hidden, at any depth, whatever the list says. A pattern without `/` matches a name at any
+  depth; matching is case-insensitive on Windows and macOS. For a guest these paths do not exist:
+  requests naming them (directly, through `..`, or through a symbolic link) fail with `not_found`,
+  and they are removed from directory listings, file lists, text search results, index queries,
+  LSP definition and reference targets and rename edits, Git status, `fs.changed` and diagnostics
+  events, collaboration, and other participants' open-file presence. In `git.diffRefs` the patch
+  of a hidden file is replaced by a marker ([filter](../crates/vc-host/src/share/hidden.rs)).
+- **Result filtering.** Every guest-allowed method's result is checked by a test that calls it in
+  scope while the owner has private sessions, terminals, other workspaces, and another guest
+  ([tests](../crates/vc-host/src/share_hidden_tests.rs)). `pty.list` and `agents.listSessions`
+  return shared items only; terminal PIDs, session vendor ids, working directories outside the
+  share, the owner's window state, language-server command paths, and Git upstreams that look like
+  URLs are removed; `share.participants` shows other guests' names, colours, and open files only.
+- **Agents.** A guest request never reaches an agent session that is not an `http-api` adapter,
+  under any permission combination; a guest's prompt for such a session is a proposal that runs
+  only when the owner sends it (`agents.resolveProposal`, owner-only). Proposals are limited to 20
+  pending per guest and 16 KiB each, and are audited. A guest sends directly only on a metered API
+  account the owner funded in this share, with `metered_direct`, while the reported spend is below
+  the budget, and only when the account reports a price for the model; usage rows record the share
+  and guest ([proposals](../crates/vc-host/src/share/proposals.rs)). Tool-permission answers,
+  session creation, cancellation, and spending-limit overrides are owner-only.
+- **Co-editing.** Shared documents live on the owner's host; guests without `edit` cannot apply
+  updates or save. Saves go through the same atomic, conflict-checked write as the editor.
 - **Audit.** Guest requests that need a permission, and refused requests, are recorded in the
   share's in-memory audit log (`share.audit`).
+- **Relay TLS.** The relay client verifies certificates against the system roots. Tests add a
+  self-signed CA through a `test-roots` feature that only test builds enable; there is no switch
+  that skips verification.
 - **Transport.** `Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s` (`snow`), keyed by the invite's 32 random
   bytes; ChaCha20-Poly1305 with implicit nonces, so tampered, truncated, replayed, or reordered
   frames fail authentication and close the channel ([channel](../crates/vc-share/src/secure.rs)).
@@ -153,6 +179,8 @@ Residual risks:
 
 - A guest with `edit` can change files that the host's tools later run: scripts, Git hooks, build
   and editor configuration, package manifests. Review changes before running them.
+- Hiding is by name. A secret in a file that no pattern matches is visible; agent transcripts in
+  shared sessions show whatever the agent read or printed, including hidden files.
 - A guest with `terminal` can type into shared terminals with the host user's privileges.
 - An invite is a bearer secret until a join is accepted. Anyone holding it can request to join;
   the owner's approval and the fingerprint comparison are the remaining safeguards.

@@ -500,3 +500,82 @@ async fn relay_share_hides_plaintext_and_resumes_within_the_window_only() {
     stop.send(()).unwrap();
     done.await.unwrap();
 }
+
+/// A wss:// relay with a certificate from a self-signed test CA. The CA is trusted only
+/// through the test-only `test-roots` hook; before that the connection is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wss_relay_with_a_test_ca_carries_a_share() {
+    let ca_key = rcgen::KeyPair::generate().unwrap();
+    let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    ca_params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "Viscosity Code test CA");
+    let ca = ca_params.self_signed(&ca_key).unwrap();
+    let issuer = rcgen::Issuer::new(ca_params, ca_key);
+    let leaf_key = rcgen::KeyPair::generate().unwrap();
+    let leaf = rcgen::CertificateParams::new(vec!["localhost".into(), "127.0.0.1".into()])
+        .unwrap()
+        .signed_by(&leaf_key, &issuer)
+        .unwrap();
+    let pem = tempfile::tempdir().unwrap();
+    let (cert_path, key_path) = (pem.path().join("cert.pem"), pem.path().join("key.pem"));
+    std::fs::write(&cert_path, leaf.pem()).unwrap();
+    std::fs::write(&key_path, leaf_key.serialize_pem()).unwrap();
+    let acceptor = viscosity_relay::tls_acceptor(&cert_path, &key_path).unwrap();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let (tap, mut tapped) = tokio::sync::mpsc::unbounded_channel();
+    let relay = tokio::spawn(viscosity_relay::serve(
+        listener,
+        viscosity_relay::Config {
+            tls: Some(Arc::new(acceptor)),
+            tap: Some(tap),
+            ..Default::default()
+        },
+        async move {
+            let _ = stopped.await;
+        },
+    ));
+    let f = fixture().await;
+    let url = format!("wss://127.0.0.1:{port}");
+    let params = json!({
+        "workspaceId": f.workspace_id, "mode": "relay", "relayUrl": url, "displayName": "Ada",
+        "permissions": SharePermissions::default(),
+    });
+    let untrusted = f
+        .host
+        .dispatch("share.start", params.clone())
+        .await
+        .unwrap_err();
+    assert_ne!(untrusted.code, ErrorCode::PermissionDenied);
+    assert!(
+        untrusted.message.to_lowercase().contains("certificate")
+            || untrusted.message.contains("relay"),
+        "{}",
+        untrusted.message
+    );
+    vc_share::wire::test_roots::trust(ca.der().clone());
+    let state = f.host.dispatch("share.start", params).await.unwrap();
+    assert_eq!(state["endpoints"][0]["url"], json!(format!("{url}/")));
+    let guest = guest_host();
+    let joined = join(&f, &guest, "Grace").await;
+    let mut ui = Client::open(&joined).await;
+    let read = ui
+        .call("fs.readFile", json!({ "path": f.shared.join("a.txt") }))
+        .await
+        .unwrap();
+    assert_eq!(read["content"], "shared\n");
+    let mut seen = Vec::new();
+    while let Ok(frame) = tapped.try_recv() {
+        seen.extend_from_slice(&frame);
+    }
+    assert!(!seen.is_empty());
+    assert!(!seen.windows(7).any(|window| window == b"shared\n"));
+    f.host.dispatch("share.stop", json!({})).await.unwrap();
+    stop.send(()).unwrap();
+    relay.await.unwrap();
+}

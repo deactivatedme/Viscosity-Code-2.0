@@ -29,6 +29,7 @@ pub(crate) fn record(
             cost_provenance,
             account_attribution,
             input_tokens_include_cache,
+            share,
             ..
         } => {
             let account = session.adapter_id.strip_prefix("api:");
@@ -53,11 +54,13 @@ pub(crate) fn record(
             let sql_token =
                 |token: Option<u64>| token.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
             db.execute("INSERT INTO usage_records(ts,workspace_id,session_id,adapter_id,account_id,model,provenance,
-                input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,cost_provenance,adapter_name,metered,input_includes_cache)
-                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+                input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,cost_provenance,adapter_name,metered,input_includes_cache,
+                share_id,guest_id)
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
                 params![ts,session.workspace_id,session.id,session.adapter_id,account,session.model,provenance(*p),
                     sql_token(*input_tokens),sql_token(*output_tokens),sql_token(*cache_read_tokens),sql_token(*cache_write_tokens),
-                    cost,cost_kind,name,metered,input_tokens_include_cache.unwrap_or(false)])?;
+                    cost,cost_kind,name,metered,input_tokens_include_cache.unwrap_or(false),
+                    share.as_ref().map(|share| share.share_id.as_str()),share.as_ref().map(|share| share.guest_id.as_str())])?;
         }
         AgentEvent::RateLimit {
             window,
@@ -328,6 +331,17 @@ impl Store {
             FROM usage_records WHERE metered=1 AND date(ts,'localtime') BETWEEN ?2 AND ?1",
             params![today.to_string(), month.to_string()],
             |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+}
+
+impl Store {
+    /// Usage rows a Codeshare guest's funded sends caused: (rows, total reported cost).
+    pub fn share_usage(&self, share_id: &str, guest_id: &str) -> Result<(u64, f64)> {
+        Ok(self.connection.query_row(
+            "SELECT count(*), coalesce(sum(cost_usd),0) FROM usage_records WHERE share_id=?1 AND guest_id=?2",
+            [share_id, guest_id],
+            |row| Ok((row.get::<_, i64>(0)?.max(0) as u64, row.get::<_, f64>(1)?)),
         )?)
     }
 }

@@ -1,0 +1,69 @@
+/* Remote participants in the editor. Colours: --vc-collab-1..4. */
+:global(.vc-collab-sel-1) {
+  background: color-mix(in srgb, var(--vc-collab-1) 28%, transparent);
+}
+:global(.vc-collab-sel-2) {
+  background: color-mix(in srgb, var(--vc-collab-2) 28%, transparent);
+}
+:global(.vc-collab-sel-3) {
+  background: color-mix(in srgb, var(--vc-collab-3) 28%, transparent);
+}
+:global(.vc-collab-sel-4) {
+  background: color-mix(in srgb, var(--vc-collab-4) 28%, transparent);
+}
+
+:global(.vc-collab-caret) {
+  position: relative;
+  display: inline-block;
+  width: 0;
+  height: 100%;
+  border-left: 2px solid var(--vc-collab-1);
+  margin-left: -1px;
+  pointer-events: none;
+}
+:global(.vc-collab-caret-2) {
+  border-left-color: var(--vc-collab-2);
+}
+:global(.vc-collab-caret-3) {
+  border-left-color: var(--vc-collab-3);
+}
+:global(.vc-collab-caret-4) {
+  border-left-color: var(--vc-collab-4);
+}
+
+:global(.vc-collab-flag) {
+  padding: 0 var(--vc-space-2);
+  border-radius: var(--vc-radius-1);
+  font: var(--vc-weight-medium) var(--vc-text-xs) / var(--vc-leading-tight)
+    var(--vc-font-ui);
+  color: var(--vc-bg-0-solid);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity var(--vc-motion-collab-flag) var(--vc-ease);
+}
+:global(.vc-collab-flag[data-faded="true"]) {
+  opacity: 0;
+}
+:global(.vc-collab-bg-1) {
+  background: var(--vc-collab-1);
+}
+:global(.vc-collab-bg-2) {
+  background: var(--vc-collab-2);
+}
+:global(.vc-collab-bg-3) {
+  background: var(--vc-collab-3);
+}
+:global(.vc-collab-bg-4) {
+  background: var(--vc-collab-4);
+}
+
+:global(.vc-collab-readonly) {
+  margin: var(--vc-space-3) var(--vc-space-6) 0 0;
+  padding: var(--vc-space-2) var(--vc-space-4);
+  border: 1px solid var(--vc-line-2);
+  border-radius: var(--vc-radius-2);
+  background: var(--vc-bg-2-solid);
+  color: var(--vc-fg-1);
+  font: var(--vc-text-sm) / var(--vc-leading-normal) var(--vc-font-ui);
+}

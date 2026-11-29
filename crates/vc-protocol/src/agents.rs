@@ -101,6 +101,18 @@ pub enum ContextItem {
     },
 }
 
+dto!(ProposedBy {
+    share_id: String,
+    guest_id: String,
+    guest_name: String,
+    host_name: String,
+    /// `true` for a funded `metered_direct` send, `false` for a proposal the owner sent.
+    direct: bool
+});
+dto!(UsageShare {
+    share_id: String,
+    guest_id: String
+});
 dto!(AgentPermissionOption {
     option_id: String,
     name: String,
@@ -144,6 +156,11 @@ pub enum AgentEvent {
     UserMessage {
         text: String,
         context: Vec<ContextItem>,
+        /// A Codeshare guest wrote this prompt (as a proposal the owner sent, or a
+        /// funded direct send).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        proposed_by: Option<ProposedBy>,
     },
     AssistantDelta {
         message_id: String,
@@ -203,6 +220,10 @@ pub enum AgentEvent {
         account_attribution: Option<UsageAttribution>,
         #[ts(type = "number | null")]
         context_window: Option<u64>,
+        /// The Codeshare share and guest whose funded send caused this usage.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        share: Option<UsageShare>,
     },
     RateLimit {
         provenance: Provenance,
@@ -352,10 +373,25 @@ dto!(AgentWorkspaceParams {
 dto!(AgentSessionId { session_id: String });
 dto!(AgentListResult { sessions: Vec<AgentSession> });
 dto!(AgentGetParams { session_id: String, #[ts(type = "number", optional)] after_seq: Option<u64>, #[ts(optional)] limit: Option<u32> });
-dto!(AgentGetResult { session: AgentSession, events: Vec<AgentEventEntry>, #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional)] options: Option<AgentSessionOptions> });
+dto!(AgentGetResult {
+    session: AgentSession, events: Vec<AgentEventEntry>, #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional)] options: Option<AgentSessionOptions>,
+    /// Codeshare guests only: how prompts reach this shared session.
+    #[serde(default, skip_serializing_if = "Option::is_none")] #[ts(optional)] sharing: Option<SharedSessionInfo>,
+});
+dto!(SharedSessionInfo {
+    adapter_name: String,
+    /// `http-api` sessions on a funded account accept direct sends within the budget.
+    adapter_kind: String,
+    host_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")] #[ts(optional)] funded: Option<super::FundedAccountState>,
+});
 dto!(AgentDeleteAllParams { #[ts(optional)] workspace_id: Option<String>, confirm: bool });
 dto!(AgentSessionsCleared { workspace_id: Option<String> });
-dto!(AgentSendParams { session_id: String, text: String, #[ts(optional)] context: Option<Vec<ContextItem>>, #[ts(optional)] override_spending_limit:Option<bool> });
+dto!(AgentSendParams {
+    session_id: String, text: String, #[ts(optional)] context: Option<Vec<ContextItem>>, #[ts(optional)] override_spending_limit:Option<bool>,
+    /// Set by the host for Codeshare guest prompts; never read from the wire.
+    #[serde(skip)] #[ts(skip)] proposed_by: Option<ProposedBy>,
+});
 dto!(AgentPermissionParams { session_id: String, request_id: String, decision: Decision, #[ts(optional)] message: Option<String>, #[ts(optional)] option_id: Option<String> });
 dto!(AgentUpdateParams {
     session_id: String, #[ts(optional)] adapter_id: Option<String>, #[ts(optional)] title: Option<String>, #[ts(optional)] model: Option<String>,

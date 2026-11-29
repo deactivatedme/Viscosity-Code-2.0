@@ -21,6 +21,8 @@ vc-store.workspace = true
 vc-checkpoints.workspace = true
 vc-ssh.workspace = true
 vc-share.workspace = true
+globset = "0.4.22"
+yrs = "0.28"
 tokio-tungstenite = "0.30"
 futures-util = "0.3"
 rand = "0.10"
@@ -48,3 +50,5 @@ nix = { version = "0.31", features = ["process", "signal"] }
 
 [dev-dependencies]
 viscosity-relay = { path = "../viscosity-relay" }
+vc-share = { workspace = true, features = ["test-roots"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }

@@ -29,6 +29,28 @@ use tokio_tungstenite::{
 };
 use vc_share::relay::{Control, MAX_GUESTS, valid_room};
 
+/// A TLS acceptor from PEM files (certificate chain and private key).
+pub fn tls_acceptor(
+    cert: &std::path::Path,
+    key: &std::path::Path,
+) -> anyhow::Result<tokio_rustls::TlsAcceptor> {
+    use anyhow::Context;
+    use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+    let chain = CertificateDer::pem_file_iter(cert)
+        .context("Cannot read the TLS certificate")?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .context("Invalid TLS certificate")?;
+    let key = PrivateKeyDer::from_pem_file(key).context("Cannot read the TLS private key")?;
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_no_client_auth()
+    .with_single_cert(chain, key)
+    .context("The TLS certificate and key do not match")?;
+    Ok(tokio_rustls::TlsAcceptor::from(Arc::new(config)))
+}
+
 #[derive(Clone)]
 pub struct Config {
     pub max_rooms: usize,
