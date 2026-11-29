@@ -1,3 +1,4 @@
+import { expectEditorFocus } from "./editor-focus";
 import { expect, test as base } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -51,10 +52,12 @@ export { Inventory, total };
 
 const test = base.extend<{
   root: string;
+  disableEditContext: boolean;
   editorFixture: { root: string; endpoint: string; token: string };
 }>({
+  disableEditContext: [false, { option: true }],
   root: async ({ editorFixture }, provide) => provide(editorFixture.root),
-  editorFixture: async ({ page }, provide, info) => {
+  editorFixture: async ({ page, disableEditContext }, provide, info) => {
     const tmp = resolve("tmp");
     const dir = await mkdtemp(join(tmp, "m2a-e2e-"));
     const root = join(dir, "workspace");
@@ -69,6 +72,11 @@ const test = base.extend<{
         join(dir, "data"),
         join(tmp, `m2a-daemon-${info.testId}.log`),
       );
+      if (disableEditContext)
+        await page.addInitScript(() => {
+          // Simulate a browser where Monaco cannot use the native API.
+          Reflect.deleteProperty(globalThis, "EditContext");
+        });
       await page.goto(
         `/#${new URLSearchParams({ host: daemon.endpoint, token: daemon.token })}`,
       );
@@ -106,9 +114,7 @@ const disk = (root: string) => readFile(join(root, "README.md"), "utf8");
 async function openReadme(page: Page) {
   await open(page, "README.md");
   await expect(editor(page)).toContainText("Editor fixture");
-  await expect(
-    page.getByRole("textbox", { name: /Text editor: .*README\.md/ }),
-  ).toBeFocused();
+  await expectEditorFocus(page, "README.md");
 }
 async function typeLine(page: Page, text: string) {
   await page.keyboard.press("Control+End");
@@ -157,6 +163,34 @@ test("opens, edits and saves a document", async ({ page, root }) => {
   await expect.poll(() => disk(root)).toContain("saved from editor");
   await expect(dirty(page)).toHaveCount(0);
 });
+
+for (const native of [true, false]) {
+  test.describe(native ? "native EditContext" : "textarea fallback", () => {
+    test.use({ disableEditContext: !native });
+    test("focuses, types and saves using the browser input path", async ({
+      page,
+      root,
+    }) => {
+      await openReadme(page);
+      const activeInputMode = () =>
+        page.evaluate(() => {
+          const focused = document.activeElement as
+            (HTMLElement & { editContext?: object }) | null;
+          if (focused?.editContext) return "native";
+          if (focused instanceof HTMLTextAreaElement && !focused.readOnly)
+            return "textarea";
+          return focused?.tagName;
+        });
+      await expect.poll(activeInputMode).toBe(native ? "native" : "textarea");
+      await typeLine(page, "saved through actual browser input");
+      await page.keyboard.press("Control+S");
+      await expect
+        .poll(() => disk(root))
+        .toContain("saved through actual browser input");
+      await expect(dirty(page)).toHaveCount(0);
+    });
+  });
+}
 
 test("reloads a clean document when disk changes", async ({ page, root }) => {
   await openReadme(page);

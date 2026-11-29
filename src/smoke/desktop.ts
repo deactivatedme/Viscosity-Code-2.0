@@ -2,7 +2,19 @@ import { invoke } from "@tauri-apps/api/core";
 import { isSettingKey, validSetting } from "../features/settings/registry";
 import { getSetting, setSetting } from "../features/settings/settingsStore";
 import { listCommands, registerCommand, runCommand } from "../shell/commands";
-import { runSmokePlan } from "./plan";
+import { editorStore, loadMonaco } from "../features/editor/documents";
+import type { EditorSession } from "../features/editor/EditorSession";
+import { gitStore } from "../features/git/GitSession";
+import type { TerminalSession } from "../features/terminal/TerminalSession";
+import { workspaceStore } from "../features/workspace/workspaceStore";
+import { HostError, type HostConnection } from "../host/connection";
+import { runSmokeStates, type Step } from "./plan";
+
+interface SmokeServices {
+  host: HostConnection;
+  editor(): EditorSession | undefined;
+  terminal(): TerminalSession | undefined;
+}
 
 function rpc<T>(method: string, params: object): Promise<T> {
   return invoke("rpc", { method, params });
@@ -20,6 +32,7 @@ async function poll<T>(
   for (;;) {
     signal.throwIfAborted();
     const value = await probe();
+    signal.throwIfAborted();
     if (value) return value;
     await new Promise((done) => setTimeout(done, 35));
   }
@@ -94,74 +107,192 @@ function type(target: HTMLElement, value: string) {
   }
 }
 
-export async function startDesktopSmoke(plan: unknown) {
+async function facts(services: SmokeServices, fixture: string) {
+  const workspace = workspaceStore.getState().workspace;
+  const session = services.editor();
+  const path =
+    workspace && session
+      ? [workspace.rootPath, fixture].join(session.pathSeparator)
+      : null;
+  const documentState = path
+    ? editorStore.getState().documents.get(path)
+    : undefined;
+  const loadState = documentState?.loadState;
+  const loadError = typeof loadState === "object" ? loadState.error : null;
+  const view = session?.activeView;
+  const surface = view?.getDomNode();
+  const lines = surface?.querySelector(".view-lines");
+  const renderedLines = lines?.querySelectorAll(".view-line");
+  const monaco = view ? await loadMonaco() : null;
+  const readOnly =
+    monaco && view ? view.getOption(monaco.editor.EditorOption.readOnly) : null;
+  const editContext =
+    monaco && view
+      ? view.getOption(monaco.editor.EditorOption.effectiveEditContext)
+      : null;
+  const terminal = services.terminal();
+  const row = visible(".xterm-rows > div");
+  const git = gitStore.getState();
+  const fixtureRead = path
+    ? await services.host.call("fs.readFile", { path }).then(
+        () => ({ ok: true }),
+        (error: unknown) => ({ ok: false, code: HostError.from(error).code }),
+      )
+    : null;
+  return {
+    files: {
+      root: workspace?.rootPath ?? null,
+      explorerRows: document.querySelectorAll(
+        '[aria-labelledby="explorer-heading"] [role="treeitem"]',
+      ).length,
+      fixtureRead,
+    },
+    editor: {
+      loadState: loadError ? "error" : (loadState ?? "not_open"),
+      modelReadOnly: view?.getModel() ? readOnly : null,
+      readOnlyReason:
+        loadError?.message ?? (readOnly ? "Read-only editor option" : null),
+      loadErrorCode: loadError?.code ?? null,
+      readOnly,
+      editContext,
+      fontPx: lines ? parseFloat(getComputedStyle(lines).fontSize) : null,
+      renderedLines: renderedLines?.length ?? 0,
+      firstLine: renderedLines?.[0]?.textContent ?? null,
+    },
+    terminal: {
+      program: terminal?.activeProgram ?? null,
+      spawnError: terminal?.lastSpawnError
+        ? {
+            code: terminal.lastSpawnError.code,
+            message: terminal.lastSpawnError.message,
+          }
+        : null,
+      rowHeight: row?.getBoundingClientRect().height ?? null,
+      ...terminal?.activeView?.bufferSummary(),
+    },
+    sourceControl: {
+      detected: git.info?.isRepo ?? null,
+      error: git.error ?? null,
+    },
+  };
+}
+
+async function perform(
+  { action, value, selector }: Step,
+  signal: AbortSignal,
+  services: SmokeServices,
+) {
+  if (action === "setSetting") return updateSetting(value, signal);
+  if (typeof value !== "string" || !value)
+    throw new Error(`Expected a nonempty string for ${action}`);
+  switch (action) {
+    case "command":
+      return command(value, signal);
+    case "click":
+      (await poll(() => visible(value), signal)).click();
+      return;
+    case "clickIfVisible":
+      visible(value)?.click();
+      return;
+    case "openFile":
+      (
+        await poll(
+          () =>
+            visible(`[role="treeitem"]:has([title="${CSS.escape(value)}"])`),
+          signal,
+        )
+      ).click();
+      return;
+    case "typeInEditor": {
+      const view = await poll(() => services.editor()?.activeView, signal);
+      const monaco = await loadMonaco();
+      signal.throwIfAborted();
+      if (view.getOption(monaco.editor.EditorOption.readOnly))
+        throw new Error("Monaco editor is read-only");
+      view.focus();
+      view.trigger("smoke", "type", { text: value });
+      return;
+    }
+    case "typeInTerminal": {
+      const view = await poll(() => {
+        const terminal = services.terminal();
+        if (terminal?.lastSpawnError) throw terminal.lastSpawnError;
+        return terminal?.activeView;
+      }, signal);
+      view.focus();
+      view.input(value);
+      return;
+    }
+    case "typeInChat": {
+      const target = await poll(
+        () =>
+          visible<HTMLTextAreaElement>(
+            'textarea[placeholder="How can I help you today?"]',
+          ),
+        signal,
+      );
+      if (target.disabled || target.readOnly)
+        throw new Error("Chat composer is disabled or read-only");
+      type(target, value);
+      return;
+    }
+    case "waitForSelector":
+      await poll(() => visible(value), signal);
+      return;
+    case "waitForText":
+      await poll(
+        () =>
+          selector
+            ? matching(selector).some((node) =>
+                node.innerText.replaceAll("\u00a0", " ").includes(value),
+              )
+            : document.body.innerText.replaceAll("\u00a0", " ").includes(value),
+        signal,
+      );
+      return;
+  }
+}
+
+export async function startDesktopSmoke(
+  plan: unknown,
+  services: SmokeServices,
+) {
   try {
-    await runSmokePlan(plan, async ({ action, value, selector }, signal) => {
-      if (action === "setSetting") return updateSetting(value, signal);
-      if (typeof value !== "string" || !value)
-        throw new Error(`Expected a nonempty string for ${action}`);
-      switch (action) {
-        case "command":
-          return command(value, signal);
-        case "click":
-          (await poll(() => visible(value), signal)).click();
-          return;
-        case "clickIfVisible":
-          visible(value)?.click();
-          return;
-        case "openFile":
-          (
-            await poll(
-              () =>
-                visible(
-                  `[role="treeitem"]:has([title="${CSS.escape(value)}"])`,
-                ),
-              signal,
-            )
-          ).click();
-          return;
-        case "typeInEditor":
-        case "typeInTerminal":
-        case "typeInChat": {
-          const input = {
-            typeInEditor: ".monaco-editor textarea",
-            typeInTerminal: ".xterm-helper-textarea",
-            typeInChat: 'textarea[placeholder="How can I help you today?"]',
-          }[action];
-          const target = await poll(
-            () => visible<HTMLTextAreaElement>(input),
-            signal,
-          );
-          if (target.disabled || target.readOnly)
-            throw new Error("Smoke input is disabled or read-only");
-          type(target, value);
-          return;
-        }
-        case "waitForSelector":
-          await poll(() => visible(value), signal);
-          return;
-        case "waitForText":
-          await poll(
-            () =>
-              selector
-                ? matching(selector).some((node) =>
-                    node.innerText.replaceAll("\u00a0", " ").includes(value),
-                  )
-                : document.body.innerText
-                    .replaceAll("\u00a0", " ")
-                    .includes(value),
-            signal,
-          );
-          return;
-        case "mark":
-          await document.fonts.ready;
-          await rpc("host.smokeMark", { mark: value, diagnostics: snapshot() });
-          await poll(
-            () => rpc<boolean>("host.smokeDone", { mark: value }),
-            signal,
-          );
-      }
-    });
+    if (
+      !plan ||
+      typeof plan !== "object" ||
+      !("states" in plan) ||
+      !("fixtureFile" in plan) ||
+      typeof plan.fixtureFile !== "string"
+    )
+      throw new Error("Expected a smoke plan with states and a fixture file");
+    const fixture = plan.fixtureFile;
+    const done = (mark: string) =>
+      poll(
+        () => rpc<boolean>("host.smokeDone", { mark }),
+        AbortSignal.timeout(90_000),
+      );
+    if ("nativeReady" in plan && plan.nativeReady === true)
+      await done("native-window");
+    const results = await runSmokeStates(
+      plan.states,
+      (step, signal) => perform(step, signal, services),
+      async (mark, failures) => {
+        await document.fonts.ready;
+        // Let the webview present the state before the native capture reads its pixels.
+        await new Promise<void>((ready) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => ready())),
+        );
+        const diagnostics = {
+          ...snapshot(),
+          ...(await facts(services, fixture)),
+          failures,
+        };
+        await rpc("host.smokeMark", { mark, diagnostics });
+        await done(mark);
+      },
+    );
+    await rpc("host.smokeComplete", { results });
   } catch (error) {
     console.error(error);
     await rpc("host.smokeFailure", { message: String(error) });

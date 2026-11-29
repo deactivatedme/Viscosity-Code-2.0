@@ -1,4 +1,4 @@
-import { markDrop, markStroke } from "../../design/AppMark";
+import { markPaths, markStrokeWidth } from "../../design/AppMark";
 import { useAction } from "../../shell/useAction";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../design/primitives/controls";
@@ -55,13 +55,17 @@ function draw(canvas: HTMLCanvasElement, data: Data) {
   ctx.save();
   ctx.translate(78, 60);
   ctx.scale(0.16, 0.16);
-  ctx.translate(-100, -84);
+  ctx.translate(-92, -108);
   ctx.strokeStyle = colors.accent;
-  ctx.lineWidth = 70;
-  ctx.lineCap = "round";
+  ctx.fillStyle = colors.accent;
+  ctx.lineWidth = markStrokeWidth;
   ctx.lineJoin = "round";
-  ctx.stroke(new Path2D(markStroke));
-  ctx.fill(new Path2D(markDrop));
+  for (const { d, opacity } of markPaths) {
+    const path = new Path2D(d);
+    ctx.globalAlpha = opacity;
+    ctx.fill(path);
+    ctx.stroke(path);
+  }
   ctx.restore();
   line("Viscosity Code", 146, 112, "600 54px system-ui", colors["fg-0"]);
   if (card.first && card.today)

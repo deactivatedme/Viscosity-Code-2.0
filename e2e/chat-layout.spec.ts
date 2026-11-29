@@ -85,7 +85,17 @@ base(
       await expect(
         chat(page).getByRole("heading", { name: "Haiii~ good afternoon ♡" }),
       ).toBeVisible();
+      const brand = page
+        .getByText("Viscosity Code", { exact: true })
+        .locator("..")
+        .locator(':scope > svg[viewBox="92 108 328 304"]');
+      await expect(brand).toHaveCSS("color", "rgb(255, 79, 154)");
+      await expect(chat(page).locator('img[src="/logo.svg"]')).toHaveAttribute(
+        "width",
+        "44",
+      );
       await screenshot(page, "clay-femboy-chat.png");
+      await screenshot(page, "logo-femboy.png");
     } finally {
       await cleanupFixture(temp, [
         { label: "close page", run: () => page.close() },

@@ -78,8 +78,12 @@ VC_SMOKE_ARTIFACTS=tmp/ci-desktop xvfb-run -a -s '-screen 0 1280x800x24' \
 Windows CI invokes the same scenario with native window capture. The test-only
 `VISCOSITY_UI_SMOKE` environment variable points to its JSON plan. A debug
 desktop build reads that file at startup and exposes it in the hello response.
-Each mark writes a diagnostic `.ready` file beside the plan and pauses until the
-capture harness writes its corresponding `.done` file. Release builds ignore
+Each state captures a diagnostic `.ready` file before interaction and pauses
+until the harness writes its corresponding `.done` file. Editor, terminal and
+chat interactions also produce an `-after` capture. A failed state is recorded
+in the diagnostics and the plan continues. The harness returns a failure after
+collecting the remaining states. Set `VC_SMOKE_INJECT_FAILURE=1` to exercise
+this behaviour with an intentional editor-state timeout. Release builds ignore
 this switch. The test runner uses a fresh host data directory and the launcher
 supports the Windows fixture agent through an npm-format command shim.
 

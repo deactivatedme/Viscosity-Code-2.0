@@ -1,3 +1,4 @@
+import { expectEditorFocus } from "./editor-focus";
 import { writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -58,9 +59,7 @@ test("reports TypeScript diagnostics, jumps to a definition and renames across f
     "aria-selected",
     "true",
   );
-  await expect(
-    page.getByRole("textbox", { name: /Text editor: .*library\.ts/ }),
-  ).toBeFocused();
+  await expectEditorFocus(page, "library.ts");
   await page.keyboard.press("F2");
   const prompt = page.getByRole("dialog", { name: "New symbol name" });
   await prompt.getByRole("textbox", { name: "New name" }).fill("harvest");

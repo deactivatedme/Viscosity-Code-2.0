@@ -295,6 +295,25 @@ export function AppShell({
   const workbenchWidth =
     dragWidth ?? workbenchPixels(preferredWorkbenchWidth, viewport);
   const sessionRef = useRef<EditorSession | undefined>(undefined);
+  const smokeStarted = useRef(false);
+  useEffect(() => {
+    if (
+      host.kind !== "tauri" ||
+      !("smokePlan" in hello) ||
+      smokeStarted.current
+    )
+      return;
+    smokeStarted.current = true;
+    void import("../smoke/desktop")
+      .then(({ startDesktopSmoke }) =>
+        startDesktopSmoke(hello.smokePlan, {
+          host,
+          editor: () => sessionRef.current,
+          terminal: () => terminalRef.current,
+        }),
+      )
+      .catch(console.error);
+  }, [hello, host]);
   useLayoutEffect(() => {
     if (!workspace) {
       setSession(undefined);

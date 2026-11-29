@@ -4,6 +4,7 @@ import { lspStore } from "../lsp/store";
 import { pick } from "../../design/primitives/QuickPick";
 import { HostError } from "../../host/connection";
 import type { HostConnection } from "../../host/connection";
+import type { PtySpawnParams } from "../../protocol/generated/PtySpawnParams";
 import type { PtyData } from "../../protocol/generated/PtyData";
 import type { PtyExit } from "../../protocol/generated/PtyExit";
 import type { PtyInfo } from "../../protocol/generated/PtyInfo";
@@ -41,6 +42,8 @@ import { terminalStore } from "./terminalStore";
 interface PaneView {
   focus(): void;
   write(data: string | Uint8Array): void;
+  input(data: string): void;
+  bufferSummary(): { rows: number; cols: number; firstLines: string[] };
   clear(): void;
   copy(): Promise<void>;
   paste(): Promise<void>;
@@ -57,6 +60,7 @@ export class TerminalSession {
   private alive = true;
   private initializing: Promise<void>;
   private launchInProgress = false;
+  lastSpawnError: HostError | null = null;
   private sessions = new Map<string, PtyInfo>();
   private exitEvents = new Map<string, PtyExit>();
   private streams = new Map<string, Stream>();
@@ -269,10 +273,20 @@ export class TerminalSession {
     if (shell) await this.spawn(shell);
   }
 
+  private async requestSpawn(params: PtySpawnParams) {
+    this.lastSpawnError = null;
+    try {
+      return await this.host.call("pty.spawn", params);
+    } catch (error) {
+      this.lastSpawnError = HostError.from(error);
+      throw error;
+    }
+  }
+
   async spawnProgram(program: string, args: string[], name: string) {
     await this.initializing;
     if (!this.alive) return;
-    const info = await this.host.call("pty.spawn", {
+    const info = await this.requestSpawn({
       program,
       args,
       name,
@@ -304,7 +318,7 @@ export class TerminalSession {
         (source
           ? shells.find(({ path }) => path === source.program)
           : shells.find(({ id }) => id === settings));
-      const info = await this.host.call("pty.spawn", {
+      const info = await this.requestSpawn({
         ...(chosen
           ? { shellId: chosen.id }
           : source
@@ -512,6 +526,11 @@ export class TerminalSession {
       if (this.sessions.get(id) === requested) this.sessions.set(id, previous);
       if (this.alive && !this.closing.has(id)) showError(error);
     }
+  }
+
+  get activeProgram() {
+    const id = this.paneId;
+    return id ? this.sessions.get(id)?.program : undefined;
   }
 
   get activeView() {

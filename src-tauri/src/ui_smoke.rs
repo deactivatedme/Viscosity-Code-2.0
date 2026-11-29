@@ -29,8 +29,12 @@ impl UiSmoke {
     }
 
     pub(crate) fn invoke(&self, method: &str, params: &Value) -> Result<Value, RpcError> {
-        if method == "host.smokeFailure" {
-            self.write("plan-error.json", params)?;
+        if let Some(file) = match method {
+            "host.smokeFailure" => Some("plan-error.json"),
+            "host.smokeComplete" => Some("plan-result.json"),
+            _ => None,
+        } {
+            self.write(file, params)?;
             return Ok(Value::Null);
         }
         let mark = params["mark"]

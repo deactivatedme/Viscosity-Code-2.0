@@ -1,3 +1,4 @@
+import { expectEditorFocus } from "./editor-focus";
 import { expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -31,9 +32,7 @@ test("creates a nested file and renames its dirty model without losing undo", as
   const next = join(workspace, "a/b/renamed.ts");
   await expect.poll(() => exists(old)).toBe(true);
   await expect(page.getByRole("tab", { name: "new.ts" })).toBeVisible();
-  await expect(
-    page.getByRole("textbox", { name: /Text editor: .*new\.ts$/ }),
-  ).toBeFocused();
+  await expectEditorFocus(page, "new.ts");
   await page.keyboard.insertText("const unsaved = 42;");
   await expect(page.locator("[data-dirty]")).toHaveCount(1);
   await row(page, "new.ts").focus();
@@ -53,9 +52,7 @@ test("creates a nested file and renames its dirty model without losing undo", as
   await expect(editor(page)).toContainText("unsaved");
   await expect(page.locator("[data-dirty]")).toHaveCount(1);
   await page.getByRole("tab", { name: "renamed.ts" }).click();
-  await expect(
-    page.getByRole("textbox", { name: /Text editor: .*renamed\.ts$/ }),
-  ).toBeFocused();
+  await expectEditorFocus(page, "renamed.ts");
   const complete = await editor(page).textContent();
   await page.keyboard.press("Control+Z");
   await expect.poll(() => editor(page).textContent()).not.toBe(complete);

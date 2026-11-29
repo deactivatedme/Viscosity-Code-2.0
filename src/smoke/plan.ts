@@ -9,11 +9,19 @@ const actions = [
   "waitForSelector",
   "waitForText",
   "setSetting",
-  "mark",
 ] as const;
 
 export type Action = (typeof actions)[number];
 export type Step = { action: Action; value: unknown; selector?: string };
+
+class SmokeStepError extends Error {
+  constructor(
+    public readonly step: string,
+    cause: unknown,
+  ) {
+    super(`Smoke step ${step}: ${String(cause)}`, { cause });
+  }
+}
 
 export async function runSmokePlan(
   plan: unknown,
@@ -52,12 +60,64 @@ export async function runSmokePlan(
         }),
       ]);
     } catch (error) {
-      throw new Error(`Smoke step ${index + 1} (${action}): ${String(error)}`, {
-        cause: error,
-      });
+      throw new SmokeStepError(`${index + 1} (${action})`, error);
     } finally {
       clearTimeout(timer);
       controller.abort();
     }
   }
+}
+
+export type SmokeFailure = { step: string; error: string };
+type SmokeState = { name: string; before: unknown; after?: unknown };
+
+export async function runSmokeStates(
+  states: unknown,
+  perform: Parameters<typeof runSmokePlan>[1],
+  capture: (name: string, failures: SmokeFailure[]) => Promise<void>,
+) {
+  if (!Array.isArray(states) || !states.length)
+    throw new Error("Expected a nonempty list of smoke states");
+  const names = new Set<string>();
+  for (const state of states as SmokeState[]) {
+    if (
+      !state ||
+      typeof state.name !== "string" ||
+      !/^[a-z0-9-]{1,58}$/.test(state.name)
+    )
+      throw new Error("Invalid smoke state name");
+    for (const name of [
+      state.name,
+      ...(state.after ? [`${state.name}-after`] : []),
+    ]) {
+      if (names.has(name)) throw new Error(`Duplicate smoke mark: ${name}`);
+      names.add(name);
+    }
+  }
+  const results = [];
+  for (const { name, before, after } of states as SmokeState[]) {
+    const failures: SmokeFailure[] = [];
+    const record = async (step: string, run: () => Promise<void>) => {
+      try {
+        await run();
+      } catch (error) {
+        failures.push({
+          step:
+            error instanceof SmokeStepError ? `${step} ${error.step}` : step,
+          error: String(error),
+        });
+      }
+    };
+    await record("before", () => runSmokePlan(before, perform));
+    await record(name, () => capture(name, [...failures]));
+    if (after) {
+      if (!failures.length)
+        await record("after", () => runSmokePlan(after, perform));
+      await record(`${name}-after`, () =>
+        capture(`${name}-after`, [...failures]),
+      );
+    }
+    results.push({ name, failures });
+  }
+  return results;
 }

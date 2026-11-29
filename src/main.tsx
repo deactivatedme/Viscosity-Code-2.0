@@ -63,7 +63,7 @@ function blocking(title: string, detail?: ReactNode) {
   root.render(
     <>
       <main className={styles.blocking}>
-        <AppMark size={44} tile />
+        <AppMark size={44} />
         <h1>{title}</h1>
         {detail && <p>{detail}</p>}
       </main>
@@ -281,10 +281,6 @@ async function start() {
         : undefined,
     };
     render({ host, hello, key: ++sequence });
-    if (host.kind === "tauri" && "smokePlan" in hello) {
-      const { startDesktopSmoke } = await import("./smoke/desktop");
-      void startDesktopSmoke(hello.smokePlan).catch(console.error);
-    }
   } catch (error) {
     host?.close();
     showError(error);

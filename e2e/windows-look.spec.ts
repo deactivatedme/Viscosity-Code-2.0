@@ -48,7 +48,7 @@ for (const { name, width, height, scale, dark } of cases) {
       await page.evaluate(() => document.fonts.ready.then(() => true));
       if (name === "logo-sidebar")
         await page
-          .getByRole("navigation", { name: "Views" })
+          .getByText("Viscosity Code", { exact: true })
           .locator("..")
           .screenshot({ path: `tmp/shots/${name}.png` });
       else await page.screenshot({ path: `tmp/shots/${name}.png` });

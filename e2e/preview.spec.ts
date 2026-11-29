@@ -1,3 +1,4 @@
+import { expectEditorFocus } from "./editor-focus";
 import { expect } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -47,9 +48,7 @@ test("Markdown preview renders GFM, follows safe links, and updates live", async
   expect(workspace).toBeTruthy();
   await page.getByRole("treeitem", { name: "docs", exact: true }).click();
   await page.getByRole("treeitem", { name: "README.md", exact: true }).click();
-  await expect(
-    page.getByRole("textbox", { name: /Text editor: .*README.md$/ }),
-  ).toBeFocused();
+  await expectEditorFocus(page, "README.md");
   await page.keyboard.press("Control+Alt+V");
   const preview = page.getByRole("article", { name: "Markdown preview" });
   await expect(

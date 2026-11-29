@@ -207,7 +207,7 @@ export function MonacoPane({
 
   return (
     <>
-      <div className={styles.surface} ref={node} />
+      <div className={styles.surface} data-editor-path={path} ref={node} />
       {rename && (
         <RenamePrompt request={rename} close={() => setRename(undefined)} />
       )}

@@ -91,6 +91,18 @@ export function TerminalPane({
     const unbind = session.bind(id, {
       focus: () => term.focus(),
       write: (data) => term.write(data),
+      input: (data) => term.input(data, true),
+      bufferSummary: () => ({
+        rows: term.rows,
+        cols: term.cols,
+        firstLines: Array.from(
+          { length: Math.min(3, term.rows) },
+          (_, index) =>
+            term.buffer.active
+              .getLine(term.buffer.active.viewportY + index)
+              ?.translateToString(true) ?? "",
+        ),
+      }),
       clear: () => term.clear(),
       copy,
       paste,

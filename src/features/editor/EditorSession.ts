@@ -462,6 +462,10 @@ export class EditorSession extends EditorDisk {
     return this.format().catch(showError);
   }
 
+  get activeView() {
+    return this.views.get(this.layout.activeGroupId);
+  }
+
   bindView(group: string, path: string, view: View) {
     this.views.set(group, view);
     const saved = this.viewStates.get(group)?.get(path);

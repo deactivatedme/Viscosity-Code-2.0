@@ -63,7 +63,7 @@ fn rpc(invoke: Invoke) -> bool {
     if let Some(smoke) = &smoke
         && matches!(
             method,
-            "host.smokeMark" | "host.smokeDone" | "host.smokeFailure"
+            "host.smokeMark" | "host.smokeDone" | "host.smokeFailure" | "host.smokeComplete"
         )
     {
         match smoke.invoke(method, params) {
