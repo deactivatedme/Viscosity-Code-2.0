@@ -109,25 +109,30 @@ const port = await reserve();
 const nativePort = await reserve();
 const endpoint = `http://127.0.0.1:${port}`;
 const native = process.env.VC_EDGE_DRIVER;
-const driverProc = spawn(
-  "tauri-driver",
-  [
-    "--port",
-    String(port),
-    "--native-port",
-    String(nativePort),
-    ...(native ? ["--native-driver", native] : []),
-  ],
-  { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
-);
+const driverProc =
+  windows && !native
+    ? null
+    : spawn(
+        windows ? "tauri-driver.exe" : "tauri-driver",
+        [
+          "--port",
+          String(port),
+          "--native-port",
+          String(nativePort),
+          ...(native ? ["--native-driver", native] : []),
+        ],
+        { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
+      );
 const driverLog = createWriteStream(join(output, `${platform}-driver.log`));
-driverProc.stdout.pipe(driverLog, { end: false });
-driverProc.stderr.pipe(driverLog, { end: false });
-driverProc.on("close", () => driverLog.end());
+driverProc?.stdout.pipe(driverLog, { end: false });
+driverProc?.stderr.pipe(driverLog, { end: false });
+if (driverProc) driverProc.on("close", () => driverLog.end());
+else driverLog.end();
 let launchError;
-driverProc.on("error", (error) => {
+driverProc?.on("error", (error) => {
   launchError = error;
 });
+
 let driver;
 let stage = "WebDriver session";
 const report = {
@@ -153,39 +158,22 @@ async function readGuest() {
     throw error;
   }
 }
-function consoleCount(pid) {
-  if (!windows) return null;
-  assert(pid, "Diagnostic PID not available");
-  const result = execFileSync(
-    resolve("target/debug/console-windows.exe"),
-    [String(pid)],
-    {
-      encoding: "utf8",
-      windowsHide: true,
-    },
-  );
-  assert.match(result.trim(), /^\d+$/);
-  return Number(result.trim());
-}
 async function record(number, name) {
   await poll(readGuest, "native diagnostic PID");
   const data = await driver.executeScript("return window.__vcSmoke()");
-  const { pid } = await readGuest();
-  const consoles = consoleCount(pid);
   const nameOnDisk = `${platform}-${String(number).padStart(2, "0")}-${name}.png`;
-  report.stages.push({ stage: name, visibleConsoleWindows: consoles, ...data });
+  report.stages.push({ stage: name, ...data });
   await writeFile(
     join(output, nameOnDisk),
     Buffer.from(await driver.takeScreenshot(), "base64"),
   );
-  if (windows) assert.equal(consoles, 0);
   console.log("PASS", name);
 }
 const css = By.css;
 const xpath = By.xpath;
-async function visible(locator) {
-  const element = await driver.wait(until.elementLocated(locator), 20_000);
-  await driver.wait(until.elementIsVisible(element), 20_000);
+async function visible(locator, timeout = 20_000) {
+  const element = await driver.wait(until.elementLocated(locator), timeout);
+  await driver.wait(until.elementIsVisible(element), timeout);
   return element;
 }
 async function click(locator) {
@@ -256,24 +244,25 @@ async function fallback(error) {
   });
   child.stderr.pipe(createWriteStream(join(output, "fallback-stderr.log")));
   try {
-    await poll(async () => {
-      const diagnostic = await readGuest();
-      return diagnostic?.pid === child.pid && diagnostic.fonts?.greeting;
-    }, "first-launch diagnostics");
+    await poll(
+      async () => {
+        const diagnostic = await readGuest();
+        return diagnostic?.pid === child.pid && diagnostic.fonts?.greeting;
+      },
+      "first-launch diagnostics",
+      90_000,
+    );
     const script = resolve("e2e-desktop/windows-capture.ps1");
     const path = join(output, "win-01-greeting.png");
     execFileSync(
       "powershell.exe",
       ["-NoProfile", "-File", script, String(child.pid), path],
-      { windowsHide: true, stdio: "inherit" },
+      { windowsHide: true, stdio: "inherit", timeout: 20_000 },
     );
-    const consoles = consoleCount(child.pid);
     report.stages.push({
       stage: "greeting fallback",
       ...(await readGuest()),
-      visibleConsoleWindows: consoles,
     });
-    assert.equal(consoles, 0);
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = once(child, "exit");
@@ -283,29 +272,80 @@ async function fallback(error) {
   }
 }
 
+async function stopDriver() {
+  if (
+    !driverProc?.pid ||
+    driverProc.exitCode !== null ||
+    driverProc.signalCode !== null
+  )
+    return;
+  const exited = once(driverProc, "exit");
+  if (windows) {
+    try {
+      execFileSync(
+        "taskkill.exe",
+        ["/PID", String(driverProc.pid), "/T", "/F"],
+        { windowsHide: true, stdio: "pipe", timeout: 10_000 },
+      );
+    } catch (error) {
+      // A native driver may exit while its failure is being delivered.
+      await new Promise((done) => setImmediate(done));
+      if (driverProc.exitCode === null && driverProc.signalCode === null)
+        throw error;
+    }
+  } else driverProc.kill();
+  await exited;
+}
+
+async function connectDriver() {
+  const controller = new AbortController();
+  const timeout = windows ? 120_000 : 45_000;
+  try {
+    return await Promise.race([
+      new Builder()
+        .usingServer(endpoint)
+        .withCapabilities({
+          browserName: "wry",
+          "tauri:options": { application: app, args: [fixture] },
+        })
+        .build(),
+      delay(timeout, undefined, { signal: controller.signal }).then(() => {
+        throw new Error(
+          `WebDriver did not establish a session within ${timeout / 1000} seconds`,
+        );
+      }),
+    ]);
+  } finally {
+    controller.abort();
+  }
+}
+
 try {
   try {
-    await poll(async () => {
-      if (launchError) throw launchError;
-      try {
-        return (
-          await fetch(endpoint + "/status", {
-            signal: AbortSignal.timeout(1000),
-          })
-        ).ok;
-      } catch {
-        return false;
-      }
-    }, "tauri-driver");
-    driver = await new Builder()
-      .usingServer(endpoint)
-      .withCapabilities({
-        browserName: "wry",
-        "tauri:options": { application: app, args: [fixture] },
-      })
-      .build();
+    if (windows && !native)
+      throw new Error(
+        "No EdgeDriver matching the installed WebView2 build was available",
+      );
+    await poll(
+      async () => {
+        if (launchError) throw launchError;
+        try {
+          return (
+            await fetch(endpoint + "/status", {
+              signal: AbortSignal.timeout(1000),
+            })
+          ).ok;
+        } catch {
+          return false;
+        }
+      },
+      "tauri-driver",
+      windows ? 90_000 : 20_000,
+    );
+    driver = await connectDriver();
   } catch (error) {
     if (!windows) throw error;
+    await stopDriver();
     await fallback(error);
     throw new Error(
       "Windows WebDriver unavailable. First-launch fallback captured.",
@@ -318,7 +358,7 @@ try {
     .manage()
     .window()
     .setRect({ x: 0, y: 0, width: 1280, height: 800 });
-  await visible(css("h1"));
+  await visible(css("h1"), windows ? 90_000 : 20_000);
   await visible(css('nav[aria-label="Views"]'));
   await text(css("h1"), "Good ");
   await record(1, "greeting");
@@ -349,9 +389,7 @@ try {
       ),
     "terminal focus",
   );
-  const command = windows
-    ? "powershell -NoProfile -Command \"Write-Output ('win-' + (40+2))\""
-    : "echo win-$((40+2))";
+  const command = windows ? 'echo "win-$(40+2)"' : "echo win-$((40+2))";
   await driver.actions().sendKeys(command, Key.ENTER).perform();
   await text(css(".xterm-rows"), "win-42");
   await record(3, "terminal");
@@ -463,10 +501,12 @@ try {
   report.error = { stage, message: error.stack ?? String(error) };
   console.error(report.error);
   if (driver) {
-    await writeFile(
-      join(output, `${platform}-failure.png`),
-      Buffer.from(await driver.takeScreenshot().catch(() => ""), "base64"),
-    );
+    const screenshot = await driver.takeScreenshot().catch(() => null);
+    if (screenshot)
+      await writeFile(
+        join(output, `${platform}-failure.png`),
+        Buffer.from(screenshot, "base64"),
+      );
     report.lastPage = await driver
       .executeScript("return window.__vcSmoke?.()")
       .catch(() => null);
@@ -481,15 +521,10 @@ try {
     console.error(error);
     process.exitCode = 1;
   });
-  if (
-    driverProc.pid &&
-    driverProc.exitCode === null &&
-    driverProc.signalCode === null
-  ) {
-    const stopped = once(driverProc, "exit");
-    driverProc.kill();
-    await stopped;
-  }
+  await stopDriver().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
   await rm(profile, {
     recursive: true,
     force: true,

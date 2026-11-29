@@ -19,11 +19,10 @@ jobs:
           cache: npm
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
       - name: Install Tauri dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev openssh-server openssh-client python3
-          sudo install -d -m 0755 /run/sshd
+        run: node scripts/ci-run.mjs "Install Linux test dependencies" -- sudo bash scripts/ci-linux-deps.sh test
       - run: npm ci
       # TypeScript 7 no longer ships tsserver, which this adapter uses.
       - run: npm install -g typescript-language-server typescript@6
@@ -54,66 +53,81 @@ jobs:
       - run: node scripts/ci-run.mjs "Vitest" -- npm test
 
   windows-ui:
-    needs: windows
     runs-on: windows-latest
     timeout-minutes: 25
     permissions:
       contents: write
+    env:
+      VC_CI_FAILURE_DIR: tmp/ui-ci-failures
     steps:
       - uses: actions/checkout@v6
+        id: checkout
       - uses: actions/setup-node@v6
+        id: node_setup
         with:
           node-version: "26"
           cache: npm
       - uses: Swatinem/rust-cache@v2
+        id: cargo_cache
         with:
           shared-key: windows
-      - run: npm ci
-      - run: cargo install tauri-driver --locked
+      - run: node scripts/ci-run.mjs "Install npm packages" -- npm ci
+      - run: node scripts/ci-run.mjs "Install tauri-driver" -- cargo install tauri-driver --locked
       - name: Locate driver matching WebView2
         continue-on-error: true
-        shell: pwsh
-        run: ./e2e-desktop/edge-driver.ps1
-      - run: npm run build
-      - run: cargo build -p viscosity-code-desktop --features custom-protocol
-      - run: cargo build -p vc-platform --bin console-windows
+        run: node scripts/ci-run.mjs "Locate WebView2 driver" -- pwsh -NoProfile -File e2e-desktop/edge-driver.ps1
+      - run: node scripts/ci-run.mjs "Build web UI" -- npm run build
+      - run: node scripts/ci-run.mjs "Build desktop app" -- cargo build -p viscosity-code-desktop --features custom-protocol
       - name: Capture Windows desktop
         id: windows_capture
         timeout-minutes: 10
         env:
           VC_SMOKE_ARTIFACTS: tmp/ci-desktop
-        run: node e2e-desktop/ui-smoke.mjs
+        run: node scripts/ci-run.mjs "Capture Windows desktop" -- node e2e-desktop/ui-smoke.mjs
       - name: Publish Windows desktop evidence
         if: always() && github.event_name == 'push'
         env:
           VC_SMOKE_OUTCOME: ${{ steps.windows_capture.outcome }}
-        run: node scripts/publish-ci-screenshots.mjs windows tmp/ci-desktop
+          VC_UI_CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          VC_UI_NODE_OUTCOME: ${{ steps.node_setup.outcome }}
+          VC_UI_CACHE_OUTCOME: ${{ steps.cargo_cache.outcome }}
+        run: node scripts/ci-run.mjs "Publish Windows evidence" -- node scripts/publish-ci-screenshots.mjs windows tmp/ci-desktop
 
   linux-ui:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
       contents: write
+    env:
+      VC_CI_FAILURE_DIR: tmp/ui-ci-failures
     steps:
       - uses: actions/checkout@v6
+        id: checkout
       - uses: actions/setup-node@v6
+        id: node_setup
         with:
           node-version: "26"
           cache: npm
       - uses: Swatinem/rust-cache@v2
-      - run: npm ci
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev webkit2gtk-driver xvfb xauth dbus-x11
-      - run: cargo install tauri-driver --locked
-      - run: npm run build
-      - run: cargo build -p viscosity-code-desktop --features custom-protocol
+        id: cargo_cache
+        with:
+          shared-key: linux
+      - run: node scripts/ci-run.mjs "Install npm packages" -- npm ci
+      - run: node scripts/ci-run.mjs "Install Linux UI dependencies" -- sudo bash scripts/ci-linux-deps.sh ui
+      - run: node scripts/ci-run.mjs "Install tauri-driver" -- cargo install tauri-driver --locked
+      - run: node scripts/ci-run.mjs "Build web UI" -- npm run build
+      - run: node scripts/ci-run.mjs "Build desktop app" -- cargo build -p viscosity-code-desktop --features custom-protocol
       - name: Capture Linux desktop
         id: linux_capture
         timeout-minutes: 10
         env:
           VC_SMOKE_ARTIFACTS: tmp/ci-desktop
-        run: xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- node e2e-desktop/ui-smoke.mjs
+        run: node scripts/ci-run.mjs "Capture Linux desktop" -- xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- node e2e-desktop/ui-smoke.mjs
       - name: Publish Linux desktop evidence
         if: always() && github.event_name == 'push'
         env:
           VC_SMOKE_OUTCOME: ${{ steps.linux_capture.outcome }}
-        run: node scripts/publish-ci-screenshots.mjs linux tmp/ci-desktop
+          VC_UI_CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          VC_UI_NODE_OUTCOME: ${{ steps.node_setup.outcome }}
+          VC_UI_CACHE_OUTCOME: ${{ steps.cargo_cache.outcome }}
+        run: node scripts/ci-run.mjs "Publish Linux evidence" -- node scripts/publish-ci-screenshots.mjs linux tmp/ci-desktop

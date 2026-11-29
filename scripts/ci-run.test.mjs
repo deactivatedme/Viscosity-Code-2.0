@@ -173,3 +173,16 @@ npm notice Update available`;
     output.split("\n").slice(3, -1).join("\n"),
   );
 });
+
+test("prioritizes apt errors above routine package output", () => {
+  const output = [
+    "Err:2 http://archive.ubuntu.com/ubuntu noble InRelease",
+    "  Temporary failure resolving archive.ubuntu.com",
+    "E: Unable to locate package example",
+    ...Array.from({ length: 100 }, (_, i) => `Unpacking package-${i}`),
+  ].join("\n");
+  assert.match(failureDigest(output), /^Err:2/);
+  assert.match(failureDigest(output), /E: Unable to locate package example/);
+  assert.match(failureDigest(output), /Temporary failure resolving/);
+  assert.doesNotMatch(failureDigest(output), /Unpacking/);
+});

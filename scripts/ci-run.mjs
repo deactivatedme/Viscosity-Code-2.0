@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { constants } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -128,6 +128,12 @@ export function failureDigest(output) {
     .replace(/\r\n/g, "\n")
     .split("\n")
     .filter((line) => !buildNoise.test(line));
+  const apt = lines.flatMap((line, index) => {
+    if (!/^(?:E|Err):/.test(line)) return [];
+    const detail = lines[index + 1];
+    return /^\s+\S/.test(detail ?? "") ? [line, detail] : [line];
+  });
+  if (apt.length) return apt.join("\n");
   const summary = lines
     .filter((line) => playwrightSummary.test(line))
     .map((line) => line.trim());
@@ -253,6 +259,23 @@ function run() {
     process.exitCode =
       status ?? (signal ? 128 + (constants.signals[signal] ?? 1) : 1);
     if (signal) captured += `\nTerminated by ${signal}`;
+    const failureDir = process.env.VC_CI_FAILURE_DIR;
+    if (failureDir) {
+      mkdirSync(failureDir, { recursive: true });
+      const record = {
+        step: label,
+        exitCode: process.exitCode,
+        signal,
+        digest: (
+          failureDigest(captured) ||
+          "The command produced no diagnostic output."
+        ).slice(0, 12000),
+      };
+      writeFileSync(
+        join(failureDir, `${Date.now()}-${process.pid}.json`),
+        JSON.stringify(record),
+      );
+    }
     for (const annotation of annotations(label, captured))
       console.log(annotation);
   });

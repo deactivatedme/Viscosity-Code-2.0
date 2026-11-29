@@ -7124,6 +7124,7 @@ name = "vc-platform"
 version = "2.0.0-alpha.1"
 dependencies = [
  "dunce",
+ "serde_json",
  "tempfile",
  "tokio",
  "windows-sys 0.61.2",

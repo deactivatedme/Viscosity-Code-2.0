@@ -9,13 +9,23 @@ public static class FixtureScreen {
  public struct RECT { public int L,T,R,B; }
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 }
 '@
-$proc = Get-Process -Id $ProcessId
-$proc.Refresh()
-$handle = $proc.MainWindowHandle
-if ($handle -eq [IntPtr]::Zero) { throw "Fixture window handle is unavailable" }
-[FixtureScreen]::SetForegroundWindow($handle) | Out-Null
+$deadline = [DateTime]::UtcNow.AddSeconds(10)
+do {
+  $proc = Get-Process -Id $ProcessId
+  $proc.Refresh()
+  $handle = $proc.MainWindowHandle
+  if ($handle -ne [IntPtr]::Zero) {
+    [FixtureScreen]::SetForegroundWindow($handle) | Out-Null
+    if ([FixtureScreen]::GetForegroundWindow() -eq $handle) { break }
+  }
+  Start-Sleep -Milliseconds 100
+} while ([DateTime]::UtcNow -lt $deadline)
+if ($handle -eq [IntPtr]::Zero -or [FixtureScreen]::GetForegroundWindow() -ne $handle) {
+  throw 'Could not foreground the fixture window on the interactive desktop'
+}
 $rect = New-Object FixtureScreen+RECT
 if (-not [FixtureScreen]::GetWindowRect($handle, [ref]$rect)) { throw "Fixture window rect is unavailable" }
 $width = $rect.R - $rect.L
