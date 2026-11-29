@@ -4,7 +4,7 @@ base=(build-essential pkg-config libwebkit2gtk-4.1-dev libxdo-dev libssl-dev
   libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev)
 case "${1:-}" in
   test) extra=(openssh-server openssh-client python3) ;;
-  ui) extra=(webkit2gtk-driver xvfb xauth dbus-daemon) ;;
+  ui) extra=(webkit2gtk-driver xvfb xauth dbus-daemon x11-utils x11-apps imagemagick) ;;
   *) echo "Usage: $0 test|ui" >&2; exit 2 ;;
 esac
 if [[ "${2:-}" == --print ]]; then

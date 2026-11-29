@@ -56,9 +56,15 @@
     };
     const root = document.documentElement;
     const styles = getComputedStyle(root);
+    const editor = document.querySelector(".monaco-editor .view-lines");
+    const row = document.querySelector(".xterm-rows > div");
     return {
       userAgent: navigator.userAgent,
       devicePixelRatio,
+      editorFontPx: editor
+        ? parseFloat(getComputedStyle(editor).fontSize)
+        : null,
+      terminalRowHeight: row ? row.getBoundingClientRect().height : null,
       innerSize: [innerWidth, innerHeight],
       fonts: {
         status: document.fonts.status,
@@ -105,12 +111,13 @@
       })
       .catch(console.error);
   };
-  window.addEventListener(
-    "load",
-    () => {
-      persist();
-      setInterval(persist, 1000);
-    },
-    { once: true },
-  );
+  if (window.__vcSmokeStreaming)
+    window.addEventListener(
+      "load",
+      () => {
+        persist();
+        setInterval(persist, 1000);
+      },
+      { once: true },
+    );
 })();

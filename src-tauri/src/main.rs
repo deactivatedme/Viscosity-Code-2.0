@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+#[cfg(debug_assertions)]
+mod ui_smoke;
+mod window_fit;
+
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -42,6 +46,10 @@ fn rpc(invoke: Invoke) -> bool {
             return true;
         };
         data.insert("pid".into(), std::process::id().into());
+        data.insert(
+            "webviewVersion".into(),
+            tauri::webview_version().ok().into(),
+        );
         match std::fs::write(path, serde_json::Value::Object(data).to_string()) {
             Ok(()) => invoke.resolver.resolve(()),
             Err(error) => invoke.resolver.reject(RpcError::io(error.to_string())),
@@ -49,6 +57,27 @@ fn rpc(invoke: Invoke) -> bool {
         return true;
     }
     let webview = invoke.message.webview_ref();
+    #[cfg(debug_assertions)]
+    let smoke = webview.try_state::<Arc<ui_smoke::UiSmoke>>();
+    #[cfg(debug_assertions)]
+    if let Some(smoke) = &smoke
+        && matches!(
+            method,
+            "host.smokeMark" | "host.smokeDone" | "host.smokeFailure"
+        )
+    {
+        match smoke.invoke(method, params) {
+            Ok(value) => invoke.resolver.resolve(value),
+            Err(error) => invoke.resolver.reject(error),
+        }
+        return true;
+    }
+    #[cfg(debug_assertions)]
+    let smoke_plan = if method == "host.hello" {
+        smoke.map(|state| state.plan.clone())
+    } else {
+        None
+    };
     let host = webview.state::<Arc<Host>>();
     let order = webview.state::<DesktopOrder>();
     let job = order
@@ -58,9 +87,16 @@ fn rpc(invoke: Invoke) -> bool {
         .entry(webview.label().into())
         .or_default()
         .dispatch(host.inner().clone(), method.into(), params.clone());
-    invoke
-        .resolver
-        .respond_async(async move { job.await.map_err(InvokeError::from) });
+    invoke.resolver.respond_async(async move {
+        let result = job.await.map_err(InvokeError::from)?;
+        #[cfg(debug_assertions)]
+        if let Some(plan) = smoke_plan {
+            let mut result = result;
+            result["smokePlan"] = plan;
+            return Ok(result);
+        }
+        Ok(result)
+    });
     true
 }
 
@@ -133,18 +169,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .build(),
         )
         .setup(|app| {
+            #[cfg(debug_assertions)]
+            if let Some(smoke) = ui_smoke::UiSmoke::load()? {
+                app.manage(Arc::new(smoke));
+            }
             let config = HostConfig {
                 launch_path: launch_path(),
-                data_dir: {
-                    #[cfg(debug_assertions)]
-                    let override_dir =
-                        std::env::var_os("VISCOSITY_SMOKE_DATA_DIR").map(std::path::PathBuf::from);
-                    #[cfg(not(debug_assertions))]
-                    let override_dir: Option<std::path::PathBuf> = None;
-                    match override_dir {
-                        Some(path) => path,
-                        None => app.path().app_data_dir()?,
-                    }
+                data_dir: match std::env::var_os("VISCOSITY_DATA_DIR") {
+                    Some(path) if !path.is_empty() => std::path::PathBuf::from(path),
+                    _ => app.path().app_data_dir()?,
                 },
                 allowed_roots: None,
                 host_version: env!("CARGO_PKG_VERSION").into(),
@@ -186,16 +219,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .find(|window| window.label == "main")
                 .ok_or_else(|| std::io::Error::other("Main window configuration is missing"))?;
             #[allow(unused_mut)]
-            let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?;
+            let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?.visible(false);
             #[cfg(windows)]
             if vc_platform::windows_process::apps_use_light_theme().unwrap_or(false) {
                 window = window.background_color(tauri::window::Color(250, 249, 245, 255));
             }
             #[cfg(debug_assertions)]
-            if std::env::var_os("VISCOSITY_SMOKE_DIAGNOSTICS").is_some() {
-                window = window.initialization_script(include_str!("smoke-init.js"));
+            {
+                let streaming = std::env::var_os("VISCOSITY_SMOKE_DIAGNOSTICS").is_some();
+                if streaming || app.try_state::<Arc<ui_smoke::UiSmoke>>().is_some() {
+                    window = window.initialization_script(format!(
+                        "window.__vcSmokeStreaming = {streaming};\n{}",
+                        include_str!("smoke-init.js")
+                    ));
+                }
             }
-            window.build()?;
+            let window = window.build()?;
+            window_fit::fit(&window, config)?;
             Ok(())
         })
         .invoke_handler(rpc)

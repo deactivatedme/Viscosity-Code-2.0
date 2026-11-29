@@ -59,3 +59,30 @@ Claude Code is only required for the opt-in live agent test. The real TypeScript
 `typescript-language-server` and TypeScript 6 (`npm install -g typescript-language-server typescript@6`).
 Without the server, Playwright reports that test as skipped. The remote tests likewise report
 a skip when optional OpenSSH binaries are absent. CI installs both to exercise those paths.
+
+### Desktop UI smoke
+
+Set `VISCOSITY_DATA_DIR` to override the desktop host's storage directory. This
+does not change where WebView2 stores its browser profile.
+
+The display-driven smoke uses a debug build and an isolated desktop. On Linux,
+install the UI dependencies with `sudo bash scripts/ci-linux-deps.sh ui`, build
+with `npm run build` and `cargo build -p viscosity-code-desktop --features custom-protocol`,
+then run:
+
+```sh
+VC_SMOKE_ARTIFACTS=tmp/ci-desktop xvfb-run -a -s '-screen 0 1280x800x24' \
+  dbus-run-session -- node e2e-desktop/self-smoke.mjs
+```
+
+Windows CI invokes the same scenario with native window capture. The test-only
+`VISCOSITY_UI_SMOKE` environment variable points to its JSON plan. A debug
+desktop build reads that file at startup and exposes it in the hello response.
+Each mark writes a diagnostic `.ready` file beside the plan and pauses until the
+capture harness writes its corresponding `.done` file. Release builds ignore
+this switch. The test runner uses a fresh host data directory and the launcher
+supports the Windows fixture agent through an npm-format command shim.
+
+Windows CI separately checks EdgeDriver attachment and retains the driver logs
+and diagnostic results for the default and explicit WebView2 profile attempts.
+The screenshot scenario completes independently of this optional check.

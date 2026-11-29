@@ -72,18 +72,21 @@ jobs:
         with:
           shared-key: windows
       - run: node scripts/ci-run.mjs "Install npm packages" -- npm ci
-      - run: node scripts/ci-run.mjs "Install tauri-driver" -- cargo install tauri-driver --locked
-      - name: Locate driver matching WebView2
-        continue-on-error: true
-        run: node scripts/ci-run.mjs "Locate WebView2 driver" -- pwsh -NoProfile -File e2e-desktop/edge-driver.ps1
       - run: node scripts/ci-run.mjs "Build web UI" -- npm run build
       - run: node scripts/ci-run.mjs "Build desktop app" -- cargo build -p viscosity-code-desktop --features custom-protocol
-      - name: Capture Windows desktop
+      - name: Capture Windows desktop without WebDriver
         id: windows_capture
-        timeout-minutes: 10
+        timeout-minutes: 12
         env:
           VC_SMOKE_ARTIFACTS: tmp/ci-desktop
-        run: node scripts/ci-run.mjs "Capture Windows desktop" -- node e2e-desktop/ui-smoke.mjs
+        run: node scripts/ci-run.mjs "Capture Windows desktop" -- node e2e-desktop/self-smoke.mjs
+      - name: Check Windows WebDriver attach
+        if: always() && steps.windows_capture.outcome != 'skipped'
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          VC_SMOKE_ARTIFACTS: tmp/ci-desktop
+        run: node scripts/ci-run.mjs "Check Windows WebDriver attach" -- pwsh -NoProfile -File e2e-desktop/check-webdriver.ps1
       - name: Publish Windows desktop evidence
         if: always() && github.event_name == 'push'
         env:
@@ -114,7 +117,6 @@ jobs:
           shared-key: linux
       - run: node scripts/ci-run.mjs "Install npm packages" -- npm ci
       - run: node scripts/ci-run.mjs "Install Linux UI dependencies" -- sudo bash scripts/ci-linux-deps.sh ui
-      - run: node scripts/ci-run.mjs "Install tauri-driver" -- cargo install tauri-driver --locked
       - run: node scripts/ci-run.mjs "Build web UI" -- npm run build
       - run: node scripts/ci-run.mjs "Build desktop app" -- cargo build -p viscosity-code-desktop --features custom-protocol
       - name: Capture Linux desktop
@@ -122,7 +124,7 @@ jobs:
         timeout-minutes: 10
         env:
           VC_SMOKE_ARTIFACTS: tmp/ci-desktop
-        run: node scripts/ci-run.mjs "Capture Linux desktop" -- xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- node e2e-desktop/ui-smoke.mjs
+        run: node scripts/ci-run.mjs "Capture Linux desktop" -- xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- node e2e-desktop/self-smoke.mjs
       - name: Publish Linux desktop evidence
         if: always() && github.event_name == 'push'
         env:
