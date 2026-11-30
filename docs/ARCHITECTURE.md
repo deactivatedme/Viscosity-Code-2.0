@@ -406,3 +406,115 @@ The host validates snapshots before installing them under `<data_dir>/extensions
 records granted permissions and enabled state in the settings store. The UI consumes enabled
 contributions through the same theme, voice, workflow, task, ACP and command mechanisms as local
 configuration. Extensions are declarative in API v1. See [Extension API v1](EXTENSIONS.md).
+
+## 12. Remote-first multi-agent extension (owner brief, 2026-11-30)
+
+This section records the audit against the owner brief of 2026-11-30, the contracts new work
+must follow, and the order of work. Status of each item lives in
+`docs/IMPLEMENTATION_CHECKLIST.md`. Sections above that this audit found stale are corrected
+there as items land; where this section and an older one disagree, this section is newer.
+
+### 12.1 Audit result
+
+Baseline before any change (commit `76d3dce`, Linux x86_64): `cargo test --workspace` 572 passed,
+0 failed, 1 ignored (desktop shell crate compiled separately); `npm run typecheck`, `npm run
+lint` clean; Vitest 126 / 126; Playwright `open-folder`, `agents`, `missions`, `remote`,
+`codeshare-agents` 12 / 12.
+
+The architecture already matches the brief's shape and is kept: one backend surface
+(`vc-host::Host`) behind a versioned, transport-independent RPC protocol with two transports
+(Tauri invoke, `viscosityd` WebSocket); a remote workspace is the same `Host` on the server
+reached through an SSH tunnel. Kept without structural change: `vc-protocol` envelope and closed
+`ErrorCode`, the method table and keyed request ordering, `viscosityd` authentication and bounded
+writer, `vc-ssh` (host keys, diagnostics, reconnect backoff), `vc-agents` session log (`PRIMARY
+KEY (session_id, seq)`, `agents.getSession {afterSeq, limit}`), the ACP v1 client, `vc-git`
+worktrees and `merge-tree` conflict check, `vc-orchestrator` state machine, checkpoints, usage
+ledger with provenance, `PathPolicy`, the secret store, the command and settings registries.
+
+Defects and gaps that block the brief's acceptance scenarios, each confirmed against the code:
+
+| Scenario | Gap |
+| --- | --- |
+| A, D | The remote daemon's lifetime is tied to the SSH channel (`--token-stdin`, shutdown on stdin EOF). A dropped connection kills every remote agent turn and terminal. The UI does not follow the host's automatic SSH reconnect. The helper binary is bundled only into Linux x86_64 desktops. |
+| B | No view lists all active agents across missions, arena and standalone sessions. Tasks can only come from a planner agent. |
+| C | The standalone handoff drops the source session's working directory and carries a transcript, not the brief's package. Subscription CLI and ACP agents never emit a rate-limit error code, so the fallback offer never appears for them. A mission task cannot be reassigned to another adapter. |
+| E | Devin exists only as the local `devin acp` CLI. There is no integration with Devin's REST API. |
+| F | Permission decisions are stored as session events only; there is no durable audit log, and a cancelled turn records a denial indistinguishable from the user's. Agent subprocesses inherit the full environment. |
+| G | Codex token totals double-count cached input. Limit snapshots never expire. The quota card is wired to one adapter id. |
+| H | Works for editor buffers, sessions and missions; a mission interrupted while planning cannot be re-planned, and retrying an interrupted task discards its worktree. |
+
+Also missing: OpenCode and Grok Build adapters, a capability manifest covering the brief's
+fifteen capabilities, GitHub operations (`vc-git` forbids network protocols by design), agent
+turn timeouts, a persisted record of destructive Git approvals.
+
+### 12.2 Contracts
+
+**Backend.** A backend is one `Host`. The local backend runs in the desktop process. A remote
+backend is a `viscosityd` on the server. Nothing in the UI or the orchestrator distinguishes
+them except the connection they call through. No second protocol is introduced.
+
+**Persistent remote daemon.** A server profile selects `helperMode`:
+
+- `session` (existing behaviour): the daemon is started over SSH with its token on stdin and
+  exits when the channel closes.
+- `persistent` (default for new profiles): the daemon runs detached on the server, under a
+  `systemd --user` unit when one is installed and otherwise as a detached process. After binding
+  loopback it writes `<data_dir>/daemon.json` (`port`, `pid`, `protocolVersion`, `instanceId`,
+  mode `0600`, atomic) and holds an exclusive lock on the data directory; the token is a `0600`
+  file beside it. Attach reads both over the existing SSH session, tunnels to the port, and
+  reports connected only after `host.hello` succeeds. Detach and connection loss drop the tunnel
+  only. Stopping the daemon is an explicit action. Uninstall stops it first.
+
+The daemon never listens on a non-loopback address and the token never leaves the SSH channel.
+
+**Instance identity.** `host.hello` returns `instanceId`, a random value generated per daemon
+start. A client that reconnects and sees the same `instanceId` knows running turns continued; a
+different value means the daemon restarted and mid-flight turns were marked interrupted. The UI
+never infers completion from a reconnect.
+
+**Events.** Ordered streams keep their own cursor (`agents.event.seq`, PTY byte offset, mission
+log `seq`); clients resynchronise a stream by asking for entries after the last cursor, and
+applying an entry twice is a no-op. The bus itself is lossy by design under backpressure, so
+loss is made explicit: a transport that drops events for a slow client delivers
+`host.eventsLost`, and the client refetches the streams it is showing.
+
+**Adapters.** Integration kinds: `native-cli`, `acp`, `http-api`, and `cloud-api` (a vendor's
+cloud agent driven through its documented REST API; the work does not run on this machine).
+`AdapterCapabilities` covers the brief's fifteen capabilities, each `supported`, `unsupported`,
+or `per-session` (negotiated when a session starts). The orchestrator reads the manifest and
+refuses a role an adapter cannot fill. A new agent that speaks ACP is added as data (an
+argument vector), not code.
+
+**Session lifecycle.** `AgentStatus` (the runtime state used by the scheduler) is unchanged. A
+session also reports `lifecycle`, derived from stored facts, with the brief's values: `created`
+(no turn yet), `connecting` (turn started, vendor session not yet confirmed), `running`,
+`waiting_for_approval`, `paused` (only a mission can pause), `interrupted`, `recovering` (the
+client is resynchronising after a reconnect), `completed`, `failed`, `cancelled`. The field is
+additive on the wire.
+
+**Handoff package (version 2).** One structure for standalone and mission handoffs: objective,
+original requirements, acceptance criteria, relevant files, Git diff (capped), worktree and
+branch, completed steps, remaining work, tests executed with exit codes, known failures,
+decisions, next actions. Every field is either observed by the host (Git state, command
+results, recorded events) or written visibly by the user or an agent; a field with no source is
+omitted rather than filled. The receiving session starts in the same worktree and branch.
+
+**Audit record.** Append-only `audit_log` rows: time, actor (`user`, `host`, `guest:<id>`),
+action, subject, decision, detail (redacted JSON). Written by the host at the point of decision
+for permission answers, destructive Git operations, merges, server trust and connection,
+credential changes, metered-spend overrides, and daemon lifecycle. A decision the host made on
+its own (for example denying pending prompts when a turn is cancelled) is recorded with actor
+`host`.
+
+### 12.3 Order of work
+
+1. Execution infrastructure: persistent daemon, instance identity, UI reconnection, server
+   manager facts (latency, resources, tools, owned processes), specific diagnostics.
+2. Providers: OpenCode and Grok Build over ACP, capability manifest and lifecycle, Devin REST
+   adapter, Codex account and limit reads, usage corrections.
+3. Orchestration: handoff package, rate-limit classification and fallback offer, task
+   reassignment, turn timeouts, retry in place, the agents dashboard.
+4. Hardening: audit log and approvals, environment filtering, GitHub operations through the
+   user's `gh`, tests for the brief's categories, documentation.
+
+Each step lands with its tests and is recorded in the checklist with how it was verified.
