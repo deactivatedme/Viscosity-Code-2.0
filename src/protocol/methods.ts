@@ -156,6 +156,8 @@ import type { AgentSessionsCleared } from "./generated/AgentSessionsCleared";
 import type { ConfirmParams } from "./generated/ConfirmParams";
 import type { WriteBinaryParams } from "./generated/WriteBinaryParams";
 import type { AgentHandoffParams } from "./generated/AgentHandoffParams";
+import type { HandoffList } from "./generated/HandoffList";
+import type { HandoffPackage } from "./generated/HandoffPackage";
 import type { RoutingPolicy } from "./generated/RoutingPolicy";
 import type { RoutingRecommend } from "./generated/RoutingRecommend";
 import type { RoutingResult } from "./generated/RoutingResult";
@@ -440,6 +442,8 @@ export interface Methods {
   "routing.setPolicy": { params: RoutingSet; result: RoutingPolicy };
   "routing.recommend": { params: RoutingRecommend; result: RoutingResult };
   "agents.handoff": { params: AgentHandoffParams; result: AgentSession };
+  "agents.handoffPreview": { params: AgentSessionId; result: HandoffPackage };
+  "agents.handoffs": { params: AgentSessionId; result: HandoffList };
   "servers.list": { params: Empty; result: ServerProfile[] };
   "servers.create": { params: ServerOptions; result: ServerProfile };
   "servers.update": { params: ServerUpdate; result: ServerProfile };

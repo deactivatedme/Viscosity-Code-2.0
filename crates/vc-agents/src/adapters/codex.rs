@@ -251,6 +251,7 @@ impl process::Parser for CodexParser {
                                 .or_else(|| str_at(item, "output"))
                                 .map(|text| process::filtered(&text)),
                             file_changes,
+                            exit_code: item["exit_code"].as_i64(),
                         }]
                     }
                     _ => vec![],

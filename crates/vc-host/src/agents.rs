@@ -2,6 +2,10 @@ use super::{Host, Result, emit, lock};
 use std::{collections::HashMap, io::Read, path::Path};
 use vc_protocol::*;
 
+/// The patch part of a handoff package: small enough to leave room for the conversation in
+/// the 60 KiB handoff.
+const HANDOFF_PATCH_LIMIT: usize = 16 * 1024;
+
 /// The machine this host's sessions run on.
 pub(super) fn environment() -> Option<String> {
     hostname::get().ok()?.into_string().ok()
@@ -54,17 +58,90 @@ impl Host {
         self.share_new_session(&session);
         Ok(self.observe(session))
     }
-    pub(super) fn agents_handoff(&self, req: AgentHandoffParams) -> Result<AgentSession> {
-        let session = self.agents.session(&req.session_id)?;
-        let root = self.agents.root(&session.workspace_id)?;
-        let path = lock(&self.paths)?.resolve(&root)?;
-        let path = path
+    /// What the host observes in a session's working directory for its handoff package:
+    /// the directory, its checkout, and the Git diff against HEAD. A directory that no longer
+    /// exists cannot be handed off: the receiving session would start somewhere else.
+    fn handoff_source(&self, session: &AgentSession) -> Result<(String, HandoffPackage)> {
+        let paths = lock(&self.paths)?.clone();
+        let dir = Path::new(&session.cwd);
+        if !dir.is_dir() {
+            return Err(RpcError::not_found(format!(
+                "The session's working directory {} no longer exists, so its work cannot be handed off.",
+                session.cwd
+            ))
+            .with_details(serde_json::json!({"kind": "cwd_missing", "cwd": session.cwd})));
+        }
+        let cwd = paths
+            .resolve(dir)?
             .into_os_string()
             .into_string()
-            .map_err(|_| RpcError::unsupported("Workspace path is not UTF-8"))?;
+            .map_err(|_| RpcError::unsupported("Working directory path is not UTF-8"))?;
+        let git = vc_git::Git::default();
+        let checkout = git.checkout(dir, &paths);
+        let mut observed = HandoffPackage {
+            repository: Some(HandoffRepository {
+                cwd: cwd.clone(),
+                branch: checkout.as_ref().and_then(|tree| tree.branch.clone()),
+                worktree: checkout
+                    .as_ref()
+                    .filter(|tree| !tree.is_main)
+                    .map(|tree| tree.path.clone()),
+                ..HandoffRepository::default()
+            }),
+            ..HandoffPackage::default()
+        };
+        if let Some(repo) = git.discover(dir, &paths)? {
+            if let (Some(repository), Ok(head)) =
+                (observed.repository.as_mut(), repo.resolve_ref("HEAD"))
+            {
+                repository.head = Some(head);
+            }
+            let diff = repo.diff_worktree(HANDOFF_PATCH_LIMIT)?;
+            if !diff.files.is_empty() {
+                observed.relevant_files = diff.files.iter().map(|f| f.path.clone()).collect();
+                observed.changes = Some(HandoffChanges {
+                    stat: diff
+                        .files
+                        .iter()
+                        .map(|file| format!("{} {}", file.status, file.path))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    patch: diff.patch,
+                    truncated: diff.truncated,
+                });
+            }
+        }
+        Ok((cwd, observed))
+    }
+
+    pub(super) fn agents_handoff(&self, req: AgentHandoffParams) -> Result<AgentSession> {
+        let session = self.agents.session(&req.session_id)?;
+        let (cwd, observed) = self.handoff_source(&session)?;
+        // A review, a mission planner or reviewer, or a read-only session continues read-only:
+        // the receiving agent must be unable to write.
+        let read_only = session.task_kind == TaskKind::Review
+            || matches!(
+                session.permission_mode.as_str(),
+                "plan" | "read-only" | "read_only" | "ask" | "chat-only"
+            )
+            || lock(&self.store)?
+                .is_mission_reader(&session.id)
+                .map_err(super::store_error)?;
+        let mode = match read_only {
+            true => Some(self.reviewer_mode(&req.to_adapter_id)?.1),
+            false => None,
+        };
         self.agents
-            .handoff(req, path)
+            .handoff(req, cwd, observed, mode)
             .map(|session| self.observe(session))
+    }
+    pub(super) fn agents_handoff_preview(&self, req: AgentSessionId) -> Result<HandoffPackage> {
+        let session = self.agents.session(&req.session_id)?;
+        let (_, observed) = self.handoff_source(&session)?;
+        self.agents.handoff_preview(&req.session_id, observed)
+    }
+    pub(super) fn agents_handoffs(&self, req: AgentSessionId) -> Result<HandoffList> {
+        self.agents.handoffs(&req.session_id)
     }
     pub(super) fn agents_list(&self, params: AgentWorkspaceParams) -> Result<AgentListResult> {
         let mut result = self.agents.list(&params.workspace_id)?;

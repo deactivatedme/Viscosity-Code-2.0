@@ -298,6 +298,8 @@
     "routing.getPolicy",
     "routing.recommend",
     "agents.handoff",
+    "agents.handoffPreview",
+    "agents.handoffs",
     "servers.list",
     "servers.create",
     "servers.connections",

@@ -1,27 +1,70 @@
 import { expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { createServer } from "node:http";
-import { chmod, readFile, writeFile } from "node:fs/promises";
+import { chmod, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { workspaceTest } from "./workspace-fixture";
 import { wsConnection } from "../src/host/wsConnection";
 
 const key = "loopback-routing-fixture";
+// The scripted limit stream's reset, an hour from the start of this run, and the reason
+// the host gives for it (chrono's RFC 3339 form).
+const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+const limitedUntil = new Date(resetsAt * 1000)
+  .toISOString()
+  .replace(".000Z", "+00:00");
 const test = workspaceTest(
   async (root) => {
     await writeFile(join(root, "README.md"), "Routing fixture workspace.");
     const mock = join(root, "claude-fixture");
+    // A prompt that asks for the limit gets the scripted limit stream (see
+    // crates/vc-agents/tests/fixtures/README.md): a refused limit report, then a failed turn.
+    // Its reset time is moved to `resetsAt` so the reason checked below stays true.
+    const limited = join(root, "claude-limit.ndjson");
+    await writeFile(
+      limited,
+      (
+        await readFile(
+          join(
+            process.cwd(),
+            "crates/vc-agents/tests/fixtures/claude-limit-rejected.ndjson",
+          ),
+          "utf8",
+        )
+      ).replaceAll('"resetsAt":1800000000', `"resetsAt":${resetsAt}`),
+    );
     await writeFile(
       mock,
       `#!/bin/sh
 if [ "$1" = "--version" ]; then printf '2.1.0 (fixture)\\n'; exit 0; fi
 if [ "$1" = "auth" ]; then printf '{"loggedIn":true,"authMethod":"fixture"}\\n'; exit 0; fi
-cat >> prompts.log
-printf '\\n' >> prompts.log
+prompt=$(cat)
+printf '%s\\n\\n' "$prompt" >> prompts.log
+case "$prompt" in *"hit the limit"*) cat '${limited}'; exit 0;; esac
 printf '%s\\n' '{"type":"system","subtype":"init","session_id":"fixture"}' '{"type":"assistant","message":{"id":"fixture","content":[{"type":"text","text":"Fixture Claude reply."}]}}' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.004,"usage":{"input_tokens":7,"output_tokens":5,"cache_read_input_tokens":2}}'
 `,
     );
     await chmod(mock, 0o755);
+    // Codex replays its captured stream; it is signed in once the test creates the marker.
+    const codex = join(root, "codex-fixture");
+    const stream = join(
+      process.cwd(),
+      "fixtures/agent-streams/codex-stream.ndjson",
+    );
+    await writeFile(
+      codex,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then printf 'codex-cli 0.172.0 (fixture)\\n'; exit 0; fi
+if [ "$1" = "login" ]; then
+  if [ -f '${join(root, "codex-signed-in")}' ]; then printf 'Logged in using ChatGPT\\n'; exit 0; fi
+  printf 'Not logged in\\n'; exit 1
+fi
+cat > /dev/null
+pwd >> '${join(root, "codex-cwd.log")}'
+cat '${stream}'
+`,
+    );
+    await chmod(codex, 0o755);
   },
   async ({ root, token, endpoint }) => {
     const host = wsConnection(endpoint, token);
@@ -30,6 +73,11 @@ printf '%s\\n' '{"type":"system","subtype":"init","session_id":"fixture"}' '{"ty
         scope: "user",
         key: "agents.claude.executable",
         value: join(root, "claude-fixture"),
+      });
+      await host.call("settings.set", {
+        scope: "user",
+        key: "agents.codex.executable",
+        value: join(root, "codex-fixture"),
       });
     } finally {
       host.close();
@@ -231,10 +279,18 @@ test("records usage, recommends agents, offers handoff, and enforces explicit sp
     await expect(agent(page)).toContainText(
       "Fixture rate limit (retryAfter: 9s)",
     );
-    await agent(page).getByRole("button", { name: "Switch Agent…" }).click();
-    const dialog = page.getByRole("dialog", { name: "Switch Agent" });
+    await agent(page).getByRole("button", { name: "Hand Off To…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Hand Off To…" });
     await expect(dialog).toContainText("not metered");
-    await dialog.getByRole("radio", { name: /Claude Code/ }).check();
+    await expect(dialog).toContainText(
+      "Priced Fixture API · cannot access files",
+    );
+    await expect(
+      dialog.getByRole("textbox", { name: "Objective" }),
+    ).toHaveValue("Preserve this handoff objective.");
+    await expect(
+      dialog.getByRole("radio", { name: /Claude Code/ }),
+    ).toBeChecked();
     await dialog.getByRole("button", { name: "Hand Off", exact: true }).click();
     const handoff = agent(page).getByRole("region", {
       name: "Handoff",
@@ -244,7 +300,7 @@ test("records usage, recommends agents, offers handoff, and enforces explicit sp
     await expect(composer(page)).toHaveValue(
       "Continue from the handoff above.",
     );
-    await handoff.getByText("Context Passport", { exact: true }).click();
+    await handoff.getByText("Handoff package", { exact: true }).click();
     await expect(handoff).toContainText("Preserve this handoff objective.");
     await page.screenshot({ path: "tmp/shots/p3b-handoff.png" });
     await composer(page).press("Enter");
@@ -293,4 +349,68 @@ test("records usage, recommends agents, offers handoff, and enforces explicit sp
   } finally {
     fixture.stop();
   }
+});
+
+test("offers a handoff when a subscription agent hits its limit, with each agent's reason", async ({
+  page,
+  workspace,
+}) => {
+  test.setTimeout(65_000);
+  await newChat(page);
+  await send(page, "Work until you hit the limit.");
+  await expect(agent(page)).toContainText("Scripted stand-in failure text");
+  await agent(page).getByRole("button", { name: "Hand Off To…" }).click();
+  let dialog = page.getByRole("dialog", { name: "Hand Off To…" });
+  // Nothing else is signed in: each agent says why it is not offered.
+  await expect(dialog).toContainText("No eligible agents.");
+  // Its own limit report keeps Claude Code out until the reported reset.
+  await expect(dialog).toContainText(
+    `Claude Code (CLI) · rate limited until ${limitedUntil}`,
+  );
+  await expect(dialog).toContainText("Codex (CLI) · not signed in");
+  await expect(dialog.getByRole("textbox", { name: "Objective" })).toHaveValue(
+    "Work until you hit the limit.",
+  );
+  await dialog.getByText("Observed by the host", { exact: true }).click();
+  await expect(dialog).toContainText("Known failures");
+  await expect(
+    dialog.getByRole("button", { name: "Hand Off", exact: true }),
+  ).toBeDisabled();
+  await page.screenshot({ path: "tmp/shots/handoff-limit-offer.png" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  // Once Codex is signed in it is offered and preselected; nothing switches by itself.
+  await writeFile(join(workspace, "codex-signed-in"), "");
+  await agent(page).getByRole("button", { name: "Hand Off To…" }).click();
+  dialog = page.getByRole("dialog", { name: "Hand Off To…" });
+  await expect(dialog.getByRole("radio", { name: /Codex/ })).toBeChecked();
+  await dialog
+    .getByRole("textbox", { name: "Next actions" })
+    .fill("Finish the task");
+  await page.screenshot({ path: "tmp/shots/handoff-limit-dialog.png" });
+  await dialog.getByRole("button", { name: "Hand Off", exact: true }).click();
+  const handoff = agent(page).getByRole("region", {
+    name: "Handoff",
+    exact: true,
+  });
+  await expect(handoff).toContainText("Claude Code (CLI) → Codex (CLI)");
+  await handoff.getByText("Handoff package", { exact: true }).click();
+  await expect(handoff).toContainText("- Finish the task");
+  await expect(handoff).toContainText("## Working directory");
+
+  // The receiving Codex session runs its turn in the source session's directory. The
+  // adapter list is probed again so the client sees Codex signed in.
+  await page.keyboard.press("Control+Shift+P");
+  const palette = page.getByRole("combobox", { name: "Type a command" });
+  await palette.fill("Refresh Adapters");
+  await palette.press("Enter");
+  await expect(composer(page)).toHaveValue("Continue from the handoff above.");
+  await composer(page).press("Enter");
+  // The captured Codex stream answers "ok".
+  await expect(agent(page).getByText("ok", { exact: true })).toBeVisible({
+    timeout: 20_000,
+  });
+  expect(
+    (await readFile(join(workspace, "codex-cwd.log"), "utf8")).trim(),
+  ).toBe(await realpath(workspace));
 });

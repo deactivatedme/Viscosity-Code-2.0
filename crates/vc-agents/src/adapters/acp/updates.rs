@@ -130,6 +130,7 @@ impl Tool {
             }
             .map(|text| process::filtered(&text)),
             file_changes,
+            exit_code: None,
         }
     }
 }

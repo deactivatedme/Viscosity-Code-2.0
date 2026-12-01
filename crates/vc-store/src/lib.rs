@@ -6,6 +6,7 @@ mod backgrounds;
 mod checkpoints;
 mod devin;
 pub use devin::now;
+mod handoffs;
 mod health;
 mod memory;
 mod missions;
@@ -106,6 +107,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         17,
         "0017_usage_provenance.sql",
         include_str!("../migrations/0017_usage_provenance.sql"),
+    ),
+    (
+        18,
+        "0018_handoffs.sql",
+        include_str!("../migrations/0018_handoffs.sql"),
     ),
 ];
 

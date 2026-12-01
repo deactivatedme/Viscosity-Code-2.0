@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 mod actor;
 mod contracts;
-mod passport;
 pub mod review_contract;
 mod services;
 mod worker;

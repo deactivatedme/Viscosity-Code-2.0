@@ -805,3 +805,27 @@
 .capabilities [data-support="unsupported"] dd {
   color: var(--vc-warn);
 }
+.handoffDialog .handoffField {
+  display: grid;
+  gap: var(--vc-space-1);
+}
+.handoffPackage {
+  display: grid;
+  gap: var(--vc-space-1);
+  margin: 0;
+}
+.handoffPackage dt {
+  font-weight: var(--vc-weight-semibold);
+}
+.handoffPackage dd {
+  margin: 0 0 var(--vc-space-2);
+}
+.handoffPackage small {
+  display: block;
+  color: var(--vc-fg-2);
+}
+.handoffPackage pre {
+  max-height: 24vh;
+  overflow: auto;
+  white-space: pre-wrap;
+}

@@ -3,6 +3,24 @@ use vc_orchestrator::review_contract;
 use vc_protocol::*;
 
 impl Host {
+    /// The mode a reviewer runs in on this adapter: its read-only mode, or its default when
+    /// that cannot write without asking. Refused when the adapter could write.
+    pub(super) fn reviewer_mode(&self, adapter_id: &str) -> Result<(AdapterDescriptor, String)> {
+        let adapter = self.agents.descriptor(adapter_id)?;
+        let mode = adapter
+            .permission_modes
+            .iter()
+            .find(|mode| matches!(mode.id.as_str(), "plan" | "read-only" | "read_only"))
+            .map(|mode| mode.id.clone())
+            .unwrap_or_else(|| adapter.default_mode.clone());
+        if let Some(gap) =
+            vc_orchestrator::role_gap(&adapter, vc_orchestrator::RoleKind::Reviewer, &mode)
+        {
+            return Err(RpcError::invalid_params(gap));
+        }
+        Ok((adapter, mode))
+    }
+
     pub(super) fn review_start(&self, req: ReviewStart) -> Result<ReviewStarted> {
         let source = self.agents.session(&req.session_id)?;
         if matches!(
@@ -63,18 +81,7 @@ impl Host {
                 "This checkpoint does not differ from the working tree",
             ));
         }
-        let adapter = self.agents.descriptor(&req.reviewer_adapter_id)?;
-        let mode = adapter
-            .permission_modes
-            .iter()
-            .find(|mode| matches!(mode.id.as_str(), "plan" | "read-only" | "read_only"))
-            .map(|mode| mode.id.clone())
-            .unwrap_or_else(|| adapter.default_mode.clone());
-        if let Some(gap) =
-            vc_orchestrator::role_gap(&adapter, vc_orchestrator::RoleKind::Reviewer, &mode)
-        {
-            return Err(RpcError::invalid_params(gap));
-        }
+        let (adapter, mode) = self.reviewer_mode(&req.reviewer_adapter_id)?;
         let root = self.agents.root(&source.workspace_id)?;
         let cwd = lock(&self.paths)?
             .resolve(root)?

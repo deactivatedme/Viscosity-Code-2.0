@@ -129,7 +129,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | Unordered (pty) | `pty.shells`, `pty.spawn`, `pty.list` |
 | Unordered (search) | `search.listFiles`, `search.start`, `search.cancel`, `search.replace` |
 | Unordered (backgrounds) | `backgrounds.list`, `backgrounds.add`, `backgrounds.get`, `backgrounds.remove` |
-| Unordered (agents) | `agents.adapters`, `agents.createSession`, `agents.listSessions`, `agents.getSession`, `agents.deleteAllSessions`, `agents.exportSession`, `agents.searchSessions`, `agents.handoff` |
+| Unordered (agents) | `agents.adapters`, `agents.createSession`, `agents.listSessions`, `agents.getSession`, `agents.deleteAllSessions`, `agents.exportSession`, `agents.searchSessions`, `agents.handoff`, `agents.handoffPreview`, `agents.handoffs` |
 | Unordered (git) | `git.info`, `git.status`, `git.diffFile`, `git.branches`, `git.log`, `git.diffRefs`, `git.fileAtRef`, `git.worktrees`, `git.mergeCheck` |
 | Unordered (crews) | `crews.list`, `crews.save`, `crews.delete` |
 | Unordered (missions) | `missions.create`, `missions.list`, `missions.get`, `missions.passport` |
@@ -663,6 +663,46 @@ branch, completed steps, remaining work, tests executed with exit codes, known f
 decisions, next actions. Every field is either observed by the host (Git state, command
 results, recorded events) or written visibly by the user or an agent; a field with no source is
 omitted rather than filled. The receiving session starts in the same worktree and branch.
+
+The package is `HandoffPackage` (`version: 2`); a mission passport is the same type, and a
+stored version 1 passport still reads. The host observes the source's working directory
+(`agents.handoffPreview`): branch, linked worktree, HEAD, and the working tree diffed against
+HEAD with untracked files listed and the patch capped at 16 KiB. From the stored events it takes
+the latest prompt (objective), the first prompt when different (requirements), the latest plan
+(completed and remaining steps), shell tool calls with status, exit code where the agent reports
+one, and output tail, turn errors and failed commands. Acceptance criteria, decisions and next
+actions come only from the dialog (`AgentHandoffParams.edits`); for a mission, acceptance is its
+validation command. A session that itself received a handoff starts from that package: the
+objective, requirements, acceptance criteria, decisions and next actions carry over, and the
+composer's "Continue from the handoff above." is not taken as an objective. The patch, its file
+list and command lines are scrubbed like every other prompt text. Rendered for a standalone
+handoff, the package header has a 30 KiB budget that only the patch and the command output tails
+shrink to fit; the user's fields and known failures come before the diff and are never cut. A
+mission passport is rendered uncapped (its patch is capped at 200 KiB). Orchestrator instructions (work in the worktree, do not commit; the reviewer
+contract) follow the package as their own prompt section, not as package fields. `agents.handoff`
+runs the receiving session in the source's directory, refuses a
+directory that no longer exists (`not_found`, details `kind: cwd_missing`), and stores the
+package in `handoffs` (migration 0018: source, target, package, time, initiator `user` or
+`fallback`), listed by `agents.handoffs` for either session and shown in both timelines. The receiving
+session is not linked to the source's mission or arena: no driver sends its prompts, so it is
+the user's session (with before-turn checkpoints); the link is read through the handoff record's
+source session. Until a mission or arena can adopt it (3b), mission retry, a discarding mission
+finish or delete, and arena cleanup refuse (`conflict`, `kind: handed_off_worktree`) while a
+handed-off session works in the worktree they would force-remove. A review session continues
+read-only: the receiving agent runs in its reviewer mode, or the handoff is refused.
+
+**Rate-limit classification.** Claude Code: a failed result after a `rate_limit_event` whose
+status is `rejected`, or with `api_error_status` 429, is `rate_limit` (401/403 stay `auth`).
+Codex and ACP agents state no limit in their errors, so a `vendor_error` or `process_exit` is
+reclassified as `rate_limit` only while the agent's own current limit report (Codex's app-server
+read, Claude Code's stream; the ACP variants share their CLI's) says the limit is used up; any
+other failure stays as reported. After `rate_limit`, `auth` or `unreachable` the conversation
+offers "Hand Off To…": `routing.recommend` with `sessionId` excludes the session's agent and agents
+whose manifest lacks file changes or terminal commands the session used, each with its reason;
+routing already excludes agents that are not signed in. Agents whose sign-in state their CLI
+does not report stay offered ("sign-in state unknown"), after signed-in ones, and are never
+preselected. A metered account is never preselected, is
+hidden from the offer unless the fallback policy allows it, and needs metered consent at the host.
 
 **Audit record.** Append-only `audit_log` rows: time, actor (`user`, `host`, `guest:<id>`),
 action, subject, decision, detail (redacted JSON). Written by the host at the point of decision

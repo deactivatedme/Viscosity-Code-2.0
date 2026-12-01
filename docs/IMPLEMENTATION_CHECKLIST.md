@@ -48,7 +48,7 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | 2a | OpenCode and Grok Build over ACP, capability manifest, lifecycle | Implemented, not yet reviewed (not yet committed). OpenCode and Grok Build are verified against scripted stand-ins only: no vendor binary or account exists here |
 | 2b | Devin REST v3 cloud adapter | Implemented, not yet reviewed (not yet committed). Verified only against a local conformance server written from the research; the live Devin API was not contacted and field names rest on the vendor's beta SDK |
 | 2c | Codex account and limit reads, usage corrections | Implemented, not yet reviewed (not yet committed). Codex app-server reads verified only against a scripted stand-in: no Codex binary or account exists here |
-| 3a | Handoff package v2, rate-limit classification, fallback offer | Not started |
+| 3a | Handoff package v2, rate-limit classification, fallback offer | Done (see §7, §10, scenario C) |
 | 3b | Orchestrator: cancelled turn, timeouts, reassignment, retry in place | Not started |
 | 3c | Agents dashboard | Not started |
 | 4a | Audit log, approvals, environment filtering | Not started |
@@ -63,7 +63,7 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | --- | --- | --- | --- | --- |
 | A Remote coding: connect to an Ubuntu server, open a project, start Codex remotely, live output, inspect changes | Partial | SSH connect with host-key check, helper install from a Linux x86_64 desktop, persistent remote daemon, remote workspace (explorer, editor, terminal), a stand-in agent turn on the remote daemon with live output that continues through an SSH drop | A real Codex turn on a server (no CLI or credentials here); helper install from macOS and Windows desktops (1d: the desktop looks for the helper on every platform and the release workflow bundles it, but no such installer was built or run here); any run against a separate machine | `cargo test -p viscosityd` (`tests/remote.rs`); Playwright `e2e/remote.spec.ts`; loopback sshd only |
 | B Parallel development: three tasks, three agents, one worktree each; progress and test results in the dashboard | Partial | A mission plans, runs implementers in parallel in managed worktrees, validates and reviews; the mission board shows status, changed files and validation results | A dashboard across missions and standalone sessions (3c); assigning tasks to chosen agents without a planner turn (None); three live agents were not run | `crates/vc-host/src/mission_tests.rs:170`, `:320`; Playwright `e2e/missions.spec.ts`; stand-in agents |
-| C Agent handoff: provider hits its limit, transfer to another authorized provider with a structured handoff | Partial | Handoff backend and passport; the offer appears after a 429 from an HTTP API account; metered targets need explicit consent | Subscription CLI and ACP agents never emit a rate-limit code, so the offer never appears for them; manual handoff is disabled on an errored session; the handoff drops the source working directory; most §7 fields are absent (3a); mission task reassignment (3b) | `crates/vc-agents/src/handoff.rs:95`; Playwright `e2e/routing.spec.ts:177` (HTTP account only) |
+| C Agent handoff: provider hits its limit, transfer to another authorized provider with a structured handoff | Implemented | Claude Code limit (refused report or HTTP 429) and Codex/ACP failures during a reported used-up limit become `rate_limit`; the offer lists eligible agents with reasons; the handoff package v2 continues in the same worktree; metered targets need consent at the host | Vendor limit messages are known only from fixtures (Claude) or the agent's own limit report (Codex, Claude ACP, Codex ACP); other ACP agents report no limit, so their failures stay vendor errors; mission task reassignment (3b) | `crates/vc-host/src/handoff_tests.rs`; `crates/vc-agents/src/tests.rs` `limit_failures_are_rate_limit_errors_and_others_stay_vendor_errors`; Playwright `e2e/routing.spec.ts` |
 | D Connection failure: desktop stays responsive, local sessions available, remote sessions recover known state | Implemented | Remote daemon outlives the connection; the UI follows the host's SSH reconnect with backoff, shows the last diagnostic, offers Work Locally; same `instanceId` continues the turn, a new one shows it interrupted | Text streamed during the gap is not replayed until the final message; `host.eventsLost` is not handled by every view. Unverified on: desktop webview, `systemd --user`, a separate machine | Playwright `e2e/remote.spec.ts` (SSH cut twice, remote service ended once), `e2e/reconnect.spec.ts`; `cargo test -p viscosityd`; Vitest `reconnect.test.ts`, `eventLog.test.ts`, `AgentUI.test.ts` |
 | E Devin: delegate a GitHub issue, inspect real cloud-session status and artifacts | Partial | Devin API account (key in the credential store, organisation id), issue URL validated, prompt shown and spend confirmed against the named account, cloud session created, polled, listed with status as reported, pull requests, structured output, ACUs, messages, send, terminate | Live verification is Blocked without a Devin `cog_` key; GitHub issue references through `gh` (4b); audit record (4a) | `e2e/devin.spec.ts` and `crates/vc-host/src/devin_tests.rs` against a local conformance server only |
 | F Security: sensitive action is displayed, user approves or rejects, decision is recorded | Partial | Permission requests are shown and answered for Claude Code (MCP bridge) and ACP agents; request and decision are stored as session events and appear in the Timeline | No durable audit log; a cancelled turn records a denial indistinguishable from the user's; chosen option and actor are not stored; native Codex never asks; destructive Git methods take no host-side confirmation (4a) | `crates/viscosityd/tests/agents.rs:166`, `:519-614`; Playwright `e2e/agents.spec.ts:206` |
@@ -317,28 +317,31 @@ hand as a custom ACP agent.
 
 ## §7 Intelligent agent handoff
 
-Standalone handoff today is `HandoffPassport` (`crates/vc-protocol/src/agents.rs:421-424`), built in
-`crates/vc-agents/src/handoff.rs`.
+One handoff package (version 2, `HandoffPackage` in `crates/vc-protocol/src/handoff.rs`) for
+standalone handoffs and mission passports, built in `crates/vc-agents/src/handoff.rs` from stored
+events and what the host observes in the source's working directory
+(`Host::handoff_source`, `crates/vc-host/src/agents.rs`). Stored in `handoffs` (migration 0018).
 
 | Requirement | Status | Evidence | Package | Notes |
 | --- | --- | --- | --- | --- |
-| Move work between agents without losing progress | Partial | `crates/vc-agents/src/sessions.rs:231-290` | 3a | The new session starts in the workspace root, not the source worktree |
-| Package: current objective | Implemented | `handoff.rs:15`; test at `handoff.rs:95` | — | First user message, capped |
-| Package: original task requirements | Partial | transcript | 3a | Only as raw transcript |
-| Package: acceptance criteria | Planned | — | 3a | |
-| Package: relevant source files | Partial | `handoff.rs:25-29` | 3a | Changed-file list only |
-| Package: Git diff | Planned | — | 3a | The patch is discarded |
-| Package: worktree and branch | Planned | — | 3a | |
-| Package: completed steps | Planned | — | 3a | Plan updates are ignored |
-| Package: remaining work | Planned | — | 3a | |
-| Package: tests already executed | Planned | — | 3a | |
-| Package: known failures | Partial | `handoff.rs:30` | 3a | Last error only |
-| Package: architecture decisions | Planned | — | 3a | The mission passport's `decisions` is always empty |
-| Package: explicit next actions | Planned | — | 3a | |
-| No hidden model reasoning; observable state only | Implemented | test at `handoff.rs:95` (thinking excluded) | — | |
-| Manual handoffs | Partial | `src/features/agents/AgentPanel.tsx:213-250` | 3a | Enabled only on an idle session, so not after an error |
-| Automatic suggestions | Partial | `e2e/routing.spec.ts:177` | 3a | Only for API-account errors; never for CLI or ACP limits; not for mission tasks |
-| Never auto-switch to a separately charged provider without authorization | Implemented | `sessions.rs:302-329` (`check_metered`) | — | |
+| Move work between agents without losing progress | Implemented | `crates/vc-host/src/handoff_tests.rs` `the_receiving_agent_continues_in_the_source_worktree_branch_and_arena` | 3a | The receiving session runs in the source's directory, worktree and branch; a stand-in writes a file there. It is not linked to the mission or arena (no driver adopts it until 3b): the link is read through the handoff record, and mission retry/discard and arena cleanup refuse while it works in their worktree (`mission_tests.rs` `missions_conflict_retry_cancel_and_restart`). A chained handoff keeps the first package's user fields. A review continues in a read-only mode (`a_review_is_handed_off_to_an_agent_that_cannot_write`). A directory that no longer exists is refused (`not_found`, `cwd_missing`) |
+| Package: current objective | Implemented | `crates/vc-host/src/handoff_tests.rs` `the_package_holds_a_field_exactly_when_its_source_exists` | 3a | Latest prompt, or the mission goal; editable in the dialog |
+| Package: original task requirements | Implemented | `handoff.rs` `fields_are_present_exactly_when_their_source_is` | 3a | First prompt when it differs from the latest; the mission task's title and description; editable |
+| Package: acceptance criteria | Implemented | same; `routing.spec.ts` | 3a | Written by the user in the dialog; for a mission, its validation command |
+| Package: relevant source files | Implemented | `crates/vc-host/src/handoff_tests.rs` | 3a | Files the session's tool calls touched plus the files of the Git diff |
+| Package: Git diff | Implemented | `crates/vc-host/src/handoff_tests.rs` | 3a | Working tree against HEAD (untracked files listed as `?`), patch capped at 16 KiB with a note |
+| Package: worktree and branch | Implemented | `crates/vc-host/src/handoff_tests.rs` | 3a | Directory, linked worktree, branch and HEAD |
+| Package: completed steps | Implemented | `crates/vc-host/src/handoff_tests.rs` | 3a | Latest agent plan, completed entries; merged dependencies for a mission |
+| Package: remaining work | Implemented | `crates/vc-host/src/handoff_tests.rs` | 3a | Latest agent plan, unfinished entries |
+| Package: tests already executed | Implemented | `crates/vc-host/src/handoff_tests.rs` | 3a | Shell tool calls with status, exit code where the agent reports one (Codex), output tail; the mission's validation run. Claude Code and ACP agents report no exit code: shown as "exit code not reported" |
+| Package: known failures | Implemented | `crates/vc-host/src/handoff_tests.rs` | 3a | Turn errors and failed commands; for a mission, the task error and review findings |
+| Package: architecture decisions | Implemented | `handoff.rs` test | 3a | Written by the user in the dialog only; no source is invented, so missions leave it empty and unrendered |
+| Package: explicit next actions | Implemented | `handoff.rs` test; `routing.spec.ts` | 3a | Written by the user; the mission's hard-coded next-action and constraint strings are gone (orchestrator instructions are sent outside the package). Never cut by the size budget, which shrinks only the patch and output tails (`the_limit_cuts_only_the_patch_and_output_tails`) |
+| No hidden model reasoning; observable state only | Implemented | `handoff.rs` tests; `crates/vc-host/src/handoff_tests.rs` | — | Thinking events are never read |
+| Handoff persisted and viewable from both sessions | Implemented | `0018_handoffs.sql`; `handoff_migration_keeps_v17_handoffs_and_lists_new_ones_from_both_sessions`; `agents.handoffs` | 3a | Source shows "Handed off to …" with the package; target shows the handoff card; both timelines list it |
+| Manual handoffs | Implemented | command `agents.handoff.manual` (in the palette) | 3a | Any session that is not running a turn, errored ones included; same dialog with the package preview and editable fields |
+| Automatic suggestions | Implemented | Playwright `routing.spec.ts` (both tests) | 3a | After `rate_limit`, `auth` or `unreachable`: installed agents that are not signed out and whose manifest supports what the session did, each excluded one with its reason; agents whose sign-in is unknown are listed after signed-in ones and never preselected; never switches by itself; not for mission tasks (3b) |
+| Never auto-switch to a separately charged provider without authorization | Implemented | `sessions.rs` `check_metered`; `crates/vc-host/src/handoff_tests.rs` `a_metered_target_needs_consent_at_the_host_and_one_without_file_access_is_not_offered` | — | A metered account is never preselected (`handoffOffer.test.ts`) |
 
 ## §8 Multi-agent orchestration
 
@@ -416,7 +419,7 @@ Standalone handoff today is `HandoffPassport` (`crates/vc-protocol/src/agents.rs
 | Never fabricate remaining percentages or reset times | Implemented | `claude_rate_limit_snapshot_window_reset_and_utilisation`; `windows_resets_and_utilisation_are_read_as_reported`; `usage.test.tsx` | 2c | |
 | Multiple account profiles only where permitted | Implemented | `crates/vc-providers/src/accounts.rs` | — | API-key profiles only; subscription profiles are not implemented |
 | No pooling or bypassing limits | Implemented | `crates/vc-store/src/accounts.rs:52` | — | Priority only orders the list |
-| Automatic failover to another authorized provider | Partial | `e2e/routing.spec.ts` | 3a | An explicit offer, by design; no automatic switch |
+| Automatic failover to another authorized provider | Partial | `e2e/routing.spec.ts` | 3a | An explicit offer after a classified limit, auth or unreachable error, by design; no automatic switch |
 | Paid API fallback opt-in | Implemented | `sessions.rs:302-329`; `e2e/routing.spec.ts` | — | |
 | Configurable spending limits | Partial | `a_metered_send_over_its_limit_is_refused_unless_overridden_and_the_override_is_kept` | 2c | Enforced by the host; overrides recorded (`spending_overrides`). A limit never triggers for models without a provider price |
 
@@ -646,11 +649,11 @@ State is "Fixed in" a package, or "Open" with the package that will address it.
 | Retry of an interrupted task force-removes its worktree | `actor.rs:837-840` | Open (3b) |
 | Mission interrupted during planning becomes Failed and cannot be re-planned | `crates/vc-orchestrator/src/lib.rs:122-124` | Open (3b) |
 | Agent turns in missions wait without a deadline | `worker.rs:48-114` | Open (3b) |
-| `agents.handoff` drops the source session's working directory | `crates/vc-host/src/agents.rs:26-33` | Open (3a) |
-| `ContextPassport.decisions` is always empty but rendered and documented | `actor.rs:493` | Open (3a) |
-| Passport `constraints` and `next_action` are static strings | `actor.rs:501`, `:472-476` | Open (3a) |
-| `docs/ROADMAP.md` P3b says "Context Passport handoff"; the standalone handoff is a thinner structure | `docs/ROADMAP.md` | Open (3a) |
-| Fallback offer never appears for subscription agents (no rate-limit code from CLI or ACP) | `claude_code.rs:373-377`, `codex.rs:176-182`, `acp/transport.rs:523-535` | Open (3a) |
+| `agents.handoff` drops the source session's working directory | `crates/vc-host/src/agents.rs:26-33` | Fixed in 3a |
+| `ContextPassport.decisions` is always empty but rendered and documented | `actor.rs:493` | Fixed in 3a: the mission passport is the handoff package; empty fields are not rendered |
+| Passport `constraints` and `next_action` are static strings | `actor.rs:501`, `:472-476` | Fixed in 3a: removed from the package; the orchestrator's instructions follow it as their own prompt section |
+| `docs/ROADMAP.md` P3b says "Context Passport handoff"; the standalone handoff is a thinner structure | `docs/ROADMAP.md` | Fixed in 3a: both use the handoff package v2 |
+| Fallback offer never appears for subscription agents (no rate-limit code from CLI or ACP) | `claude_code.rs:373-377`, `codex.rs:176-182`, `acp/transport.rs:523-535` | Fixed in 3a: Claude Code maps a refused limit report or HTTP 429; Codex and ACP failures are rate limits while the agent's own current limit report says the limit is used up (`sessions.rs` `limit_reached`) |
 | `RoutingFallback.offer` and `allow_metered` have no backend consumer | `crates/vc-protocol/src/routing.rs:35-40` | Fixed in 2c: `agents.handoff` with `fallback: true` applies both. A handoff without the flag is a manual handoff and is not governed by the offer policy; a metered target still needs metered consent (ARCHITECTURE §7) |
 | Codex totals double-count cached input | `codex.rs:156`, `crates/vc-store/src/usage.rs:219-226` | Fixed in 2c, including rows stored earlier (migration 0017; `usage_provenance_migration_corrects_v16_codex_tokens_and_claude_costs`) |
 | Quota display wired to adapter id `claude-code` | `src/features/stack/StackPanel.tsx:106-109` | Fixed in 2c |

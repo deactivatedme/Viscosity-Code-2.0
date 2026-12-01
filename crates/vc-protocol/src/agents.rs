@@ -204,6 +204,10 @@ pub enum AgentEvent {
         status: ToolStatus,
         output: Option<String>,
         file_changes: Vec<AgentFileChange>,
+        /// The command's exit code, for agents that report one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        exit_code: Option<i64>,
     },
     PermissionRequested {
         request_id: String,
@@ -557,14 +561,26 @@ dto!(HandoffFile {
     kind: AgentChangeKind
 });
 dto!(HandoffPassport {
+    /// `objective`, `files` and `lastError` are kept for older clients; `package` holds them all.
     objective:String, messages:Vec<HandoffMessage>, dropped_messages:u32, files:Vec<HandoffFile>,
     last_error:Option<String>, markdown:String, source_adapter_id:String, source_adapter_name:String,
+    /// The handoff package (version 2). Absent from handoffs stored before it existed.
+    #[serde(default)] package: crate::HandoffPackage,
 });
 dto!(AgentHandoffParams {
     session_id:String, to_adapter_id:String, #[ts(optional)] model:Option<String>, #[ts(optional)] confirm_metered:Option<bool>,
     /// The handoff was taken from the fallback offer after an error, not chosen by hand: the
     /// routing policy's `fallback` settings apply to it.
     #[serde(default)] #[ts(optional)] fallback:Option<bool>,
+    /// Written by the user in the handoff dialog; each replaces the observed value when given.
+    #[serde(default)] #[ts(optional)] edits:Option<HandoffEdits>,
+});
+dto!(HandoffEdits {
+    #[serde(default)] #[ts(optional)] objective:Option<String>,
+    #[serde(default)] #[ts(optional)] requirements:Option<String>,
+    #[serde(default)] #[ts(optional)] acceptance_criteria:Option<Vec<String>>,
+    #[serde(default)] #[ts(optional)] decisions:Option<Vec<String>>,
+    #[serde(default)] #[ts(optional)] next_actions:Option<Vec<String>>,
 });
 
 dto!(UsageAttribution {

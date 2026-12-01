@@ -46,6 +46,14 @@ agent AS (
  message,NULL,id,task_key,NULL,NULL
  FROM mission WHERE kind='validation_result'
  UNION ALL
+ SELECT 'handoff:'||h.id||':'||s.id,h.created_at,'handoff','Handoff '||src.adapter_id||' → '||dst.adapter_id,
+ h.initiator,s.id,s.mission_id,NULL,NULL,NULL
+ FROM handoffs h JOIN agent_sessions src ON src.id=h.source_session_id
+ JOIN agent_sessions dst ON dst.id=h.target_session_id
+ JOIN agent_sessions s ON s.id IN (h.source_session_id,h.target_session_id)
+ WHERE s.workspace_id=?1 AND (?2 IS NULL OR s.id=?2) AND (?3 IS NULL OR s.mission_id=?3)
+ AND (?2 IS NOT NULL OR ?3 IS NOT NULL OR s.id=h.source_session_id)
+ UNION ALL
  SELECT 'checkpoint:'||c.id,c.created_at,'checkpoint',coalesce(c.name,
  CASE c.reason WHEN 'before_agent_turn' THEN 'Before agent turn' WHEN 'before_restore' THEN 'Before restore'
  WHEN 'before_merge' THEN 'Before merge' ELSE 'Manual checkpoint' END),

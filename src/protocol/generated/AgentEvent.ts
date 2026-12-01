@@ -20,7 +20,11 @@ export type AgentEvent = { "type": "sessionStarted", vendorSessionId: string, mo
  * A Codeshare guest wrote this prompt (as a proposal the owner sent, or a
  * funded direct send).
  */
-proposedBy?: ProposedBy, } | { "type": "assistantDelta", messageId: string, text: string, } | { "type": "assistantMessage", messageId: string, text: string, } | { "type": "thinking", messageId: string, text: string | null, } | { "type": "toolStarted", toolCallId: string, name: string, title: string, input: JsonValue, } | { "type": "toolFinished", toolCallId: string, status: ToolStatus, output: string | null, fileChanges: Array<AgentFileChange>, } | { "type": "permissionRequested", requestId: string, toolName: string, title: string, input: JsonValue, options: Array<AgentPermissionOption>, } | { "type": "permissionResolved", requestId: string, decision: Decision, 
+proposedBy?: ProposedBy, } | { "type": "assistantDelta", messageId: string, text: string, } | { "type": "assistantMessage", messageId: string, text: string, } | { "type": "thinking", messageId: string, text: string | null, } | { "type": "toolStarted", toolCallId: string, name: string, title: string, input: JsonValue, } | { "type": "toolFinished", toolCallId: string, status: ToolStatus, output: string | null, fileChanges: Array<AgentFileChange>, 
+/**
+ * The command's exit code, for agents that report one.
+ */
+exitCode?: bigint, } | { "type": "permissionRequested", requestId: string, toolName: string, title: string, input: JsonValue, options: Array<AgentPermissionOption>, } | { "type": "permissionResolved", requestId: string, decision: Decision, 
 /**
  * `host` when the host closed the request itself (the turn was cancelled, or the
  * host stopped while it was open). Absent when the request was answered.

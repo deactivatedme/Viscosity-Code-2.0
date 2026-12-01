@@ -9,7 +9,12 @@ import { useSetting } from "../settings/settingsStore";
 import { Greeting } from "../chat/ChatChrome";
 import { useAction } from "../../shell/useAction";
 import { ReplayDialog } from "../replay/ReplayDialog";
-import { HandoffCard, RoutingHint, SwitchAgent } from "./RoutingActions";
+import {
+  HandoffCard,
+  HandoffHistory,
+  RoutingHint,
+  SwitchAgent,
+} from "./RoutingActions";
 import type { RoutingResult } from "../../protocol/generated/RoutingResult";
 import { stackStore } from "../stack/StackUI";
 import { ArrowUp, Ellipsis, Plus, Square, X } from "lucide-react";
@@ -34,7 +39,7 @@ import type { AgentUI } from "./AgentUI";
 import { AgentConversation } from "./AgentConversation";
 import { displayAgentPath } from "./agentPaths";
 import { contextUsage } from "./conversation";
-import { codeshareStore } from "../codeshare/store";
+import { codeshareStore, isCodeshareGuest } from "../codeshare/store";
 import {
   GuestComposer,
   ProposalCards,
@@ -170,6 +175,7 @@ export function AgentPanel({
   const sessionId = selected?.id;
   const previousSession = useRef(sessionId);
 
+  // Same text as vc_agents::handoff::CONTINUE_PROMPT: a chained handoff skips it.
   const prefilled =
     selected?.handoffFrom && selected.lastSeq === 0
       ? "Continue from the handoff above."
@@ -213,8 +219,16 @@ export function AgentPanel({
         id: "agents.handoff.manual",
         title: "Hand Off to Another Agent…",
         category: "Agents",
-        hidden: true,
-        when: () => agentStore.getState().selected?.status === "idle",
+        // Any session, after an error too; only a running turn has to finish first.
+        when: () => {
+          const status = agentStore.getState().selected?.status;
+          return (
+            !!status &&
+            status !== "running" &&
+            status !== "awaitingPermission" &&
+            !isCodeshareGuest()
+          );
+        },
         run: async () => {
           const source = agentStore.getState().selected;
           if (!source) return;
@@ -232,7 +246,7 @@ export function AgentPanel({
     () =>
       registerCommand({
         id: "agents.handoff.switch",
-        title: "Switch Agent…",
+        title: "Hand Off To…",
         category: "Agents",
         hidden: true,
         when: () => agentStore.getState().policy?.fallback.offer === true,
@@ -777,6 +791,7 @@ export function AgentPanel({
             session={selected}
             target={adapter?.name ?? selected.adapterId}
           />
+          {!guest && <HandoffHistory ui={ui} session={selected} />}
           {offer?.sourceId === selected.id && (
             <SwitchAgent
               ui={ui}

@@ -112,29 +112,8 @@ payload!(MissionTask {
     base_sha: Option<String>, summary: Option<String>, waiting_for_permission: bool, conflicts: Vec<String>,
 });
 payload!(MissionEntry { #[ts(type = "number")] seq: u64, ts: String, task_key: Option<String>, kind: String, message: String });
-payload!(PassportTask {
-    key: String,
-    title: String,
-    description: String
-});
-payload!(PassportRepository {
-    base_ref: String,
-    branch: String,
-    head: String
-});
-payload!(PassportCompleted { task: String, summary: String, commit: String, files_changed: Vec<String> });
-payload!(PassportChanges {
-    stat: String,
-    patch: String
-});
-payload!(ContextPassport {
-    version: u32, objective: String, task: PassportTask, repository: PassportRepository,
-    relevant_files: Vec<String>, completed_work: Vec<PassportCompleted>, changes: PassportChanges,
-    decisions: Vec<String>, outstanding_problems: Vec<String>, test_results: Option<MissionValidationResult>,
-    review_findings: Vec<ReviewFinding>, constraints: Vec<String>, next_action: String,
-});
 payload!(MissionPassport {
-    passport: ContextPassport,
+    passport: crate::HandoffPackage,
     markdown: String
 });
 payload!(MissionCreateParams {

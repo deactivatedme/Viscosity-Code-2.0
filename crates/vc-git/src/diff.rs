@@ -136,6 +136,40 @@ impl Repo<'_> {
     pub fn diff_refs(&self, base: &str, head: &str) -> Result<GitDiffRefs> {
         let base = self.resolve_ref(base)?;
         let head = self.resolve_ref(head)?;
+        self.diff(&[base.as_str(), head.as_str()], PATCH_LIMIT)
+    }
+
+    /// The working tree (staged and unstaged) against HEAD, with untracked files listed
+    /// under status `?` and left out of the patch. A repository without commits lists its
+    /// files only.
+    pub fn diff_worktree(&self, limit: usize) -> Result<GitDiffRefs> {
+        let status = self.porcelain()?;
+        let mut diff = if status.has_commits {
+            self.diff(&["HEAD"], limit)?
+        } else {
+            GitDiffRefs {
+                files: Vec::new(),
+                patch: String::new(),
+                truncated: false,
+            }
+        };
+        for file in status
+            .files
+            .into_iter()
+            .filter(|file| file.untracked || !status.has_commits)
+        {
+            diff.files.push(GitChangedFile {
+                path: file.path,
+                orig_path: None,
+                status: if file.untracked { "?" } else { "A" }.into(),
+                additions: None,
+                deletions: None,
+            });
+        }
+        Ok(diff)
+    }
+
+    fn diff(&self, revs: &[&str], limit: usize) -> Result<GitDiffRefs> {
         let args = [
             "diff",
             "--no-ext-diff",
@@ -144,11 +178,12 @@ impl Repo<'_> {
             "--diff-filter=AMDR",
         ];
         let run = |flags: &[&str]| {
-            self.output(args.into_iter().chain(flags.iter().copied()).chain([
-                base.as_str(),
-                head.as_str(),
-                "--",
-            ]))
+            self.output(
+                args.into_iter()
+                    .chain(flags.iter().copied())
+                    .chain(revs.iter().copied())
+                    .chain(["--"]),
+            )
         };
         let statuses = run(&["--name-status", "-z"])?;
         let counts = run(&["--numstat", "-z"])?;
@@ -173,11 +208,11 @@ impl Repo<'_> {
         }
         let (patch, truncated) = self.git.limited_output(
             self.root(),
-            args.into_iter().chain([base.as_str(), head.as_str(), "--"]),
-            PATCH_LIMIT,
+            args.into_iter().chain(revs.iter().copied()).chain(["--"]),
+            limit,
         )?;
         let patch = String::from_utf8_lossy(&patch);
-        let cap = patch.floor_char_boundary(PATCH_LIMIT);
+        let cap = patch.floor_char_boundary(limit);
         Ok(GitDiffRefs {
             patch: patch[..cap].into(),
             files,

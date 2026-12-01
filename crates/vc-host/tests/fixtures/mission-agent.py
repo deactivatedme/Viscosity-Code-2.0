@@ -39,7 +39,7 @@ elif "Reviewer contract:" in prompt:
                           "message": "Use revised content."}] if request else [],
         }) + "\n```"
 else:
-    key = re.search(r"## Task ([\w-]+):", prompt).group(1)
+    key = re.search(r"^Task ([\w-]+):", prompt, re.M).group(1)
     task = next(task for task in config["tasks"] if task["key"] == key)
     def mark(stage):
         (markers / f"{key}.{stage}").touch()

@@ -29,6 +29,8 @@ import { objectState, updateWorkspaceState } from "../workspace/workspaceState";
 import { codeshareStore, isCodeshareGuest } from "../codeshare/store";
 import { wrapPersona } from "./conversation";
 import { lastSeq, mergeEvents } from "./eventLog";
+import { offerRows } from "./handoffOffer";
+import type { HandoffEdits } from "../../protocol/generated/HandoffEdits";
 
 type State = {
   adapters: AgentAdapterInfo[];
@@ -490,10 +492,15 @@ export class AgentUI {
     if (this.alive) agentStore.setState({ policy });
   }
 
-  async recommend(kind: TaskKind, workspaceId = this.editor.workspace.id) {
+  async recommend(
+    kind: TaskKind,
+    workspaceId = this.editor.workspace.id,
+    sessionId?: string,
+  ) {
     const result = await this.host.call("routing.recommend", {
       workspaceId,
       task: { kind, needsFileAccess: kind === "edit" },
+      ...(sessionId ? { sessionId } : {}),
     });
     if (getSetting("agents.showCliIntegrations")) return result;
     // ACP-first: the CLI integrations are not offered unless they are enabled.
@@ -505,24 +512,35 @@ export class AgentUI {
     };
   }
 
+  /** The agents that can take over `source`, each with why it is or is not offered. */
   async switchOffer(source: AgentSession, manual: boolean) {
     const policy = agentStore.getState().policy;
     const result = await this.recommend(
       source.taskKind ?? "edit",
       source.workspaceId,
+      source.id,
     );
-    const visible = (row: { adapterId: string; metered: boolean }) =>
-      row.adapterId !== source.adapterId &&
-      (!row.metered || manual || !!policy?.fallback.allowMetered);
-    return {
-      ranked: result.ranked.filter(visible),
-      excluded: result.excluded.filter(visible),
-    };
+    return offerRows(result, manual, !!policy?.fallback.allowMetered);
+  }
+
+  /** The handoff package as the host would build it now, before any edits. */
+  handoffPreview(sessionId: string) {
+    return this.host.call("agents.handoffPreview", { sessionId });
+  }
+
+  /** The stored handoffs from or to the session. */
+  async handoffs(sessionId: string) {
+    return (await this.host.call("agents.handoffs", { sessionId })).handoffs;
   }
 
   /** `fallback`: taken from the offer after an error, so the policy's fallback rules apply. */
-  async handoff(sessionId: string, toAdapterId: string, fallback = false) {
-    const params = { sessionId, toAdapterId, fallback };
+  async handoff(
+    sessionId: string,
+    toAdapterId: string,
+    fallback = false,
+    edits?: HandoffEdits,
+  ) {
+    const params = { sessionId, toAdapterId, fallback, edits };
     let session;
     try {
       session = await this.host.call("agents.handoff", params);

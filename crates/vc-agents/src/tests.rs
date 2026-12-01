@@ -499,3 +499,64 @@ mod codex_app_server_standin {
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 }
+
+/// Scripted fixtures (see `tests/fixtures/README.md`): a refused limit report or an HTTP 429
+/// is a rate limit; any other failed result stays a vendor error, and so does a Codex turn
+/// failure, whose text names no limit.
+#[test]
+fn limit_failures_are_rate_limit_errors_and_others_stay_vendor_errors() {
+    let code = |events: &[AgentEvent]| {
+        events.iter().find_map(|event| match event {
+            AgentEvent::Error { code, .. } => Some(*code),
+            _ => None,
+        })
+    };
+    for (file, expected) in [
+        (
+            include_str!("../tests/fixtures/claude-limit-rejected.ndjson"),
+            AgentErrorCode::RateLimit,
+        ),
+        (
+            include_str!("../tests/fixtures/claude-api-429.ndjson"),
+            AgentErrorCode::RateLimit,
+        ),
+        (
+            include_str!("../tests/fixtures/claude-api-500.ndjson"),
+            AgentErrorCode::VendorError,
+        ),
+    ] {
+        assert_eq!(code(&read(ClaudeParser::default(), file)), Some(expected));
+    }
+    // A refused report is remembered for its own turn only.
+    let mut parser = ClaudeParser::default();
+    let twice = format!(
+        "{}{}",
+        include_str!("../tests/fixtures/claude-limit-rejected.ndjson"),
+        include_str!("../tests/fixtures/claude-api-500.ndjson")
+            .lines()
+            .last()
+            .unwrap()
+    );
+    let codes = twice
+        .lines()
+        .flat_map(|line| parser.parse(line))
+        .filter_map(|event| match event {
+            AgentEvent::Error { code, .. } => Some(code),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        codes,
+        [AgentErrorCode::RateLimit, AgentErrorCode::VendorError]
+    );
+    assert_eq!(
+        code(&read(
+            CodexParser {
+                mode: "workspace-write".into(),
+                model: None,
+            },
+            include_str!("../tests/fixtures/codex-turn-failed.ndjson")
+        )),
+        Some(AgentErrorCode::VendorError)
+    );
+}

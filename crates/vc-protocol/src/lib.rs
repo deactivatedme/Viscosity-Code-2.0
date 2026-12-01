@@ -87,6 +87,8 @@ mod git;
 pub use git::*;
 mod missions;
 pub use missions::*;
+mod handoff;
+pub use handoff::*;
 
 payload!(RpcError {
     code: ErrorCode,

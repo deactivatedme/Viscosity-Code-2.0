@@ -1,6 +1,4 @@
-use super::{
-    Action, Result, contracts, db, lock, now, passport, services::Services, short, worker,
-};
+use super::{Action, Result, contracts, db, lock, now, services::Services, short, worker};
 use std::{collections::HashMap, future::Future, sync::Arc};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -31,6 +29,8 @@ pub struct Actor {
 }
 
 const PLANNER: &str = "";
+/// How an implementer works in a task worktree: the orchestrator commits and merges.
+const IMPLEMENT: &str = "Work only in the current task worktree. Make the requested change directly in the current directory. Do not commit or switch branches. Finish with a brief summary of what you changed.";
 
 impl Actor {
     pub fn new(
@@ -462,18 +462,20 @@ impl Actor {
                 let diff = self
                     .services
                     .repo(&m.integration_worktree, |repo| repo.diff_refs(base, commit))?;
-                completed_work.push(PassportCompleted {
-                    task: dep.key.clone(),
-                    summary: dep.summary.clone().unwrap_or_default(),
-                    commit: commit.clone(),
-                    files_changed: diff.files.into_iter().map(|file| file.path).collect(),
-                });
+                let files = diff
+                    .files
+                    .into_iter()
+                    .map(|file| file.path)
+                    .collect::<Vec<_>>();
+                completed_work.push(format!(
+                    "Task {} ({commit}) [{}]: {}",
+                    dep.key,
+                    files.join(", "),
+                    dep.summary.as_deref().unwrap_or_default()
+                ));
             }
         }
-        let mut changes = PassportChanges {
-            stat: String::new(),
-            patch: String::new(),
-        };
+        let mut changes = None;
         if let Some(commit) = &task.commit_sha {
             let base = if review {
                 self.services
@@ -484,48 +486,72 @@ impl Actor {
             let diff = self
                 .services
                 .repo(cwd, |repo| repo.diff_refs(&base, commit))?;
-            changes.stat = diff
-                .files
-                .iter()
-                .map(|file| format!("{} {}", file.status, file.path))
-                .collect::<Vec<_>>()
-                .join("\n");
-            changes.patch = diff.patch[..diff.patch.floor_char_boundary(200 * 1024)].to_owned();
+            let cap = diff.patch.floor_char_boundary(200 * 1024);
+            changes = Some(HandoffChanges {
+                stat: diff
+                    .files
+                    .iter()
+                    .map(|file| format!("{} {}", file.status, file.path))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                truncated: diff.truncated || cap < diff.patch.len(),
+                patch: diff.patch[..cap].to_owned(),
+            });
         }
-        let next_action = if review {
-            crate::review_contract::REVIEW
-        } else {
-            "Make the requested change directly in the current directory. Do not commit or switch branches. Finish with a brief summary of what you changed."
-        };
-        let passport = ContextPassport {
-            version: 1,
-            objective: m.goal.clone(),
-            task: PassportTask {
-                key: task.key.clone(),
-                title: task.title.clone(),
-                description: task.description.clone(),
-            },
-            repository: PassportRepository {
-                base_ref: m.base_ref.clone(),
-                branch: task.branch.clone().unwrap_or_default(),
-                head,
-            },
+        let mut known_failures: Vec<String> = task.error.iter().cloned().collect();
+        known_failures.extend(task.review.iter().flat_map(|review| {
+            review.findings.iter().map(|finding| {
+                format!(
+                    "Review {:?} — {}:{} — {}",
+                    finding.severity, finding.file, finding.line, finding.message
+                )
+            })
+        }));
+        let validation = m.options.validation.as_ref();
+        let passport = HandoffPackage {
+            version: HANDOFF_VERSION,
+            objective: Some(m.goal.clone()),
+            requirements: Some(format!(
+                "Task {}: {}\n{}",
+                task.key, task.title, task.description
+            )),
+            // The mission's validation command is the check the orchestrator applies.
+            acceptance_criteria: validation
+                .map(|v| format!("`{}` exits with code 0", v.argv.join(" ")))
+                .into_iter()
+                .collect(),
             relevant_files: task.files.clone(),
-            completed_work,
+            repository: Some(HandoffRepository {
+                cwd: cwd.to_owned(),
+                branch: task.branch.clone(),
+                worktree: Some(cwd.to_owned()),
+                head: Some(head),
+                base_ref: Some(m.base_ref.clone()),
+            }),
             changes,
-            decisions: Vec::new(),
-            outstanding_problems: task.error.iter().cloned().collect(),
-            test_results: task.validation.clone(),
-            review_findings: task
-                .review
-                .as_ref()
-                .map(|r| r.findings.clone())
-                .unwrap_or_default(),
-            constraints: vec!["Work only in the current task worktree.".into()],
-            next_action: next_action.into(),
+            completed_steps: completed_work,
+            tests: task
+                .validation
+                .iter()
+                .map(|result| HandoffCommand {
+                    command: result.command.join(" "),
+                    exit_code: result.exit_code.map(i64::from),
+                    status: if result.timed_out {
+                        "timed out"
+                    } else if result.exit_code == Some(0) {
+                        "ok"
+                    } else {
+                        "error"
+                    }
+                    .into(),
+                    output_tail: result.output_tail.clone(),
+                })
+                .collect(),
+            known_failures,
+            ..HandoffPackage::default()
         };
         let result = MissionPassport {
-            markdown: passport::render_markdown(&passport),
+            markdown: vc_agents::handoff::render(&passport, None),
             passport,
         };
         let key = task.key.clone();
@@ -599,7 +625,10 @@ impl Actor {
             "implementing",
             "Implementer turn started.",
         )?;
-        let prompt = self.build_passport(index, false)?.markdown;
+        let prompt = format!(
+            "{}\n## Orchestrator instructions\n{IMPLEMENT}\n",
+            self.build_passport(index, false)?.markdown
+        );
         let services = self.services.clone();
         let tx = self.sender.clone();
         self.spawn(key.clone(), async move {
@@ -677,7 +706,11 @@ impl Actor {
             "reviewing",
             "Reviewer turn started.",
         )?;
-        let prompt = self.build_passport(index, true)?.markdown;
+        let prompt = format!(
+            "{}\n## Orchestrator instructions\n{}\n",
+            self.build_passport(index, true)?.markdown,
+            crate::review_contract::REVIEW
+        );
         self.spawn(
             key.clone(),
             worker::review(
@@ -858,6 +891,7 @@ impl Actor {
                     ));
                 }
                 if let (Some(path), Some(branch)) = (&task.worktree_path, &task.branch) {
+                    self.refuse_handed_off(path)?;
                     self.services
                         .remove(&self.current.mission, path, branch, true, true)?;
                 }
@@ -951,8 +985,39 @@ impl Actor {
         )
     }
 
+    /// A session handed off out of the mission works in `path` for the user, and no
+    /// driver knows of it: a forced removal would delete its work.
+    fn refuse_handed_off(&self, path: &str) -> Result<()> {
+        if !std::path::Path::new(path).exists() {
+            return Ok(());
+        }
+        let sessions = lock(&self.services.deps.store)?
+            .handed_off_into(path)
+            .map_err(db)?;
+        if sessions.is_empty() {
+            return Ok(());
+        }
+        Err(RpcError::conflict(format!(
+            "{} works in {path} after a handoff. Delete that session, or keep its changes elsewhere, first: this removes the worktree with any uncommitted work.",
+            sessions.join(", ")
+        ))
+        .with_details(serde_json::json!({"kind": "handed_off_worktree", "sessions": sessions})))
+    }
+
     fn cleanup(&self, discard: bool) -> Result<()> {
         let mission = &self.current.mission;
+        if discard {
+            for path in self
+                .current
+                .tasks
+                .iter()
+                .filter_map(|t| t.worktree_path.as_deref())
+            {
+                self.refuse_handed_off(path)?;
+            }
+            // A handed-off planner works in the integration worktree.
+            self.refuse_handed_off(&mission.integration_worktree)?;
+        }
         for task in &self.current.tasks {
             if (discard || task.status == Task::Merged)
                 && let (Some(path), Some(branch)) = (&task.worktree_path, &task.branch)

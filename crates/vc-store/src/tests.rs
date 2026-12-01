@@ -1326,3 +1326,103 @@ fn usage_provenance_migration_keeps_v16_snapshots_and_expires_limits_after_reset
         [("daily".to_owned(), 5.0, 6.25)]
     );
 }
+
+#[test]
+fn handoff_migration_keeps_v17_handoffs_and_lists_new_ones_from_both_sessions() {
+    use vc_protocol::*;
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("state.db");
+    let earlier = Connection::open(&file).unwrap();
+    earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    for (version, name, sql) in &MIGRATIONS[..17] {
+        earlier.execute_batch(sql).unwrap();
+        earlier
+            .execute(
+                "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                params![version, name],
+            )
+            .unwrap();
+    }
+    // A v17 handoff: the passport JSON column, without the package.
+    earlier.execute_batch(r#"
+        INSERT INTO workspaces VALUES ('w','/fixture','fixture','old','{}');
+        INSERT INTO agent_sessions VALUES ('a','w','codex','A',NULL,'plan',NULL,NULL,'/fixture/tree','vendor','error','2026-11-30T10:00:00Z','old',0,NULL,NULL,NULL,'edit',NULL,'arena-1',NULL);
+        INSERT INTO agent_sessions VALUES ('b','w','claude-code','B',NULL,'plan',NULL,NULL,'/fixture/tree',NULL,'idle','2026-11-30T11:00:00Z','old',0,NULL,'a','{"objective":"Fix it","messages":[],"droppedMessages":0,"files":[],"lastError":null,"markdown":"Old passport","sourceAdapterId":"codex","sourceAdapterName":"Codex"}','edit',NULL,'arena-1',NULL);
+    "#).unwrap();
+    drop(earlier);
+    let mut store = Store::open(&file).unwrap();
+    assert_eq!(
+        check_version(&store.connection).unwrap(),
+        MIGRATIONS.last().unwrap().0
+    );
+    let old = store.agent_session("b").unwrap().unwrap();
+    let passport = old.handoff.unwrap();
+    assert_eq!(passport.objective, "Fix it");
+    assert_eq!(passport.package, HandoffPackage::default());
+    assert!(store.handoffs("b").unwrap().is_empty());
+
+    let mut target = store.agent_session("a").unwrap().unwrap();
+    target.id = "c".into();
+    target.adapter_id = "claude-code".into();
+    target.handoff_from = Some("a".into());
+    target.status = AgentStatus::Idle;
+    target.created_at = "2026-11-30T12:00:00Z".into();
+    let record = HandoffRecord {
+        id: "h".into(),
+        source_session_id: "a".into(),
+        target_session_id: "c".into(),
+        package: HandoffPackage {
+            version: HANDOFF_VERSION,
+            objective: Some("Finish the parser".into()),
+            ..HandoffPackage::default()
+        },
+        created_at: target.created_at.clone(),
+        initiator: "fallback".into(),
+    };
+    store.handoff_insert(&target, &record).unwrap();
+    // Both handed-off sessions work in /fixture/tree; the source "a" is not counted.
+    for dir in ["/fixture/tree", "/fixture/tree/", "/fixture"] {
+        assert_eq!(store.handed_off_into(dir).unwrap(), ["B", "A"], "{dir}");
+    }
+    assert!(store.handed_off_into("/fixture/tre").unwrap().is_empty());
+    // A mission's planner and a task's reviewer must stay read-only when handed off.
+    store.connection.execute_batch(r#"
+        INSERT INTO missions VALUES ('m','w','M','g','completed','main','0','int','/fixture/int','{}','{}',NULL,NULL,'t','t','a',NULL);
+        INSERT INTO mission_tasks(mission_id,key,position,title,description,depends_on_json,files_json,status,session_id,review_session_id)
+            VALUES ('m','t1',0,'T','d','[]','[]','merged','impl','b');
+    "#).unwrap();
+    for (id, reader) in [("a", true), ("b", true), ("impl", false), ("c", false)] {
+        assert_eq!(store.is_mission_reader(id).unwrap(), reader, "{id}");
+    }
+    for id in ["a", "c"] {
+        let listed = store.handoffs(id).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].package, record.package);
+        assert_eq!(listed[0].initiator, "fallback");
+        let timeline = store
+            .timeline(TimelineQuery {
+                workspace_id: "w".into(),
+                kinds: Some(vec!["handoff".into()]),
+                text: None,
+                session_id: Some(id.into()),
+                mission_id: None,
+                before: None,
+                before_id: None,
+                limit: None,
+            })
+            .unwrap();
+        assert_eq!(timeline.entries.len(), 1, "{id}");
+        assert_eq!(timeline.entries[0].title, "Handoff codex → claude-code");
+        assert_eq!(timeline.entries[0].session_id.as_deref(), Some(id));
+    }
+    // An unknown initiator is refused by the schema.
+    let mut other = record.clone();
+    other.id = "h2".into();
+    other.initiator = "agent".into();
+    target.id = "d".into();
+    assert!(store.handoff_insert(&target, &other).is_err());
+    assert!(store.agent_session("d").unwrap().is_none(), "rolled back");
+    // Deleting either session removes the record.
+    store.agent_delete("a").unwrap();
+    assert!(store.handoffs("c").unwrap().is_empty());
+}

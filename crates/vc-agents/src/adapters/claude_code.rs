@@ -11,6 +11,8 @@ pub struct ClaudeCode {
 #[derive(Default)]
 pub struct ClaudeParser {
     message_id: Option<String>,
+    /// The latest `rate_limit_event` of this turn said `rejected`.
+    rejected: bool,
 }
 
 pub(crate) fn auth(text: &str, _: bool) -> AgentAuth {
@@ -313,6 +315,7 @@ impl process::Parser for ClaudeParser {
                         } else {
                             vec![]
                         },
+                        exit_code: None,
                     });
                 }
                 if events.is_empty() {
@@ -323,6 +326,7 @@ impl process::Parser for ClaudeParser {
             }
             (Some("rate_limit_event"), _) => {
                 let info = &row["rate_limit_info"];
+                self.rejected = info["status"] == "rejected";
                 let window = str_at(info, "rateLimitType");
                 let details = window
                     .as_ref()
@@ -361,6 +365,7 @@ impl process::Parser for ClaudeParser {
                     share: None,
                 };
                 let err = row["is_error"] == true;
+                let rejected = std::mem::take(&mut self.rejected);
                 let mut events = vec![event];
                 if err {
                     let message = str_at(&row, "result")
@@ -377,6 +382,8 @@ impl process::Parser for ClaudeParser {
                         .unwrap_or_else(|| "Claude Code reported a failed turn".into());
                     let code = if row["api_error_status"] == 401 || row["api_error_status"] == 403 {
                         AgentErrorCode::Auth
+                    } else if row["api_error_status"] == 429 || rejected {
+                        AgentErrorCode::RateLimit
                     } else {
                         AgentErrorCode::VendorError
                     };

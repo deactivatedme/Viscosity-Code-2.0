@@ -34,6 +34,10 @@ impl Host {
         let adapters = tokio::runtime::Handle::current()
             .block_on(self.agents.adapters())?
             .adapters;
+        let offer = match &params.session_id {
+            Some(id) => Some(self.handoff_offer(id, &adapters)?),
+            None => None,
+        };
         let mut accounts = self.accounts.list()?;
         accounts.retain(|account| chat_provider(&account.provider));
         let availability = self.availability(&adapters, &accounts)?;
@@ -112,6 +116,68 @@ impl Host {
                 spend_month: month,
             });
         }
-        Ok(vc_routing::recommend(&params.task, &policy, &candidates))
+        let mut result = vc_routing::recommend(&params.task, &policy, &candidates);
+        if let Some(offer) = offer {
+            let (ranked, refused): (Vec<_>, Vec<_>) = result
+                .ranked
+                .into_iter()
+                .partition(|row| offer(&row.adapter_id).is_none());
+            for row in refused {
+                result.excluded.push(RoutingExcluded {
+                    reason: offer(&row.adapter_id).unwrap_or_default(),
+                    adapter_id: row.adapter_id,
+                    name: row.name,
+                    metered: row.metered,
+                });
+            }
+            result.ranked = ranked;
+            // Routing already excludes agents that are not signed in. One whose sign-in
+            // cannot be read stays offered ("sign-in state unknown"), after confirmed ones.
+            let unknown = |id: &str| {
+                candidates
+                    .iter()
+                    .any(|c| c.adapter_id == id && c.auth_state == AuthState::Unknown)
+            };
+            result.ranked.sort_by_key(|row| unknown(&row.adapter_id));
+        }
+        Ok(result)
+    }
+
+    /// The handoff offer's rule for one session: why an agent cannot take it over, or
+    /// `None` when it can. The session's own agent and one whose manifest lacks a capability
+    /// the session used are not offered.
+    fn handoff_offer(
+        &self,
+        session_id: &str,
+        adapters: &[AgentAdapterInfo],
+    ) -> Result<impl Fn(&str) -> Option<String> + use<>> {
+        let session = self.agents.session(session_id)?;
+        let events = lock(&self.store)?
+            .agent_events(session_id, Some(0), None, u32::MAX)
+            .map_err(store_error)?;
+        let edited = events.iter().any(|entry| {
+            matches!(&entry.event, AgentEvent::ToolFinished { file_changes, .. } if !file_changes.is_empty())
+        });
+        let ran = events.iter().any(|entry| {
+            matches!(&entry.event, AgentEvent::ToolStarted { name, .. }
+                if vc_agents::handoff::is_shell_tool(name))
+        });
+        let manifests = adapters
+            .iter()
+            .map(|a| (a.descriptor.id.clone(), a.descriptor.capabilities.manifest))
+            .collect::<std::collections::HashMap<_, _>>();
+        Ok(move |id: &str| {
+            if id == session.adapter_id {
+                return Some("the session's current agent".into());
+            }
+            let manifest = manifests.get(id)?;
+            [
+                (edited, manifest.filesystem_operations, "file changes"),
+                (ran, manifest.terminal_commands, "terminal commands"),
+            ]
+            .into_iter()
+            .find(|(used, support, _)| *used && *support == CapabilitySupport::Unsupported)
+            .map(|(_, _, label)| format!("does not support {label}, which this session used"))
+        })
     }
 }

@@ -554,7 +554,7 @@ export function AgentConversation({
                     item.data.code,
                   ) && (
                     <Button size="sm" onClick={() => void switchAgent()}>
-                      Switch Agent…
+                      Hand Off To…
                     </Button>
                   )}
 

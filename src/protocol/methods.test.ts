@@ -112,6 +112,8 @@ const methods = {
   "routing.setPolicy": true,
   "routing.recommend": true,
   "agents.handoff": true,
+  "agents.handoffPreview": true,
+  "agents.handoffs": true,
   "servers.list": true,
   "servers.create": true,
   "servers.update": true,

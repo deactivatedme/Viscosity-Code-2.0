@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  ArrowRightLeft,
   BookOpen,
   CircleAlert,
   Files,
@@ -35,6 +36,7 @@ const labels: Record<string, string> = {
   approval: "Approval",
   mission: "Mission",
   checkpoint: "Checkpoint",
+  handoff: "Handoff",
 };
 const icons = {
   message: MessageSquare,
@@ -45,6 +47,7 @@ const icons = {
   permission: LockKeyhole,
   mission: GitBranch,
   checkpoint: BookOpen,
+  handoff: ArrowRightLeft,
 };
 type Row =
   { id: string; heading: string } | { id: string; entry: TimelineEntry };

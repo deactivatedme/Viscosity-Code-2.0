@@ -53,7 +53,13 @@ payload!(RoutingSet {
 });
 payload!(RoutingRecommend {
     workspace_id: String,
-    task: RoutingTask
+    task: RoutingTask,
+    /// A handoff offer for this session: its own agent is excluded, and so is every agent
+    /// whose manifest lacks a capability the session used. Agents whose sign-in state is
+    /// unknown are ranked after signed-in ones.
+    #[serde(default)]
+    #[ts(optional)]
+    session_id: Option<String>,
 });
 payload!(RoutingRank { adapter_id:String, name:String, metered:bool, reasons:Vec<String> });
 payload!(RoutingExcluded {

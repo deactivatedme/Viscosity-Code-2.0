@@ -263,14 +263,46 @@ impl SessionManager {
         effective_policy(&store, workspace)
     }
 
-    pub fn handoff(&self, req: AgentHandoffParams, cwd: String) -> Result<AgentSession> {
+    /// The handoff package the dialog shows before sending: built from the session's stored
+    /// events and what the host observed in its working directory.
+    pub fn handoff_preview(&self, id: &str, observed: HandoffPackage) -> Result<HandoffPackage> {
+        let store = mutex(&self.store)?;
+        let source = store.agent_session(id).map_err(db)?.ok_or_else(missing)?;
+        let entries = store
+            .agent_events(id, Some(0), None, u32::MAX)
+            .map_err(db)?;
+        let inherited = source.handoff.as_ref().map(|handoff| &handoff.package);
+        Ok(crate::handoff::package(&entries, inherited, observed, None))
+    }
+
+    /// The stored handoffs from or to a session.
+    pub fn handoffs(&self, id: &str) -> Result<HandoffList> {
+        let store = mutex(&self.store)?;
+        store.agent_session(id).map_err(db)?.ok_or_else(missing)?;
+        Ok(HandoffList {
+            handoffs: store.handoffs(id).map_err(db)?,
+        })
+    }
+
+    /// Hands the session to another agent. The receiving session runs in the source's
+    /// working directory (`cwd`, checked by the host), in `mode` when the host chose one
+    /// (a review continues read-only), else the adapter's default. It is not linked to the
+    /// source's mission or arena: no driver sends its prompts, so it is the user's session.
+    /// The link stays readable through the stored handoff record's source session.
+    pub fn handoff(
+        &self,
+        req: AgentHandoffParams,
+        cwd: String,
+        observed: HandoffPackage,
+        mode: Option<String>,
+    ) -> Result<AgentSession> {
         let jobs = mutex(&self.jobs)?;
         if jobs.contains_key(&req.session_id) {
             return Err(RpcError::conflict(
                 "Finish the current turn before handing off",
             ));
         }
-        let store = mutex(&self.store)?;
+        let mut store = mutex(&self.store)?;
         let source = store
             .agent_session(&req.session_id)
             .map_err(db)?
@@ -315,15 +347,22 @@ impl SessionManager {
         let name = self
             .resolve_adapter(&store, &source.adapter_id)
             .map_or_else(|_| source.adapter_id.clone(), |a| a.descriptor().name);
-        let handoff = crate::handoff::build(entries, &source.adapter_id, &name);
+        let inherited = source.handoff.as_ref().map(|handoff| &handoff.package);
+        let package = crate::handoff::package(&entries, inherited, observed, req.edits);
+        let handoff = crate::handoff::build(entries, &source.adapter_id, &name, package.clone());
         let ts = now();
+        let initiator = if req.fallback == Some(true) {
+            "fallback"
+        } else {
+            "user"
+        };
         let session = AgentSession {
             id: uuid::Uuid::new_v4().to_string(),
-            workspace_id: source.workspace_id,
+            workspace_id: source.workspace_id.clone(),
             adapter_id: req.to_adapter_id,
             title: label(&format!("Handoff: {}", source.title)),
             model: clean(req.model),
-            permission_mode: adapter.default_mode,
+            permission_mode: mode.unwrap_or(adapter.default_mode),
             persona_id: None,
             instructions: None,
             cwd,
@@ -336,7 +375,7 @@ impl SessionManager {
             task_kind: source.task_kind,
             review_of: None,
             arena_id: None,
-            handoff_from: Some(source.id),
+            handoff_from: Some(source.id.clone()),
             handoff: Some(Box::new(handoff)),
             effort: None,
             lifecycle: SessionLifecycle::Created,
@@ -346,10 +385,20 @@ impl SessionManager {
             task: None,
             last_error: None,
         };
-        store.agent_insert(&session).map_err(db)?;
+        let record = HandoffRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            source_session_id: source.id.clone(),
+            target_session_id: session.id.clone(),
+            package,
+            created_at: session.created_at.clone(),
+            initiator: initiator.into(),
+        };
+        store.handoff_insert(&session, &record).map_err(db)?;
         drop(store);
         drop(jobs);
         self.changed(&session);
+        // The source's view lists its handoffs: tell it one was added.
+        self.changed(&source);
         Ok(session)
     }
 
@@ -1234,13 +1283,24 @@ impl SessionManager {
         }
     }
 
-    fn append(&self, session: &mut AgentSession, event: AgentEvent) -> Result<()> {
+    fn append(&self, session: &mut AgentSession, mut event: AgentEvent) -> Result<()> {
         let (seq, ts) = if matches!(event, AgentEvent::AssistantDelta { .. }) {
             (None, now())
         } else {
-            let entry = mutex(&self.store)?
-                .agent_append(session, &event)
-                .map_err(db)?;
+            let mut store = mutex(&self.store)?;
+            if let AgentEvent::Error { code, message, .. } = &mut event
+                && matches!(
+                    code,
+                    AgentErrorCode::VendorError | AgentErrorCode::ProcessExit
+                )
+                && let Some(until) = limit_reached(&store, &session.adapter_id)?
+            {
+                *code = AgentErrorCode::RateLimit;
+                message.push_str(&format!(
+                    "\nThe agent's own limit report says its usage limit is reached until {until}."
+                ));
+            }
+            let entry = store.agent_append(session, &event).map_err(db)?;
             (Some(entry.seq), entry.ts)
         };
         let change = matches!(
@@ -1261,6 +1321,28 @@ impl SessionManager {
         }
         Ok(())
     }
+}
+
+/// A turn that failed while the agent's current limit report (its own, or its CLI's for an
+/// ACP variant) says the limit is used up failed on that limit: the reset time, RFC 3339.
+/// Codex and the ACP agents state no limit in their error messages, so the report is the
+/// only source; without a current report the error stays a vendor error.
+fn limit_reached(store: &Store, adapter_id: &str) -> Result<Option<String>> {
+    let key = limit_key(adapter_id);
+    Ok(store
+        .usage_limits()
+        .map_err(db)?
+        .limits
+        .into_iter()
+        .filter(|limit| {
+            limit.current
+                && limit_key(&limit.adapter_id) == key
+                && limit_exhausted(limit.status.as_deref(), limit.utilization)
+        })
+        .filter_map(|limit| limit.resets_at)
+        .reduce(f64::max)
+        .and_then(|until| chrono::DateTime::from_timestamp(until as i64, 0))
+        .map(|until| until.to_rfc3339()))
 }
 
 fn effective_policy(store: &Store, workspace: &str) -> Result<RoutingPolicy> {

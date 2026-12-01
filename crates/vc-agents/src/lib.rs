@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod adapters;
-mod handoff;
+pub mod handoff;
 pub mod permission_mcp;
 mod process;
 /// Pattern-based secret redaction, shared with the daemon's log.

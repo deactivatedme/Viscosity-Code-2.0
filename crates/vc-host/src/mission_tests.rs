@@ -232,12 +232,20 @@ async fn missions_parallel_dependencies_passport_gates_and_finish() {
         .await
         .unwrap();
     assert_eq!(
-        passport["passport"]["completedWork"]
+        passport["passport"]["completedSteps"]
             .as_array()
             .unwrap()
             .len(),
         2
     );
+    // The package carries no stock sentences: nothing the user or an agent wrote, nothing
+    // shown. The orchestrator's own instructions go to the agent outside the package.
+    assert_eq!(passport["passport"]["version"], 2);
+    assert_eq!(passport["passport"]["decisions"], json!([]));
+    assert_eq!(passport["passport"]["nextActions"], json!([]));
+    let markdown = passport["markdown"].as_str().unwrap();
+    assert!(markdown.contains("## Original requirements\nTask t3:"));
+    assert!(!markdown.contains("## Decisions") && !markdown.contains("Do not commit"));
     assert!(
         passport["markdown"]
             .as_str()
@@ -506,6 +514,33 @@ async fn missions_conflict_retry_cancel_and_restart() {
     let interrupted = f.get(&m.id).await;
     assert_eq!(interrupted.tasks[0].status, MissionTaskStatus::Interrupted);
     assert!(Path::new(interrupted.tasks[0].worktree_path.as_ref().unwrap()).exists());
+    // A session handed off out of the task works in its worktree for the user: retry, which
+    // force-removes the worktree, is refused until that session is deleted.
+    let handed = f
+        .host
+        .dispatch(
+            "agents.handoff",
+            json!({"sessionId": interrupted.tasks[0].session_id, "toAdapterId": "codex"}),
+        )
+        .await
+        .unwrap();
+    assert!(handed["missionId"].is_null());
+    assert_eq!(
+        handed["cwd"].as_str(),
+        interrupted.tasks[0].worktree_path.as_deref()
+    );
+    let refused = f
+        .host
+        .dispatch("missions.retryTask", json!({"missionId":m.id,"key":"t1"}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(refused.details.unwrap()["kind"], "handed_off_worktree");
+    assert!(Path::new(interrupted.tasks[0].worktree_path.as_ref().unwrap()).exists());
+    f.host
+        .dispatch("agents.deleteSession", json!({"sessionId": handed["id"]}))
+        .await
+        .unwrap();
     fs::File::create(f.marker("release")).unwrap();
     f.host
         .dispatch("missions.retryTask", json!({"missionId":m.id,"key":"t1"}))
@@ -696,4 +731,54 @@ async fn a_mission_refuses_a_reviewer_that_could_write_without_asking() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn a_handed_off_planner_stays_read_only_and_keeps_the_integration_worktree() {
+    let fixture = Fixture::new(Some(
+        json!({"noChanges":true,"tasks":[step("t1","result.txt",&[])]}),
+    ))
+    .await;
+    let m = fixture
+        .start(
+            json!({"approvePlan":false,"approveMerges":false}),
+            false,
+            false,
+        )
+        .await;
+    let ended = fixture.wait(&m.id, terminal).await;
+    assert_eq!(ended.mission.status, MissionStatus::NeedsAttention);
+    let handed = fixture
+        .host
+        .dispatch(
+            "agents.handoff",
+            json!({"sessionId": ended.mission.planner_session_id, "toAdapterId": "codex"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        handed["cwd"].as_str(),
+        Some(m.integration_worktree.as_str())
+    );
+    assert_eq!(handed["permissionMode"], "read-only");
+    let discard = json!({"missionId":m.id,"action":"discard","confirm":true});
+    let refused = fixture
+        .host
+        .dispatch("missions.finish", discard.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(refused.details.unwrap()["kind"], "handed_off_worktree");
+    assert!(Path::new(&m.integration_worktree).exists());
+    fixture
+        .host
+        .dispatch("agents.deleteSession", json!({"sessionId": handed["id"]}))
+        .await
+        .unwrap();
+    fixture
+        .host
+        .dispatch("missions.finish", discard)
+        .await
+        .unwrap();
+    assert!(!Path::new(&m.integration_worktree).exists());
 }

@@ -462,6 +462,12 @@
     "agents.handoff": {
       "access": "denied"
     },
+    "agents.handoffPreview": {
+      "access": "denied"
+    },
+    "agents.handoffs": {
+      "access": "denied"
+    },
     "servers.list": {
       "access": "denied"
     },

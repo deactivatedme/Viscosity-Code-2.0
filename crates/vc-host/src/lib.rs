@@ -211,6 +211,8 @@ handlers! {
     "routing.setPolicy" => routing_set,
     "routing.recommend" => routing_recommend,
     "agents.handoff" => agents_handoff,
+    "agents.handoffPreview" => agents_handoff_preview,
+    "agents.handoffs" => agents_handoffs,
     "servers.list" => servers_list,
     "servers.create" => servers_create,
     "servers.update" => servers_update,
@@ -1269,6 +1271,8 @@ mod adapter_contract_tests;
 
 #[cfg(test)]
 mod arena_tests;
+#[cfg(all(test, unix))]
+mod handoff_tests;
 #[cfg(test)]
 mod usage_tests;
 

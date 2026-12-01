@@ -192,27 +192,7 @@ impl Store {
     }
 
     pub fn agent_insert(&self, session: &AgentSession) -> Result<()> {
-        self.connection.execute(
-            "INSERT INTO agent_sessions VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,0,?14,?15,?16,?17,?18,?19,?20)",
-            params![
-                session.id,
-                session.workspace_id,
-                session.adapter_id,
-                session.title,
-                session.model,
-                session.permission_mode,
-                session.persona_id,
-                session.instructions,
-                session.cwd,
-                session.vendor_session_id,
-                status(session.status),
-                session.created_at,
-                session.updated_at,
-                session.mission_id,session.handoff_from,session.handoff.as_ref().map(serde_json::to_string).transpose()?,
-                task_kind(session.task_kind), session.review_of, session.arena_id, session.effort,
-            ],
-        )?;
-        Ok(())
+        insert(&self.connection, session)
     }
 
     pub fn agent_session(&self, id: &str) -> Result<Option<AgentSession>> {
@@ -368,4 +348,28 @@ impl Store {
             .execute("DELETE FROM agent_sessions WHERE id=?1", [id])?;
         Ok(())
     }
+}
+
+pub(crate) fn insert(connection: &Connection, session: &AgentSession) -> Result<()> {
+    connection.execute(
+        "INSERT INTO agent_sessions VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,0,?14,?15,?16,?17,?18,?19,?20)",
+        params![
+            session.id,
+            session.workspace_id,
+            session.adapter_id,
+            session.title,
+            session.model,
+            session.permission_mode,
+            session.persona_id,
+            session.instructions,
+            session.cwd,
+            session.vendor_session_id,
+            status(session.status),
+            session.created_at,
+            session.updated_at,
+            session.mission_id,session.handoff_from,session.handoff.as_ref().map(serde_json::to_string).transpose()?,
+            task_kind(session.task_kind), session.review_of, session.arena_id, session.effort,
+        ],
+    )?;
+    Ok(())
 }

@@ -419,6 +419,24 @@ impl Host {
                 "Confirm removal of all contestant worktrees before picking",
             ));
         }
+        // A session handed off out of the arena works in a contestant worktree for the user:
+        // removing it would delete that work.
+        for path in details
+            .contestants
+            .iter()
+            .filter_map(|c| c.worktree_path.as_deref())
+        {
+            let sessions = lock(&self.store)?
+                .handed_off_into(path)
+                .map_err(store_error)?;
+            if !sessions.is_empty() {
+                return Err(RpcError::conflict(format!(
+                    "{} works in {path} after a handoff. Delete that session, or keep its changes elsewhere, before removing the contestant worktrees.",
+                    sessions.join(", ")
+                ))
+                .with_details(serde_json::json!({"kind": "handed_off_worktree", "sessions": sessions})));
+            }
+        }
         let root = self.agents.root(&details.arena.workspace_id)?;
         for item in details.contestants {
             if let Some(path) = item.worktree_path {
