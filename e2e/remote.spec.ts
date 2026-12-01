@@ -4,7 +4,14 @@ import { expect } from "@playwright/test";
 import type { Page, WebSocketRoute } from "@playwright/test";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  readlink,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { wsConnection } from "../src/host/wsConnection";
 import { workspaceTest } from "./workspace-fixture";
@@ -993,6 +1000,7 @@ exec sleep 600
 
 test("this computer lists the processes its own backend owns and stops one", async ({
   page,
+  workspace,
 }) => {
   // A terminal of the local workspace is a process the local backend owns.
   await page.keyboard.press("Control+`");
@@ -1015,8 +1023,9 @@ test("this computer lists the processes its own backend owns and stops one", asy
   const owned = processes.getByRole("row").filter({ hasText: "Terminal" });
   await expect(owned).toHaveCount(1, { timeout: 15_000 });
   const pid = Number(await owned.getByRole("cell").first().innerText());
-  // A real process on this machine, measured from /proc.
+  // A real process on this machine, measured from /proc: the shell of this workspace.
   await readFile(`/proc/${pid}/stat`, "utf8");
+  expect(await readlink(`/proc/${pid}/cwd`)).toBe(workspace);
   await expect(owned.getByRole("cell").nth(5)).toHaveText(/^[\d.,\s]*\d$/);
   await expect(owned.getByRole("cell").nth(6)).toHaveText(/^\d+\.\d s$/);
   // Only an agent turn can be restarted.
