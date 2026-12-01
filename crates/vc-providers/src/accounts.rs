@@ -1,5 +1,9 @@
-use crate::{ErrorKind, Http, Provider, ProviderError, normalize_base, provider};
-use std::sync::{Arc, Mutex, MutexGuard};
+use crate::{
+    ErrorKind, Http, Provider, ProviderError,
+    devin::{self, DevinClient},
+    normalize_base, provider,
+};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use vc_protocol::*;
 use vc_secrets::{Secret, SecretStore};
 use vc_store::Store;
@@ -11,6 +15,7 @@ pub struct Accounts {
     secrets: Arc<dyn SecretStore>,
     operations: Mutex<()>,
     pub http: Http,
+    devin_base: OnceLock<String>,
 }
 fn lock<T>(guard: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
     guard
@@ -65,9 +70,31 @@ fn secret(value: Secret) -> Result<Secret> {
     }
     Ok(value)
 }
+/// A Devin organisation id is opaque (the vendor shows both `org-` and `org_` prefixes).
+fn org(provider: &str, value: Option<String>) -> Result<Option<String>> {
+    let value = value
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    match value {
+        Some(_) if provider != DEVIN_PROVIDER => Err(RpcError::invalid_params(
+            "Only a Devin account has an organisation ID",
+        )),
+        Some(id)
+            if id.len() > 200
+                || !id.bytes().all(|b| b.is_ascii_graphic())
+                || !devin::segment(&id) =>
+        {
+            Err(RpcError::invalid_params(
+                "Enter an organisation ID without spaces, up to 200 bytes",
+            ))
+        }
+        value => Ok(value),
+    }
+}
 fn safe_fields(account: &ProviderAccount, key: &Secret) -> Result<()> {
     if [&account.alias, &account.base_url]
         .into_iter()
+        .chain(&account.org_id)
         .any(|field| field.contains(key.expose()))
     {
         return Err(RpcError::invalid_params(
@@ -83,6 +110,7 @@ impl Accounts {
             secrets,
             operations: Mutex::default(),
             http: Http::new()?,
+            devin_base: OnceLock::new(),
         })
     }
     pub fn status(&self) -> SecretStoreStatus {
@@ -185,6 +213,7 @@ impl Accounts {
         };
         let mut a = ProviderAccount {
             id: uuid::Uuid::new_v4().to_string(),
+            org_id: org(&req.provider, req.org_id)?,
             provider: req.provider,
             alias: alias(&req.alias)?,
             auth_method: req.auth_method,
@@ -254,6 +283,24 @@ impl Accounts {
         if let Some(enabled) = req.enabled {
             a.enabled = enabled;
         }
+        // An empty value clears it. Followed sessions belong to the organisation they were
+        // started in, so it cannot change under them.
+        if let Some(value) = req.org_id {
+            let next = org(&a.provider, Some(value))?;
+            if next != a.org_id {
+                let followed = lock(&self.store)?
+                    .devin_sessions()
+                    .map_err(db)?
+                    .iter()
+                    .any(|session| session.account_id == a.id);
+                if followed {
+                    return Err(RpcError::conflict(
+                        "Stop following this account's Devin sessions before changing its organisation ID",
+                    ));
+                }
+                a.org_id = next;
+            }
+        }
         if let Some(priority) = req.priority {
             a.priority = priority;
         }
@@ -308,18 +355,29 @@ impl Accounts {
     }
     pub fn check(&self, id: &str) -> Result<AccountStatus> {
         let a = self.get(id)?;
+        let wait = tokio::runtime::Handle::current();
+        // A Devin account has no models: its check is the self endpoint.
+        let mut identity = None;
         let result = match self.credential(&a) {
-            Ok(key) => {
-                tokio::runtime::Handle::current().block_on(self.http.models(&a, key.as_ref()))
-            }
+            Ok(Some(key)) if a.provider == DEVIN_PROVIDER => wait
+                .block_on(devin::whoami(&self.http, self.devin_base(), &key))
+                .map(|me| {
+                    identity = Some(me);
+                    Vec::new()
+                }),
+            Ok(key) => wait.block_on(self.http.models(&a, key.as_ref())),
             Err(error) => Err(error),
         };
         let status = match &result {
             Ok(models) => AccountStatus {
                 state: AccountStatusKind::Ok,
                 checked_at: now(),
-                message: None,
-                model_count: Some(models.len().try_into().unwrap_or(u32::MAX)),
+                message: identity
+                    .as_ref()
+                    .map(|me| format!("Principal type: {}", me.principal_type)),
+                model_count: identity
+                    .is_none()
+                    .then(|| models.len().try_into().unwrap_or(u32::MAX)),
             },
             Err(error) => AccountStatus {
                 state: match error.kind {
@@ -338,9 +396,68 @@ impl Accounts {
                 "The account changed while the connection check was running",
             ));
         }
-        lock(&self.store)?
-            .update_provider_status(id, &status, result.as_deref().ok())
+        let mut store = lock(&self.store)?;
+        // The vendor's organisation id fills an empty field; it never replaces the user's.
+        if let Some(found) = identity.and_then(|me| me.org_id)
+            && a.org_id.is_none()
+            && let Ok(Some(found)) = org(&a.provider, Some(found))
+        {
+            let mut a = a.clone();
+            a.org_id = Some(found);
+            store.save_provider_account(&a).map_err(db)?;
+        }
+        store
+            .update_provider_status(
+                id,
+                &status,
+                result
+                    .as_deref()
+                    .ok()
+                    .filter(|_| a.provider != DEVIN_PROVIDER),
+            )
             .map_err(db)?;
         Ok(status)
+    }
+
+    fn devin_base(&self) -> &str {
+        self.devin_base.get().map_or(devin::BASE, String::as_str)
+    }
+    /// Conformance testing only: sends Devin requests to a loopback server instead of the
+    /// documented host. Accounts keep showing the documented base URL.
+    pub fn devin_redirect(&self, base: &str) -> Result<()> {
+        if !base.starts_with("http://") || !crate::is_loopback_base(base) {
+            return Err(RpcError::invalid_params(
+                "The Devin test endpoint must be an http:// loopback URL",
+            ));
+        }
+        self.devin_base
+            .set(base.trim_end_matches('/').into())
+            .map_err(|_| RpcError::conflict("The Devin test endpoint is already set"))
+    }
+    /// The client for a Devin account's organisation, with its key read from the secret store.
+    pub fn devin(&self, id: &str) -> Result<DevinClient> {
+        let a = self.get(id)?;
+        if a.provider != DEVIN_PROVIDER {
+            return Err(RpcError::invalid_params("That is not a Devin account"));
+        }
+        if !a.enabled {
+            return Err(RpcError::unavailable("This Devin account is disabled"));
+        }
+        let org = a.org_id.clone().ok_or_else(|| {
+            RpcError::invalid_params(
+                "This Devin account has no organisation ID. Edit the account and enter it.",
+            )
+        })?;
+        let key = self
+            .credential(&a)
+            .map_err(devin::rpc)?
+            .ok_or_else(|| RpcError::unavailable("This account has no stored API key"))?;
+        Ok(DevinClient {
+            http: self.http.clone(),
+            base: self.devin_base().into(),
+            org,
+            key,
+            account: a.id,
+        })
     }
 }

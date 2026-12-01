@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod accounts;
 mod catalogue;
+pub mod devin;
 mod stream;
 pub use accounts::{Accounts, valid_env_name};
 pub use catalogue::{Provider, catalogue, is_loopback_base, normalize_base, provider};
@@ -74,6 +75,9 @@ fn vendor_message(value: &Value) -> Option<&str> {
         .as_str()
         .or_else(|| value["error"].as_str())
         .or_else(|| value["message"].as_str())
+        // RFC 9457 problem details (Devin): the explanation, else the summary.
+        .or_else(|| value["detail"].as_str())
+        .or_else(|| value["title"].as_str())
 }
 fn transport(error: reqwest::Error) -> ProviderError {
     let msg = if error.is_timeout() {

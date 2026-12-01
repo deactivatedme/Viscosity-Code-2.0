@@ -33,6 +33,8 @@ payload!(ProviderAccount {
     id:String, provider:String, alias:String, auth_method:AccountAuth, env_var:Option<String>,
     base_url:String, metered:bool, enabled:bool, priority:i32, status:Option<AccountStatus>,
     created_at:String, updated_at:String, allow_plain_http:bool, has_secret:bool,
+    /// A Devin account's organisation id; no other provider has one.
+    #[serde(default)] org_id:Option<String>,
 });
 payload!(AccountList { accounts:Vec<ProviderAccount> });
 payload!(AccountId { id: String });
@@ -60,6 +62,8 @@ pub struct AccountCreate {
     pub metered: Option<bool>,
     #[ts(optional)]
     pub allow_plain_http: Option<bool>,
+    #[ts(optional)]
+    pub org_id: Option<String>,
 }
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +82,8 @@ pub struct AccountUpdate {
     pub enabled: Option<bool>,
     #[ts(optional)]
     pub priority: Option<i32>,
+    #[ts(optional)]
+    pub org_id: Option<String>,
 }
 
 #[cfg(test)]

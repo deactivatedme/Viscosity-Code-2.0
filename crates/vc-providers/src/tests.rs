@@ -76,6 +76,7 @@ fn account(provider: &str, base: String) -> ProviderAccount {
         updated_at: String::new(),
         allow_plain_http: false,
         has_secret: true,
+        org_id: None,
     }
 }
 fn message() -> Vec<Message> {
@@ -408,4 +409,201 @@ async fn anthropic_and_gemini_share_redacted_http_and_sse_error_handling() {
             requests.await.unwrap();
         }
     }
+}
+
+/// Devin's REST API against the same one-shot conformance server. The request and response
+/// shapes are the ones read in the vendor's beta SDK; the live API was not contacted.
+#[tokio::test]
+async fn devin_requests_errors_and_redaction() {
+    use crate::devin::{DevinClient, rpc, whoami};
+    let key = Secret::new(FIXTURE.into());
+    let devin = |base: String| DevinClient {
+        http: Http::new().unwrap(),
+        base,
+        org: "org/1".into(),
+        key: Secret::new(FIXTURE.into()),
+        account: "account".into(),
+    };
+    let json = "Content-Type: application/json\r\n";
+
+    // The session list nests its filters under `qs[...]`; ids are path segments, never paths.
+    let session = format!(
+        r#"{{"session_id":"devin-1","url":"https://app.devin.ai/sessions/devin-1","status":"running","status_detail":"working","title":"Echo {FIXTURE}","acus_consumed":0.5,"created_at":1780000000,"updated_at":1780000000000,"pull_requests":[{{"pr_url":"https://github.com/a/b/pull/1","pr_state":null}}],"tags":[]}}"#
+    );
+    let list = format!(r#"{{"items":[{session}],"end_cursor":"next","has_next_page":true}}"#);
+    let (base, seen) = server(vec![
+        response(200, json, &list),
+        response(200, json, &session),
+        response(
+            200,
+            json,
+            r#"{"principal_type":"pat_user","user_id":"u","org_id":null}"#,
+        ),
+    ])
+    .await;
+    let client = devin(base.clone());
+    let page = client.list(Some("a b"), Some(5)).await.unwrap();
+    assert_eq!(
+        (page.end_cursor.as_deref(), page.has_next_page, page.total),
+        (Some("next"), true, None)
+    );
+    let first = &page.items[0];
+    // Nothing the vendor echoes carries the key into a result.
+    assert_eq!(first.title.as_deref(), Some("Echo [redacted]"));
+    assert_eq!(first.created_at, first.updated_at);
+    assert_eq!(first.pull_requests[0].state, None);
+    client.get("../../self").await.unwrap();
+    let me = whoami(&client.http, &base, &key).await.unwrap();
+    assert_eq!((me.principal_type.as_str(), me.org_id), ("pat_user", None));
+    let heads = seen
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|request| request.head)
+        .collect::<Vec<_>>();
+    assert!(heads[0].starts_with(
+        "GET /v3/organizations/org%2F1/sessions?qs%5Bafter%5D=a+b&qs%5Bfirst%5D=5 HTTP/1.1"
+    ));
+    assert!(heads[1].starts_with("GET /v3/organizations/org%2F1/sessions/..%2F..%2Fself HTTP/1.1"));
+    assert!(heads[2].starts_with("GET /v3/self HTTP/1.1"));
+    for head in heads {
+        assert!(
+            head.to_ascii_lowercase()
+                .contains(&format!("authorization: bearer {FIXTURE}"))
+        );
+    }
+
+    // `.` and `..` would be dropped from the path, sending the request elsewhere: refused
+    // before anything is sent (nothing listens on this base).
+    let nowhere = devin("http://127.0.0.1:9".into());
+    for id in ["", ".", ".."] {
+        let error = nowhere.terminate(id).await.unwrap_err();
+        assert_eq!(error.kind, ErrorKind::InvalidRequest, "{id:?}");
+        let error = nowhere.send(id, "Hi").await.unwrap_err();
+        assert_eq!(error.kind, ErrorKind::InvalidRequest, "{id:?}");
+    }
+    let mut dotted = devin("http://127.0.0.1:9".into());
+    dotted.org = "..".into();
+    assert_eq!(
+        dotted.list(None, None).await.unwrap_err().kind,
+        ErrorKind::InvalidRequest
+    );
+    // A successful answer is read up to a ceiling, not buffered whole.
+    let huge = format!(r#"{{"items":[],"pad":"{}"}}"#, "x".repeat(8 * 1024 * 1024));
+    let (base, _) = server(vec![response(200, json, &huge)]).await;
+    let error = devin(base).list(None, None).await.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Protocol);
+    assert!(error.message.contains("8 MiB"));
+
+    // RFC 9457 problem bodies: the explanation is the message; a redirect is never followed.
+    for (status, body, message, code, kind) in [
+        (
+            401,
+            format!(r#"{{"title":"Unauthorized","status":401,"detail":"Bad key {FIXTURE}"}}"#),
+            "Bad key [redacted]",
+            ErrorCode::PermissionDenied,
+            "auth",
+        ),
+        (
+            403,
+            r#"{"title":"Forbidden","status":403}"#.into(),
+            "Forbidden",
+            ErrorCode::PermissionDenied,
+            "auth",
+        ),
+        (
+            429,
+            r#"{"title":"Too Many Requests","status":429,"detail":"Slow down"}"#.into(),
+            "Slow down",
+            ErrorCode::Unavailable,
+            "rate_limit",
+        ),
+        (
+            404,
+            r#"{"detail":"Session not found"}"#.into(),
+            "Session not found",
+            ErrorCode::NotFound,
+            "not_found",
+        ),
+        (
+            422,
+            r#"{"detail":"prompt is required"}"#.into(),
+            "prompt is required",
+            ErrorCode::InvalidParams,
+            "invalid_request",
+        ),
+        (
+            307,
+            String::new(),
+            "Provider returned HTTP 307",
+            ErrorCode::Unavailable,
+            "other",
+        ),
+    ] {
+        let (base, seen) = server(vec![response(
+            status,
+            "Retry-After: 17\r\nLocation: http://unreachable.invalid/\r\n",
+            &body,
+        )])
+        .await;
+        let error = rpc(devin(base).get("devin-1").await.unwrap_err());
+        assert_eq!((error.code, error.message.as_str()), (code, message));
+        let details = error.details.unwrap();
+        assert_eq!(
+            details,
+            json!({"vendor":"devin","kind":kind,"status":status,"retryAfterSecs":17})
+        );
+        assert_eq!(seen.await.unwrap().len(), 1);
+    }
+    let (base, _) = server(vec![response(200, "", "<html>proxy</html>")]).await;
+    let error = devin(base).get("devin-1").await.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Protocol);
+    let (base, _) = server(vec![response(
+        200,
+        json,
+        r#"{"session_id":"devin-1","status":"running"}"#,
+    )])
+    .await;
+    let error = devin(base).get("devin-1").await.unwrap_err();
+    assert_eq!(error.message, "Devin returned a session without url");
+}
+
+#[test]
+fn devin_base_is_documented_and_the_test_endpoint_is_loopback_only() {
+    let devin = provider("devin").unwrap();
+    assert_eq!(
+        normalize_base(devin, None, false).unwrap(),
+        "https://api.devin.ai"
+    );
+    for other in [
+        "http://127.0.0.1:9",
+        "https://api.devin.ai.example.com",
+        "https://api.devin.ai/v1",
+    ] {
+        assert!(normalize_base(devin, Some(other), true).is_err(), "{other}");
+    }
+    assert_eq!(devin.info().auth_methods, [AccountAuth::ApiKey]);
+    let store = std::sync::Arc::new(std::sync::Mutex::new(
+        vc_store::Store::open(":memory:").unwrap(),
+    ));
+    let accounts = Accounts::new(
+        store,
+        std::sync::Arc::new(vc_secrets::MemoryStore::default()),
+    )
+    .unwrap();
+    for refused in [
+        "https://127.0.0.1:9",
+        "http://example.com",
+        "http://127.0.0.1.example.com",
+    ] {
+        assert!(accounts.devin_redirect(refused).is_err(), "{refused}");
+    }
+    accounts.devin_redirect("http://127.0.0.1:9/").unwrap();
+    assert_eq!(
+        accounts
+            .devin_redirect("http://127.0.0.1:10")
+            .unwrap_err()
+            .code,
+        ErrorCode::Conflict
+    );
 }

@@ -1,6 +1,7 @@
 import { ArchitectureMap } from "../intelligence/IntelligenceView";
 import { ProjectMemory } from "../intelligence/Memory";
 import { WorkflowsPanel } from "../workflows/WorkflowsPanel";
+import { DevinPanel } from "../devin/DevinPanel";
 import { HealthPanel } from "../health/HealthPanel";
 import { ExternalFile } from "../lsp/ExternalFile";
 import { ArenaBoard } from "../arena/ArenaBoard";
@@ -73,6 +74,7 @@ function Tab({
     "architecture-map": "Architecture Map",
     "project-memory": "Project Memory",
     workflows: "Workflows",
+    devin: "Devin Cloud",
     arena: "Arena",
     "arena-new": "Compare Agents",
     "arena-scoreboard": "Arena Scoreboard",
@@ -437,6 +439,8 @@ function EditorGroup({
           <ProjectMemory editor={session} />
         ) : tab?.kind === "workflows" ? (
           <WorkflowsPanel host={session.connection} mission={missions} />
+        ) : tab?.kind === "devin" ? (
+          <DevinPanel />
         ) : tab?.kind === "health" ? (
           <HealthPanel editor={session} />
         ) : tab?.kind === "external-file" ? (

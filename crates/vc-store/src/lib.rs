@@ -4,6 +4,8 @@ mod agents;
 mod arena;
 mod backgrounds;
 mod checkpoints;
+mod devin;
+pub use devin::now;
 mod health;
 mod memory;
 mod missions;
@@ -93,6 +95,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         15,
         "0015_agent_session_facts.sql",
         include_str!("../migrations/0015_agent_session_facts.sql"),
+    ),
+    (
+        16,
+        "0016_devin.sql",
+        include_str!("../migrations/0016_devin.sql"),
     ),
 ];
 

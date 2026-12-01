@@ -190,7 +190,8 @@ export function restoreGroups(
               kind === "health" ||
               kind === "architecture-map" ||
               kind === "project-memory" ||
-              kind === "workflows") &&
+              kind === "workflows" ||
+              kind === "devin") &&
             path === ""
           )
             return [tabKey(kind, "")];

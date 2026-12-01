@@ -120,6 +120,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | `ssh-connection:{connectionId}` | `servers.disconnect`, `servers.helperInstall`, `servers.helperUninstall`, `servers.daemonStop`, `servers.attach`, `servers.detach`, `servers.processStop`, `servers.processRestart`, `servers.projectAdd` |
 | `tunnel:{tunnelId}` | `tunnels.check`, `tunnels.remove` |
 | `collab:{path}` | `collab.open`, `collab.update`, `collab.awareness`, `collab.save`, `collab.close` |
+| `devin-session:{accountId}:{sessionId}` | `devin.sendMessage`, `devin.terminate`, `devin.track`, `devin.untrack` |
 | Unordered (host) | `host.hello`, `host.processes`, `host.processStop`, `host.processRestart` |
 | Unordered (workspace) | `workspace.open`, `workspace.recent`, `workspace.forgetAll` |
 | Unordered (settings) | `settings.getAll` |
@@ -148,6 +149,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | Unordered (review) | `review.start` |
 | Unordered (arena) | `arena.create`, `arena.list`, `arena.get`, `arena.scoreboard` |
 | Unordered (proposals) | `agents.resolveProposal`, `agents.listProposals` |
+| Unordered (devin) | `devin.info`, `devin.createSession`, `devin.listSessions`, `devin.getSession`, `devin.messages`, `devin.tracked` |
 | Unordered (share) | `share.start`, `share.stop`, `share.status`, `share.update`, `share.createInvite`, `share.revokeInvite`, `share.participants`, `share.acceptJoin`, `share.rejectJoin`, `share.setPermissions`, `share.kick`, `share.audit`, `share.markSessionShared`, `share.markTerminalShared`, `share.chatSend`, `share.openFile`, `share.join`, `share.leave`, `share.reconnect` |
 
 ### Method inventory
@@ -166,6 +168,7 @@ Implemented methods are listed in `crates/vc-protocol/methods.json`. Namespaces:
 | `git.*` | status, diff, branches, stage/commit, worktrees | 1–5 |
 | `lsp.*` | language-server lifecycle and requests | 1+ |
 | `providers.*`, `accounts.*`, `routing.*`, `usage.*` | Subscription Stack | 2–3 |
+| `devin.*` | Devin cloud sessions over Devin's REST API v3 (integration kind `cloud-api`): create, list, get, messages, send, terminate, follow; the host polls followed sessions and emits `devin.sessionChanged` | 2 |
 | `agents.*`, `sessions.*` | agent runtime | 2 |
 | `ssh.*`, `servers.*`, `tunnels.*` | Remote Development Hub | 4 |
 | `tasks.*`, `handoff.*`, `review.*` | Agent Swarm, Context Passport | 5 |

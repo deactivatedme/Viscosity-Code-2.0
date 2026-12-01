@@ -33,6 +33,7 @@ export function AccountForm({
   const [base, setBase] = useState(account?.baseUrl ?? "");
   const [metered, setMetered] = useState(account?.metered ?? true);
   const [plain, setPlain] = useState(account?.allowPlainHttp ?? false);
+  const [org, setOrg] = useState(account?.orgId ?? "");
   const [presence, setPresence] = useState<{
     name: string;
     present: boolean;
@@ -90,6 +91,8 @@ export function AccountForm({
         baseUrl: baseEditable
           ? base.trim() || provider.defaultBaseUrl || undefined
           : undefined,
+        // Empty clears it on an update.
+        orgId: providerId === "devin" ? org.trim() : undefined,
       };
       if (account) await ui.update({ id: account.id, ...values });
       else
@@ -213,6 +216,25 @@ export function AccountForm({
               </small>
             )}
           </label>
+        )}
+        {providerId === "devin" && (
+          <>
+            <label>
+              Organisation ID
+              <TextInput
+                aria-label="Organisation ID"
+                value={org}
+                placeholder="Shown in Devin's organisation settings"
+                onChange={(event) => setOrg(event.target.value)}
+              />
+            </label>
+            <p className={styles.muted}>
+              Devin sessions belong to an organisation. If Devin reports the
+              organisation of this key, the connection check fills it in;
+              otherwise enter it here. Sessions run in Devin's cloud and are
+              billed by Devin.
+            </p>
+          </>
         )}
         {baseEditable && (
           <label>

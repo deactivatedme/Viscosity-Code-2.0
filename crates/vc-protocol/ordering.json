@@ -215,6 +215,19 @@
         "collab.save",
         "collab.close"
       ]
+    },
+    {
+      "prefix": "devin-session",
+      "fields": [
+        "accountId",
+        "sessionId"
+      ],
+      "methods": [
+        "devin.sendMessage",
+        "devin.terminate",
+        "devin.track",
+        "devin.untrack"
+      ]
     }
   ],
   "unordered": [
@@ -374,6 +387,12 @@
     "share.leave",
     "share.reconnect",
     "agents.resolveProposal",
-    "agents.listProposals"
+    "agents.listProposals",
+    "devin.info",
+    "devin.createSession",
+    "devin.listSessions",
+    "devin.getSession",
+    "devin.messages",
+    "devin.tracked"
   ]
 }

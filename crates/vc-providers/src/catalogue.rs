@@ -9,6 +9,8 @@ pub enum Provider {
     Ollama,
     LmStudio,
     Compatible,
+    /// Devin's cloud agent API: sessions, not chat. See `devin.rs`.
+    Devin,
 }
 impl Provider {
     fn descriptor(self) -> ProviderDescriptor {
@@ -55,11 +57,20 @@ impl Provider {
                 None,
                 "Custom endpoint",
             ),
+            Self::Devin => (
+                vc_protocol::DEVIN_PROVIDER,
+                "Devin",
+                Some(crate::devin::BASE),
+                "Devin cloud sessions (REST API v3). Not a chat provider; billed by Devin",
+            ),
         };
         let auth_methods = if matches!(self, Self::Ollama | Self::LmStudio) {
             vec![AccountAuth::None]
         } else if self == Self::Compatible {
             vec![AccountAuth::ApiKey, AccountAuth::EnvVar, AccountAuth::None]
+        } else if self == Self::Devin {
+            // The key lives only in the OS credential store.
+            vec![AccountAuth::ApiKey]
         } else {
             vec![AccountAuth::ApiKey, AccountAuth::EnvVar]
         };
@@ -90,7 +101,7 @@ impl Provider {
         self.descriptor()
     }
 }
-const PROVIDERS: [Provider; 7] = [
+const PROVIDERS: [Provider; 8] = [
     Provider::OpenAi,
     Provider::Anthropic,
     Provider::Gemini,
@@ -98,6 +109,7 @@ const PROVIDERS: [Provider; 7] = [
     Provider::Ollama,
     Provider::LmStudio,
     Provider::Compatible,
+    Provider::Devin,
 ];
 pub fn catalogue() -> Vec<ProviderDescriptor> {
     PROVIDERS.map(Provider::descriptor).into()

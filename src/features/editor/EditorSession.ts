@@ -239,6 +239,7 @@ export class EditorSession extends EditorDisk {
       | "stats-card"
       | "health"
       | "workflows"
+      | "devin"
       | "architecture-map"
       | "project-memory",
   ) {

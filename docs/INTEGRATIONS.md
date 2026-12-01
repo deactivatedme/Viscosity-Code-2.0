@@ -490,6 +490,25 @@ pull-request URL (scenario E) needs REST v3: it returns `pull_requests[].pr_url`
 stays as it is. `devin acp --cloud` relays stdio ACP to Devin's cloud; it is recorded here and not
 relied on, because whether it streams to a plain ACP v1 client is untested.
 
+**What the app implements (package 2b).** Methods `devin.*` on the host. A Devin API account
+holds a `cog_` key in the OS credential store only and an organisation id the user enters (filled
+from `/v3/self` when it reports one; never replaced; an empty value clears it, and it cannot change
+while sessions of the account are followed). Session and organisation ids `.` and `..` are refused,
+because a URL would drop them as path segments. Requests go only to `https://api.devin.ai` and
+redirects are refused; `viscosityd --devin-test-endpoint <http loopback URL>` points them at a
+conformance server for tests and is accepted only with `--insecure-memory-secrets`, so no key from
+the OS credential store is sent there. Successful answers are read up to 8 MiB. Create sends `prompt`, `title` and `max_acu_limit` only. The
+organisation list is read with `qs[first]` and `qs[after]`; messages with flat `first` and `after`.
+`created_at` and `updated_at` are read as seconds below 1e11 and milliseconds above (their unit is
+unconfirmed). Followed sessions are polled every 15 s, with doubling backoff per session and the
+vendor's `Retry-After` for every session of that account on a 429. Polling stops at `exit`, `error`,
+`suspended`, and `running` with detail `finished`. A message wakes the session: it is polled again
+(for up to 10 minutes while it still reports itself settled, since the vendor resumes a suspended
+session by itself) until an answer shows it active or ended. An answer to a request older than
+the stored one is not kept, so a slow poll cannot undo a terminate. A 401 is `permission_denied` with
+`details.kind` `auth` and the vendor's (redacted) message. None of this was run against the live
+API.
+
 | Item | Detail |
 | --- | --- |
 | Base URL | `https://api.devin.ai` (Repo and Pkg); header `Authorization: Bearer <cog_ token>` |

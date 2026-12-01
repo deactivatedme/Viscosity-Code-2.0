@@ -46,7 +46,7 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | 1c | Server manager facts and diagnostics | Done, reviewed, repaired (`ca46df4`); the five minor items left open by its verification are fixed in 1d |
 | 1d | Server packaging, setup script, password auth test | Done, reviewed, repaired (not yet committed) |
 | 2a | OpenCode and Grok Build over ACP, capability manifest, lifecycle | Implemented, not yet reviewed (not yet committed). OpenCode and Grok Build are verified against scripted stand-ins only: no vendor binary or account exists here |
-| 2b | Devin REST v3 cloud adapter | Not started |
+| 2b | Devin REST v3 cloud adapter | Implemented, not yet reviewed (not yet committed). Verified only against a local conformance server written from the research; the live Devin API was not contacted and field names rest on the vendor's beta SDK |
 | 2c | Codex account and limit reads, usage corrections | Not started |
 | 3a | Handoff package v2, rate-limit classification, fallback offer | Not started |
 | 3b | Orchestrator: cancelled turn, timeouts, reassignment, retry in place | Not started |
@@ -65,7 +65,7 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | B Parallel development: three tasks, three agents, one worktree each; progress and test results in the dashboard | Partial | A mission plans, runs implementers in parallel in managed worktrees, validates and reviews; the mission board shows status, changed files and validation results | A dashboard across missions and standalone sessions (3c); assigning tasks to chosen agents without a planner turn (None); three live agents were not run | `crates/vc-host/src/mission_tests.rs:170`, `:320`; Playwright `e2e/missions.spec.ts`; stand-in agents |
 | C Agent handoff: provider hits its limit, transfer to another authorized provider with a structured handoff | Partial | Handoff backend and passport; the offer appears after a 429 from an HTTP API account; metered targets need explicit consent | Subscription CLI and ACP agents never emit a rate-limit code, so the offer never appears for them; manual handoff is disabled on an errored session; the handoff drops the source working directory; most §7 fields are absent (3a); mission task reassignment (3b) | `crates/vc-agents/src/handoff.rs:95`; Playwright `e2e/routing.spec.ts:177` (HTTP account only) |
 | D Connection failure: desktop stays responsive, local sessions available, remote sessions recover known state | Implemented | Remote daemon outlives the connection; the UI follows the host's SSH reconnect with backoff, shows the last diagnostic, offers Work Locally; same `instanceId` continues the turn, a new one shows it interrupted | Text streamed during the gap is not replayed until the final message; `host.eventsLost` is not handled by every view. Unverified on: desktop webview, `systemd --user`, a separate machine | Playwright `e2e/remote.spec.ts` (SSH cut twice, remote service ended once), `e2e/reconnect.spec.ts`; `cargo test -p viscosityd`; Vitest `reconnect.test.ts`, `eventLog.test.ts`, `AgentUI.test.ts` |
-| E Devin: delegate a GitHub issue, inspect real cloud-session status and artifacts | Planned | Only the local `devin acp` built-in: handshake verified on 2026-11-28, first prompt stopped at sign-in | REST v3 adapter (2b); GitHub issue references (4b). Live verification is Blocked without a Devin `cog_` key | Not verified |
+| E Devin: delegate a GitHub issue, inspect real cloud-session status and artifacts | Partial | Devin API account (key in the credential store, organisation id), issue URL validated, prompt shown and spend confirmed against the named account, cloud session created, polled, listed with status as reported, pull requests, structured output, ACUs, messages, send, terminate | Live verification is Blocked without a Devin `cog_` key; GitHub issue references through `gh` (4b); audit record (4a) | `e2e/devin.spec.ts` and `crates/vc-host/src/devin_tests.rs` against a local conformance server only |
 | F Security: sensitive action is displayed, user approves or rejects, decision is recorded | Partial | Permission requests are shown and answered for Claude Code (MCP bridge) and ACP agents; request and decision are stored as session events and appear in the Timeline | No durable audit log; a cancelled turn records a denial indistinguishable from the user's; chosen option and actor are not stored; native Codex never asks; destructive Git methods take no host-side confirmation (4a) | `crates/viscosityd/tests/agents.rs:166`, `:519-614`; Playwright `e2e/agents.spec.ts:206` |
 | G Honest usage: no remaining usage exposed, dashboard shows unavailable | Partial | Unknown values render "Unavailable"; "Quota: Unavailable" for tools without a snapshot; reported and estimated cost are separate | Codex totals double-count cached input; limit snapshots never expire; the quota card is wired to one adapter id; ACP sessions are absent from the ledger; no "unsupported" class (2c) | `src/features/stack/usageModel.ts`; Playwright `e2e/routing.spec.ts` (usage row). No test for an adapter with unsupported usage |
 | H Restart recovery: projects, task history, provider configs, resumable sessions | Partial | Workspaces, settings, accounts, servers, sessions and missions persist; turns left running are marked interrupted and resume where the vendor supports it; unsaved editor buffers are restored | A mission interrupted while planning cannot be re-planned; retrying an interrupted task discards its worktree; a permission request pending at a crash is never closed (3b, 4a) | `restarting_an_agent_host_interrupts_running_sessions` (`crates/vc-host/src/tests.rs:427`); `mission_tests.rs:454`; Playwright `e2e/editor.spec.ts` |
@@ -78,11 +78,11 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | OpenAI Codex | Implemented | `crates/vc-agents/src/adapters/codex.rs`; ACP built-in `codex-acp` | 2c | Live on 2026-11-28. File edits under `workspace-write` are Blocked on a host where the Codex sandbox starts |
 | OpenCode | Partial | Built-in `opencode-acp` (`acp/mod.rs`); `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here); no live turn |
 | Grok Build | Partial | Built-in `grok-acp` (`acp/mod.rs`); `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here); no live turn |
-| Devin | Partial | `crates/vc-agents/src/adapters/acp/mod.rs:60-69` | 2b | Local CLI over ACP only, handshake verified; the cloud API is absent |
+| Devin | Partial | Local CLI: `crates/vc-agents/src/adapters/acp/mod.rs:60-69`. Cloud: `crates/vc-providers/src/devin.rs`, `crates/vc-host/src/devin.rs` | 2b | Local CLI over ACP, handshake verified. Cloud sessions over REST v3 (`cloud-api`): conformance server only, no live call |
 | Cursor optional, must not be required | Implemented | `e2e/workspace-fixture.ts` (ACP built-ins overridden to absent paths) | — | Built-in `cursor-agent acp`; turn stops at the vendor's payment gate |
 | Additional providers through a plugin architecture | Partial | `crates/vc-agents/src/adapters/acp/mod.rs:149-204`; extension `acpAgents` | 2a | ACP agents and OpenAI-compatible endpoints are data; other kinds need code |
 | Actual supported integration, no simulated chat | Implemented | Audit: nothing simulated outside tests | — | Stand-ins exist only in tests; see the defect on env-gated real-agent tests |
-| Distinguish native CLI, Agent SDK, ACP, provider API, cloud agent, subscription, metered API | Partial | Kinds `native-cli`, `acp`, `http-api` (`claude_code.rs:49`, `acp/mod.rs:214`, `http_api.rs:34`) | 2a, 2b | `cloud-api` kind planned; Agent SDK is not used |
+| Distinguish native CLI, Agent SDK, ACP, provider API, cloud agent, subscription, metered API | Partial | Kinds `native-cli`, `acp`, `http-api` (`claude_code.rs:49`, `acp/mod.rs:214`, `http_api.rs:34`); `cloud-api` (`devin.info`, `vc-protocol/src/devin.rs`) | 2a, 2b | `cloud-api` is Devin only; Agent SDK is not used |
 | Never assume a subscription grants API access | Implemented | `crates/vc-agents/src/sessions.rs:302-329` (metered consent) | — | Ground rules in `docs/INTEGRATIONS.md` |
 | Never scrape credentials, bypass limits, or pretend authentication succeeded | Implemented | `claude_code.rs:16-39`, `codex.rs:15-39` (unknown output maps to Unknown) | — | No account pooling: `crates/vc-store/src/accounts.rs:52` |
 
@@ -259,17 +259,17 @@ hand as a custom ACP agent.
 
 | Requirement | Status | Evidence | Package | Notes |
 | --- | --- | --- | --- | --- |
-| Integration through the documented API | Planned | — | 2b | REST v3; field names rest on the vendor's beta SDK |
-| Authentication | Planned | — | 2b | `cog_` key in the OS credential store |
-| Create cloud tasks | Planned | — | 2b | |
-| View active sessions | Planned | — | 2b | |
-| Task status | Planned | — | 2b | |
-| Stream or poll progress | Planned | — | 2b | REST has polling only |
-| View outputs | Planned | — | 2b | |
-| Repository and pull-request references | Planned | — | 2b, 4b | |
-| Cancel where supported | Planned | — | 2b | |
-| Errors and usage where available | Planned | — | 2b | `acus_consumed`; no plan or remaining quota |
-| Devin runs in its own cloud; no local runtime | Planned | — | 2b | `cloud-api` kind |
+| Integration through the documented API | Implemented | `crates/vc-providers/src/devin.rs`; `crates/vc-host/src/devin_tests.rs` | 2b | REST v3; field names rest on the vendor's beta SDK. Conformance server only |
+| Authentication | Implemented | `crates/vc-providers/src/accounts.rs` (`check`, `devin`); `crates/vc-host/src/devin_tests.rs` `account_check_uses_the_self_endpoint_and_reports_the_vendors_refusal` | 2b | `cog_` key in the OS credential store only; `/v3/self` reports the principal type; organisation id from the user, filled from `/v3/self` when it reports one |
+| Create cloud tasks | Implemented | `devin.createSession`; `e2e/devin.spec.ts` | 2b | Sends only `prompt`, `title`, `max_acu_limit`; explicit spend confirmation naming the account |
+| View active sessions | Implemented | `devin.listSessions` (vendor cursor, `qs[...]`), `devin.tracked`; Devin view and unified session list | 2b | |
+| Task status | Implemented | `devin.getSession`; `vc-protocol/src/devin.rs` (`devin_status`, `devin_lifecycle`) | 2b | Unknown values shown as `unknown (<value>)` |
+| Stream or poll progress | Implemented | `Host::watch_devin`; `crates/vc-host/src/devin_tests.rs` `polling_reports_changes_backs_off_and_stops_at_a_settled_session`, `tracked_sessions_are_polled_again_after_a_restart`, `a_rate_limit_pauses_only_the_account_it_was_sent_to` | 2b | Polling only (15 s, backoff, Retry-After per account); stops at exit, error, suspended and running+finished; a message wakes a settled session; stale answers are not kept; tracked sessions persist (migration 0016) |
+| View outputs | Implemented | Devin view: pull requests, structured output, messages | 2b | Attachments are not shown |
+| Repository and pull-request references | Partial | `pull_requests[]` shown as links; GitHub issue URL validated | 2b, 4b | `repos` is not sent (format unconfirmed); `gh` operations are 4b |
+| Cancel where supported | Implemented | `devin.terminate` (`DELETE .../sessions/{id}`) with confirmation | 2b | No cancel-turn endpoint exists |
+| Errors and usage where available | Implemented | `devin_sessions.acus_consumed` with provenance `reported`; vendor messages on 401/404/422/429 | 2b | No plan or remaining quota endpoint: "Unavailable" |
+| Devin runs in its own cloud; no local runtime | Implemented | Execution environment "Devin cloud"; nothing runs locally | 2b | `cloud-api` kind |
 
 ### Cursor
 
@@ -401,7 +401,7 @@ Standalone handoff today is `HandoffPassport` (`crates/vc-protocol/src/agents.rs
 | Unified dashboard: Codex | Partial | `crates/vc-store/src/usage.rs` | 2c | Tokens only, and totals are inflated (see defects) |
 | Unified dashboard: OpenCode | Partial | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Reported tokens per turn; no cost, plan or allowance over ACP. Scripted stand-in only (no vendor binary here) |
 | Unified dashboard: Grok Build | Partial | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Reported tokens and cost per turn; no plan or allowance. Scripted stand-in only (no vendor binary here) |
-| Unified dashboard: Devin | Planned | — | 2b | |
+| Unified dashboard: Devin | Partial | Devin view (`src/features/devin/DevinPanel.tsx`) | 2b | Reported ACUs per session and for followed sessions; not in the usage ledger (`usage_records` is per agent turn); remaining quota Unavailable |
 | Unified dashboard: future providers | Partial | `src/features/stack/StackPanel.tsx:63-70` | 2c | The tool list follows registered adapters; the quota card is tied to one adapter id |
 | Authenticated account | Partial | `claude_code.rs:30-38` | 2c | Sign-in method only; identity is not shown; ACP variants report unknown |
 | Plan or entitlement | Partial | `claude auth status` | 2c | Claude only |
@@ -638,7 +638,7 @@ State is "Fixed in" a package, or "Open" with the package that will address it.
 | ACP manifest hard-codes `resume: false`, `model_selection: false` | `crates/vc-agents/src/adapters/acp/mod.rs` | Fixed in 2a (per-session in the manifest, settled on the session) |
 | Native CLI model lists are hard-coded strings | `codex.rs`, `claude_code.rs` | Fixed in 2a: shown as "Suggested models" with free entry; `modelDiscovery` is `unsupported` |
 | Unknown ACP session updates stored as diagnostic rows; agent-initiated mode changes dropped | `acp/updates.rs`, `acp/transport.rs` | Fixed in 2a (`scripted_acp_turns_permissions_cancel_and_failures`) |
-| "Devin" built-in is the local CLI; Devin, Cursor and Antigravity are handshake-only | `acp/mod.rs:60-69` | Open (2b for the cloud API; live turns Blocked by account state) |
+| "Devin" built-in is the local CLI; Devin, Cursor and Antigravity are handshake-only | `acp/mod.rs:60-69` | Cloud API added in 2b (conformance server only); live turns still Blocked by account state |
 | Permission request pending at a host crash is never closed | `sessions.rs` | Fixed in 2a: closed on start with `resolvedBy: host` (`restarting_an_agent_host_interrupts_running_sessions`) |
 | Cancelled turn records a denial indistinguishable from the user's | `crates/vc-agents/src/permission_mcp.rs:103-116` | Open (4a) |
 | No owner-side audit log; the only one is Codeshare's, in memory | `crates/vc-host/src/share/mod.rs` | Open (4a) |

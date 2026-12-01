@@ -34,7 +34,8 @@ impl Host {
         let adapters = tokio::runtime::Handle::current()
             .block_on(self.agents.adapters())?
             .adapters;
-        let accounts = self.accounts.list()?;
+        let mut accounts = self.accounts.list()?;
+        accounts.retain(|account| chat_provider(&account.provider));
         let store = lock(&self.store)?;
         let (today, month) = store.metered_spend().map_err(store_error)?;
         let settings = store.get_all("user").map_err(store_error)?;

@@ -8,6 +8,7 @@ export type TabKind =
   | "project-memory"
   | "health"
   | "workflows"
+  | "devin"
   | "external-file"
   | "settings"
   | "server"
@@ -36,6 +37,7 @@ const prefixes = [
   "project-memory",
   "health",
   "workflows",
+  "devin",
   "external-file",
   "settings",
   "stack",
@@ -93,6 +95,7 @@ export function workspaceFile(tab: TabDescriptor) {
     "project-memory",
     "health",
     "workflows",
+    "devin",
     "external-file",
     "settings",
     "stack",

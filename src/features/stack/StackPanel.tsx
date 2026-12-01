@@ -241,8 +241,10 @@ function Row({
               : unavailable}
           {account.status && (
             <small>
-              {new Date(account.status.checkedAt).toLocaleTimeString()} ·{" "}
-              {account.status.modelCount ?? unavailable} models
+              {new Date(account.status.checkedAt).toLocaleTimeString()}
+              {account.provider === "devin"
+                ? ` · organisation ${account.orgId ?? "not set"}`
+                : ` · ${account.status.modelCount ?? unavailable} models`}
             </small>
           )}
           {account.status?.message && <small>{account.status.message}</small>}
@@ -289,9 +291,11 @@ function Row({
               disabled={checking[id]}
               action={() => ui.check(id)}
             />
-            <Button size="sm" aria-expanded={expanded} onClick={switchModels}>
-              Models
-            </Button>
+            {account.provider !== "devin" && (
+              <Button size="sm" aria-expanded={expanded} onClick={switchModels}>
+                Models
+              </Button>
+            )}
             <Action command={`stack.${id}.edit`} label="Edit" action={edit} />
             <Action
               command={`stack.${id}.delete`}

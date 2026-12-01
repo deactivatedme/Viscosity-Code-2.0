@@ -5,6 +5,7 @@ mod agents;
 mod arena;
 mod backgrounds;
 mod checkpoints;
+mod devin;
 mod extension_format;
 mod extensions;
 mod git;
@@ -81,6 +82,8 @@ pub struct Host {
     allowed_roots: Option<Arc<Vec<PathBuf>>>,
     host_version: String,
     instance_id: String,
+    /// Milliseconds between polls of tracked Devin sessions.
+    devin_interval: Arc<std::sync::atomic::AtomicU64>,
     launch_path: Option<String>,
     share: Arc<share::Shares>,
     origins: Arc<Vec<String>>,
@@ -331,9 +334,20 @@ handlers! {
     "agents.proposePrompt" => owner_propose,
     "agents.resolveProposal" => owner_resolve,
     "agents.listProposals" => owner_proposals,
+    "devin.info" => devin_info,
+    "devin.createSession" => devin_create,
+    "devin.listSessions" => devin_list,
+    "devin.getSession" => devin_get,
+    "devin.messages" => devin_messages,
+    "devin.sendMessage" => devin_send,
+    "devin.terminate" => devin_terminate,
+    "devin.track" => devin_track,
+    "devin.untrack" => devin_untrack,
+    "devin.tracked" => devin_tracked,
 }
 
 const ACCOUNTS_CHANGED: &str = "accounts.changed";
+const DEVIN_CHANGED: &str = "devin.sessionChanged";
 const MISSION_CHANGED: &str = "missions.changed";
 const MISSION_TASK: &str = "missions.taskChanged";
 const MISSION_LOG: &str = "missions.log";
@@ -571,6 +585,7 @@ impl Host {
             allowed_roots,
             host_version: config.host_version,
             instance_id: uuid::Uuid::new_v4().to_string(),
+            devin_interval: Arc::new(devin::INTERVAL_MS.into()),
             launch_path: config
                 .launch_path
                 .and_then(|path| path.into_os_string().into_string().ok()),
@@ -624,6 +639,7 @@ impl Host {
             "collab.saved",
             "collab.externalChange",
             "share.proposal",
+            DEVIN_CHANGED,
             // Delivered by a transport, never sent on the bus.
             EVENTS_LOST,
         ]
@@ -662,6 +678,7 @@ impl Host {
             if let Some(host) = self.weak.upgrade() {
                 Self::watch_health(&host);
                 Self::watch_index(&host);
+                Self::watch_devin(&host);
             }
         });
         let (_, handler) = METHODS

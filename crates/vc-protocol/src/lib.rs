@@ -81,6 +81,8 @@ mod routing;
 pub use routing::*;
 mod accounts;
 pub use accounts::*;
+mod devin;
+pub use devin::*;
 mod git;
 pub use git::*;
 mod missions;

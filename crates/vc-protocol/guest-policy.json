@@ -917,6 +917,36 @@
       "params": {
         "sessionId": "session_is_shared"
       }
+    },
+    "devin.info": {
+      "access": "denied"
+    },
+    "devin.createSession": {
+      "access": "denied"
+    },
+    "devin.listSessions": {
+      "access": "denied"
+    },
+    "devin.getSession": {
+      "access": "denied"
+    },
+    "devin.messages": {
+      "access": "denied"
+    },
+    "devin.sendMessage": {
+      "access": "denied"
+    },
+    "devin.terminate": {
+      "access": "denied"
+    },
+    "devin.track": {
+      "access": "denied"
+    },
+    "devin.untrack": {
+      "access": "denied"
+    },
+    "devin.tracked": {
+      "access": "denied"
     }
   },
   "events": {

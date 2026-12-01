@@ -37,6 +37,7 @@ fn account(row: &Row<'_>) -> rusqlite::Result<ProviderAccount> {
         updated_at: row.get(11)?,
         allow_plain_http: row.get(12)?,
         has_secret: false,
+        org_id: row.get(13)?,
     })
 }
 impl Store {
@@ -55,10 +56,10 @@ impl Store {
     }
     pub fn save_provider_account(&self, a: &ProviderAccount) -> Result<()> {
         let status = a.status.as_ref().map(serde_json::to_string).transpose()?;
-        self.connection.execute("INSERT INTO provider_accounts VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+        self.connection.execute("INSERT INTO provider_accounts VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
            ON CONFLICT(id) DO UPDATE SET alias=excluded.alias,env_var=excluded.env_var,base_url=excluded.base_url,enabled=excluded.enabled,
-           priority=excluded.priority,status_json=excluded.status_json,updated_at=excluded.updated_at",
-           params![a.id,a.provider,a.alias,auth(a.auth_method),a.env_var,a.base_url,a.metered,a.enabled,a.priority,status,a.created_at,a.updated_at,a.allow_plain_http])?;
+           priority=excluded.priority,status_json=excluded.status_json,updated_at=excluded.updated_at,org_id=excluded.org_id",
+           params![a.id,a.provider,a.alias,auth(a.auth_method),a.env_var,a.base_url,a.metered,a.enabled,a.priority,status,a.created_at,a.updated_at,a.allow_plain_http,a.org_id])?;
         Ok(())
     }
     pub fn delete_provider_account(&self, id: &str) -> Result<()> {

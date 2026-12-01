@@ -37,6 +37,8 @@ import { ThemeStudio } from "../features/themeStudio/ThemeStudio";
 import { StatsCard } from "../features/stats/StatsCard";
 import { ShareHost } from "../features/share/ShareHost";
 import { StackUI } from "../features/stack/StackUI";
+import { DevinUI } from "../features/devin/DevinUI";
+import { DevinPanel } from "../features/devin/DevinPanel";
 import { StackPanel, StackSidebar } from "../features/stack/StackPanel";
 import { MissionUI } from "../features/missions/MissionUI";
 import { MissionSidebar } from "../features/missions/MissionSidebar";
@@ -182,7 +184,7 @@ export function AppShell({
   const [standaloneSettings, setStandaloneSettings] = useState(false);
   const [standaloneStack, setStandaloneStack] = useState(false);
   const [standaloneUtility, setStandaloneUtility] = useState<
-    "theme-studio" | "stats-card" | "workflows"
+    "theme-studio" | "stats-card" | "workflows" | "devin"
   >();
   const chat = useSetting("layout.mode") === "chat";
   const savedIdeWidth = useSetting(WIDTH);
@@ -240,6 +242,12 @@ export function AppShell({
     setStack(ui);
     return () => ui.dispose();
   }, [hasStack, host]);
+  const hasDevin = hello.capabilities.includes("devin");
+  useLayoutEffect(() => {
+    if (!hasDevin) return;
+    const ui = new DevinUI(host);
+    return () => ui.dispose();
+  }, [hasDevin, host]);
   const agentVisible = useSetting("layout.agentPanelVisible");
   const savedAgentWidth = useSetting("layout.agentPanelWidth");
   const [agentWidth, setAgentWidth] = useState(savedAgentWidth);
@@ -732,7 +740,9 @@ export function AppShell({
         save(COLLAPSED, false);
       }
     }
-    const utility = (kind: "theme-studio" | "stats-card" | "workflows") => {
+    const utility = (
+      kind: "theme-studio" | "stats-card" | "workflows" | "devin",
+    ) => {
       if (sessionRef.current) sessionRef.current.openUtility(kind);
       else {
         setStandaloneSettings(false);
@@ -780,6 +790,13 @@ export function AppShell({
         title: "Open Workflows",
         category: "Workflows",
         run: () => utility("workflows"),
+      }),
+      registerCommand({
+        id: "devin.open",
+        title: "Open Devin Cloud",
+        category: "Devin",
+        when: () => hasDevin,
+        run: () => utility("devin"),
       }),
       registerCommand({
         id: "themes.openStudio",
@@ -1024,6 +1041,7 @@ export function AppShell({
     openWorkspace,
     save,
     hasStack,
+    hasDevin,
     chat,
     workbench.maximized,
     workbenchContent,
@@ -1578,6 +1596,8 @@ export function AppShell({
             </div>
           ) : standaloneUtility === "workflows" ? (
             <WorkflowsPanel host={host} />
+          ) : standaloneUtility === "devin" ? (
+            <DevinPanel />
           ) : standaloneUtility === "theme-studio" ? (
             <ThemeStudio />
           ) : standaloneUtility === "stats-card" ? (

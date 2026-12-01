@@ -231,7 +231,17 @@
     "collab.close",
     "agents.proposePrompt",
     "agents.resolveProposal",
-    "agents.listProposals"
+    "agents.listProposals",
+    "devin.info",
+    "devin.createSession",
+    "devin.listSessions",
+    "devin.getSession",
+    "devin.messages",
+    "devin.sendMessage",
+    "devin.terminate",
+    "devin.track",
+    "devin.untrack",
+    "devin.tracked"
   ],
   "events": [
     "settings.changed",
@@ -276,6 +286,7 @@
     "collab.saved",
     "collab.externalChange",
     "share.proposal",
+    "devin.sessionChanged",
     "host.eventsLost"
   ]
 }

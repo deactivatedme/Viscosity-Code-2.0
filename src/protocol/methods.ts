@@ -176,6 +176,17 @@ import type { AccountModels } from "./generated/AccountModels";
 import type { AccountStatus } from "./generated/AccountStatus";
 import type { AccountUpdate } from "./generated/AccountUpdate";
 import type { ProviderAccount } from "./generated/ProviderAccount";
+import type { DevinCreate } from "./generated/DevinCreate";
+import type { DevinInfo } from "./generated/DevinInfo";
+import type { DevinMessagePage } from "./generated/DevinMessagePage";
+import type { DevinPageParams } from "./generated/DevinPageParams";
+import type { DevinSend } from "./generated/DevinSend";
+import type { DevinSession } from "./generated/DevinSession";
+import type { DevinSessionChanged } from "./generated/DevinSessionChanged";
+import type { DevinSessionPage } from "./generated/DevinSessionPage";
+import type { DevinSessionRef } from "./generated/DevinSessionRef";
+import type { DevinSessions } from "./generated/DevinSessions";
+import type { DevinTerminate } from "./generated/DevinTerminate";
 import type { ProviderCatalogue } from "./generated/ProviderCatalogue";
 import type { SecretStoreStatus } from "./generated/SecretStoreStatus";
 import type { CrewId } from "./generated/CrewId";
@@ -406,6 +417,16 @@ export interface Methods {
   "accounts.check": { params: AccountId; result: AccountStatus };
   "accounts.models": { params: AccountId; result: AccountModels };
   "accounts.envVarPresent": { params: AccountEnv; result: boolean };
+  "devin.info": { params: Empty; result: DevinInfo };
+  "devin.createSession": { params: DevinCreate; result: DevinSession };
+  "devin.listSessions": { params: DevinPageParams; result: DevinSessionPage };
+  "devin.getSession": { params: DevinSessionRef; result: DevinSession };
+  "devin.messages": { params: DevinPageParams; result: DevinMessagePage };
+  "devin.sendMessage": { params: DevinSend; result: DevinSession };
+  "devin.terminate": { params: DevinTerminate; result: DevinSession };
+  "devin.track": { params: DevinSessionRef; result: DevinSession };
+  "devin.untrack": { params: DevinSessionRef; result: Empty };
+  "devin.tracked": { params: Empty; result: DevinSessions };
   "usage.summary": { params: UsageSummaryParams; result: UsageSummary };
   "usage.daily": { params: UsageDailyParams; result: UsageDaily };
   "usage.activeSessions": { params: Empty; result: UsageActive };
@@ -612,6 +633,8 @@ export interface Events {
   "collab.saved": CollabSavedEvent;
   "collab.externalChange": CollabExternalChange;
   "share.proposal": ShareProposal;
+  /** A tracked Devin cloud session changed; `id: null` means it is no longer tracked. */
+  "devin.sessionChanged": DevinSessionChanged;
   /** Sent by a transport that dropped events for this client: refetch what is shown. */
   "host.eventsLost": EventsLost;
 }

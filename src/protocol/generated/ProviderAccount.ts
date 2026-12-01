@@ -2,4 +2,8 @@
 import type { AccountAuth } from "./AccountAuth";
 import type { AccountStatus } from "./AccountStatus";
 
-export type ProviderAccount = { id: string, provider: string, alias: string, authMethod: AccountAuth, envVar: string | null, baseUrl: string, metered: boolean, enabled: boolean, priority: number, status: AccountStatus | null, createdAt: string, updatedAt: string, allowPlainHttp: boolean, hasSecret: boolean, };
+export type ProviderAccount = { id: string, provider: string, alias: string, authMethod: AccountAuth, envVar: string | null, baseUrl: string, metered: boolean, enabled: boolean, priority: number, status: AccountStatus | null, createdAt: string, updatedAt: string, allowPlainHttp: boolean, hasSecret: boolean, 
+/**
+ * A Devin account's organisation id; no other provider has one.
+ */
+orgId: string | null, };

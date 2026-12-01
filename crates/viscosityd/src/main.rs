@@ -34,6 +34,11 @@ struct Args {
     helper_binary: Option<PathBuf>,
     #[arg(long)]
     insecure_memory_secrets: bool,
+    /// Conformance testing only: send Devin API requests to this http:// loopback URL instead
+    /// of Devin's documented host, and poll tracked sessions every second. Needs
+    /// `--insecure-memory-secrets`, so no key from the OS credential store is ever sent there.
+    #[arg(long, requires = "insecure_memory_secrets")]
+    devin_test_endpoint: Option<String>,
 }
 
 /// A daemon started by a service manager has that manager's environment, not the PATH the
@@ -193,6 +198,11 @@ async fn main() -> Result<()> {
     } else {
         Host::new(config)?
     };
+    if let Some(endpoint) = &args.devin_test_endpoint {
+        eprintln!("Warning: Devin API requests go to the test endpoint {endpoint}, not to Devin.");
+        host.devin_endpoint(endpoint, std::time::Duration::from_secs(1))
+            .map_err(|error| anyhow::anyhow!(error.message))?;
+    }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, args.port)).await?;
     tracing::info!(
         port = listener.local_addr()?.port(),
@@ -430,7 +440,17 @@ fn shutdown_signal(detached: bool) -> Result<impl Future<Output = std::io::Resul
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::merged_path;
+    use super::{Args, merged_path};
+    use clap::Parser;
+
+    #[test]
+    fn the_devin_test_endpoint_needs_memory_secrets() {
+        let endpoint = ["viscosityd", "--devin-test-endpoint", "http://127.0.0.1:9"];
+        assert!(Args::try_parse_from(endpoint).is_err());
+        assert!(
+            Args::try_parse_from([&endpoint[..], &["--insecure-memory-secrets"]].concat()).is_ok()
+        );
+    }
 
     #[test]
     fn recorded_path_never_adds_an_empty_entry() {

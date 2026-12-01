@@ -235,6 +235,16 @@ const methods = {
   "agents.proposePrompt": true,
   "agents.resolveProposal": true,
   "agents.listProposals": true,
+  "devin.info": true,
+  "devin.createSession": true,
+  "devin.listSessions": true,
+  "devin.getSession": true,
+  "devin.messages": true,
+  "devin.sendMessage": true,
+  "devin.terminate": true,
+  "devin.track": true,
+  "devin.untrack": true,
+  "devin.tracked": true,
 } satisfies Record<keyof Methods, true>;
 
 const events = {
@@ -280,6 +290,7 @@ const events = {
   "collab.saved": true,
   "collab.externalChange": true,
   "share.proposal": true,
+  "devin.sessionChanged": true,
   "host.eventsLost": true,
 } satisfies Record<keyof Events, true>;
 

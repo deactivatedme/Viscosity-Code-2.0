@@ -23,6 +23,7 @@ import { codeshareStore } from "../codeshare/store";
 import { ProposalBadge } from "../codeshare/SharedSessions";
 import styles from "./agents.module.css";
 import { lifecycleText } from "./sessionFacts";
+import { DevinSessionRows } from "../devin/DevinSessionRows";
 
 function relative(timestamp: string) {
   const minutes = Math.max(
@@ -202,6 +203,7 @@ export function AgentSidebar({
                   { command: "timeline.open", label: "Agent Timeline" },
                   { command: "arena.new" },
                   { command: "arena.scoreboard" },
+                  { command: "devin.open" },
                   { separator: true },
                   {
                     command: "agents.toggleMissionSessions",
@@ -224,6 +226,9 @@ export function AgentSidebar({
           </Button>
           <Button size="sm" onClick={() => void runCommand("arena.scoreboard")}>
             Arena Scoreboard
+          </Button>
+          <Button size="sm" onClick={() => void runCommand("devin.open")}>
+            Devin Cloud
           </Button>
         </>
       )}
@@ -372,6 +377,7 @@ export function AgentSidebar({
             </div>
           );
         })}
+        {!guest && <DevinSessionRows relative={relative} detailed={!chat} />}
       </div>
       {chat && !guest && (
         <details className={styles.adaptersDisclosure}>

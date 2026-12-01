@@ -239,7 +239,7 @@ impl SessionManager {
         let account = store
             .provider_account(id)
             .map_err(db)?
-            .filter(|account| account.enabled)
+            .filter(|account| account.enabled && chat_provider(&account.provider))
             .ok_or_else(|| RpcError::unavailable("API account is unavailable"))?;
         let models = store.provider_models(id).map_err(db)?;
         Ok(HttpApi {
@@ -389,7 +389,7 @@ impl SessionManager {
                 .provider_accounts()
                 .map_err(db)?
                 .into_iter()
-                .filter(|a| a.enabled)
+                .filter(|a| a.enabled && chat_provider(&a.provider))
             {
                 adapters.push(Box::new(self.http_adapter(
                     &store,

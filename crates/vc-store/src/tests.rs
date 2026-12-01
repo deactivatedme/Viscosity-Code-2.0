@@ -689,7 +689,10 @@ fn session_facts_migration_keeps_v14_sessions_and_derives_every_lifecycle() {
     "#).unwrap();
     drop(earlier);
     let mut store = Store::open(file).unwrap();
-    assert_eq!(check_version(&store.connection).unwrap(), 15);
+    assert_eq!(
+        check_version(&store.connection).unwrap(),
+        MIGRATIONS.last().unwrap().0
+    );
     // A session stored before the migration keeps its row and gets its derived fields.
     let old = store.agent_session("old").unwrap().unwrap();
     assert_eq!(old.effort, None);
@@ -831,4 +834,203 @@ fn session_facts_migration_keeps_v14_sessions_and_derives_every_lifecycle() {
             assert_ne!(crate::agents::lifecycle(status, facts), Life::Recovering);
         }
     }
+}
+
+#[test]
+fn devin_migration_keeps_v15_accounts_and_tracks_cloud_sessions() {
+    use vc_protocol::{DevinPullRequest, DevinSession, Provenance, SessionLifecycle};
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("state.db");
+    let earlier = Connection::open(&file).unwrap();
+    earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    for (version, name, sql) in &MIGRATIONS[..15] {
+        earlier.execute_batch(sql).unwrap();
+        earlier
+            .execute(
+                "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                params![version, name],
+            )
+            .unwrap();
+    }
+    earlier.execute("INSERT INTO provider_accounts VALUES('old','ollama','existing','none',NULL,'http://localhost:11434',0,1,0,NULL,'old','old',0)",[]).unwrap();
+    drop(earlier);
+    let store = Store::open(&file).unwrap();
+    assert_eq!(
+        check_version(&store.connection).unwrap(),
+        MIGRATIONS.last().unwrap().0
+    );
+    let mut old = store.provider_account("old").unwrap().unwrap();
+    assert_eq!((old.alias.as_str(), &old.org_id), ("existing", &None));
+    assert!(store.devin_sessions().unwrap().is_empty());
+
+    old.id = "devin".into();
+    old.alias = "Team Devin".into();
+    old.provider = "devin".into();
+    old.org_id = Some("org-1".into());
+    store.save_provider_account(&old).unwrap();
+    assert_eq!(
+        store
+            .provider_account("devin")
+            .unwrap()
+            .unwrap()
+            .org_id
+            .as_deref(),
+        Some("org-1")
+    );
+    let seen = |id: &str, status: &str, detail: Option<&str>| DevinSession {
+        id: None,
+        account_id: "devin".into(),
+        session_id: id.into(),
+        url: format!("https://app.devin.ai/sessions/{id}"),
+        title: Some("Fix it".into()),
+        prompt: Some("Fix the bug".into()),
+        status: status.into(),
+        status_detail: detail.map(str::to_owned),
+        lifecycle: None,
+        environment: String::new(),
+        acus_consumed: None,
+        acus_provenance: None,
+        created_at: Some("2026-05-28T20:26:40+00:00".into()),
+        updated_at: None,
+        pull_requests: Vec::new(),
+        structured_output: Some(json!({"not": "kept"})),
+        polled_at: None,
+        poll_error: None,
+    };
+    let created = store
+        .devin_track(&seen("devin-1", "new", None), true, &crate::now())
+        .unwrap();
+    assert_eq!(created.lifecycle, Some(SessionLifecycle::Created));
+    assert_eq!(created.environment, "Devin cloud");
+    assert_eq!(
+        (created.acus_consumed, created.acus_provenance),
+        (None, None)
+    );
+    assert!(created.structured_output.is_none() && created.polled_at.is_some());
+    let column = |name: &str, id: &str| {
+        store
+            .connection
+            .query_row(
+                &format!("SELECT {name} FROM devin_sessions WHERE session_id=?1"),
+                [id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .unwrap()
+    };
+    assert!(column("confirmed_at", "devin-1").is_some());
+    assert_eq!(column("acus_provenance", "devin-1"), None);
+
+    // A later answer updates the row in place and keeps the prompt this app sent.
+    let mut later = seen("devin-1", "running", Some("working"));
+    later.prompt = None;
+    later.acus_consumed = Some(1.5);
+    later.pull_requests = vec![DevinPullRequest {
+        url: "https://github.com/acme/widgets/pull/1".into(),
+        state: Some("open".into()),
+    }];
+    assert!(
+        store
+            .devin_seen(&seen("devin-9", "running", None), &crate::now())
+            .unwrap()
+            .is_none()
+    );
+    // An answer to a request sent before the stored one is not kept.
+    let stale = crate::now();
+    let updated = store.devin_seen(&later, &crate::now()).unwrap().unwrap();
+    let older = store
+        .devin_seen(&seen("devin-1", "new", None), &stale)
+        .unwrap()
+        .unwrap();
+    assert_eq!(older.status, "running");
+    assert_eq!(updated.id, created.id);
+    assert_eq!(updated.prompt.as_deref(), Some("Fix the bug"));
+    assert_eq!(updated.lifecycle, Some(SessionLifecycle::Running));
+    assert_eq!(
+        (updated.acus_consumed, updated.acus_provenance),
+        (Some(1.5), Some(Provenance::Reported))
+    );
+    assert_eq!(
+        column("acus_provenance", "devin-1").as_deref(),
+        Some("reported")
+    );
+    assert_eq!(updated.pull_requests[0].state.as_deref(), Some("open"));
+
+    // A pinned session records no spend confirmation; a failed poll keeps the last answer.
+    store
+        .devin_track(
+            &seen("devin-2", "suspended", Some("inactivity")),
+            false,
+            &crate::now(),
+        )
+        .unwrap();
+    assert_eq!(column("confirmed_at", "devin-2"), None);
+    store
+        .devin_poll_failed("devin", "devin-1", "Slow down", &stale)
+        .unwrap();
+    assert_eq!(column("poll_error", "devin-1"), None, "a stale failure");
+    store
+        .devin_poll_failed("devin", "devin-1", "Slow down", &crate::now())
+        .unwrap();
+    let failed = store.devin_session("devin", "devin-1").unwrap().unwrap();
+    assert_eq!(
+        (failed.status.as_str(), failed.poll_error.as_deref()),
+        ("running", Some("Slow down"))
+    );
+    assert!(
+        store
+            .devin_seen(&later, &crate::now())
+            .unwrap()
+            .unwrap()
+            .poll_error
+            .is_none()
+    );
+
+    // Only sessions that may still change by themselves, of enabled accounts, are polled.
+    let active = |store: &Store| {
+        store
+            .devin_active()
+            .unwrap()
+            .into_iter()
+            .map(|session| session.session_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(active(&store), ["devin-1"]);
+    // A finished session waits for the user: it is not polled.
+    store
+        .devin_seen(&seen("devin-1", "running", Some("finished")), &crate::now())
+        .unwrap();
+    assert!(active(&store).is_empty());
+    // A message wakes a settled session until an answer shows it active or ended.
+    store.devin_wake("devin", "devin-2").unwrap();
+    assert_eq!(active(&store), ["devin-2"]);
+    let suspended = seen("devin-2", "suspended", Some("inactivity"));
+    store.devin_seen(&suspended, &crate::now()).unwrap();
+    assert_eq!(active(&store), ["devin-2"], "still suspended: still asked");
+    store
+        .devin_seen(&seen("devin-2", "running", Some("working")), &crate::now())
+        .unwrap();
+    store.devin_seen(&suspended, &crate::now()).unwrap();
+    assert!(active(&store).is_empty(), "resumed, then settled again");
+    store.devin_wake("devin", "devin-2").unwrap();
+    store
+        .devin_seen(&seen("devin-2", "exit", None), &crate::now())
+        .unwrap();
+    assert!(active(&store).is_empty(), "ended for good");
+    store
+        .devin_seen(&seen("devin-1", "running", Some("working")), &crate::now())
+        .unwrap();
+    assert_eq!(active(&store), ["devin-1"]);
+    old.enabled = false;
+    store.save_provider_account(&old).unwrap();
+    assert!(active(&store).is_empty());
+    assert_eq!(store.devin_sessions().unwrap().len(), 2);
+
+    drop(store);
+    let reopened = Store::open(&file).unwrap();
+    assert_eq!(reopened.devin_sessions().unwrap().len(), 2);
+    assert!(reopened.devin_untrack("devin", "devin-2").unwrap());
+    assert!(!reopened.devin_untrack("devin", "devin-2").unwrap());
+    // Deleting the account removes what was tracked for it.
+    reopened.delete_provider_account("devin").unwrap();
+    assert!(reopened.devin_sessions().unwrap().is_empty());
 }
