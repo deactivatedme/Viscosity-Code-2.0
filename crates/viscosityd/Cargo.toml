@@ -25,6 +25,9 @@ sha2.workspace = true
 
 tempfile.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["process"] }
+
 [dev-dependencies]
 vc-platform.workspace = true
 vc-ssh.workspace = true

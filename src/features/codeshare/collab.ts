@@ -346,6 +346,18 @@ export class CollabDocuments implements CollabHook {
         if (this.bound.has(event.path))
           this.publish(event.path, { external: "modified" });
       }),
+      // Updates were dropped: opening a document again returns its whole state, and
+      // applying what is already known changes nothing.
+      host.on("host.eventsLost", () => {
+        for (const [path, doc] of this.bound)
+          void host
+            .call("collab.open", { path })
+            .then((opened) => {
+              if (this.bound.get(path) === doc)
+                doc.remoteUpdate(opened.stateB64, opened.dirty);
+            })
+            .catch(showError);
+      }),
       host.on("share.participantsChanged", (event) => {
         const present = new Set(
           event.participants

@@ -185,6 +185,7 @@
         "servers.disconnect",
         "servers.helperInstall",
         "servers.helperUninstall",
+        "servers.daemonStop",
         "servers.attach",
         "servers.detach"
       ]
@@ -289,6 +290,7 @@
     "tunnels.add",
     "tunnels.list",
     "servers.helperStatus",
+    "servers.daemonStatus",
     "checkpoints.create",
     "checkpoints.list",
     "checkpoints.rename",

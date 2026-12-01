@@ -37,10 +37,20 @@ export type RemoteTarget = {
 };
 export type RemoteNavigation = {
   local: RemoteUI;
+  /** The remote workspace on screen. */
   attached?: RemoteTarget;
+  /** A remote workspace kept attached while the local host is on screen. */
+  background?: {
+    target: RemoteTarget;
+    /** `disconnected`: lost, and the host is not restoring the SSH connection. */
+    state: "attached" | "reconnecting" | "disconnected";
+  };
   reveal?: string;
+  /** Closes the remote workspace, on screen or in the background. */
   returnLocal(reveal?: string): Promise<void>;
   openRemote(info: ServerAttached, target: RemoteTarget): Promise<void>;
+  workLocally(): Promise<void>;
+  resumeRemote(): Promise<void>;
 };
 
 export class RemoteUI {
@@ -63,6 +73,8 @@ export class RemoteUI {
           ],
         })),
       ),
+      // Connection states have no cursor: after a loss the stored ones may be stale.
+      host.on("host.eventsLost", () => void this.refresh().catch(showError)),
     ];
     void this.refresh().catch(showError);
   }
@@ -247,7 +259,7 @@ export function address(profile: ServerOptions) {
   return `${profile.username}@${profile.host}:${profile.port}`;
 }
 
-function asDiagnostic(error: unknown): SshDiagnostic | undefined {
+export function asDiagnostic(error: unknown): SshDiagnostic | undefined {
   const details = HostError.from(error).details;
   if (
     details &&

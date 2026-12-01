@@ -22,6 +22,23 @@ export async function highPort() {
   return address.port;
 }
 
+/**
+ * The sshd processes serving open connections. Each is its own session, so the signal to
+ * the listener's process group does not reach them and their connections would stay up.
+ */
+async function transports(pid: number, found: number[] = []) {
+  const children = await readFile(
+    `/proc/${pid}/task/${pid}/children`,
+    "utf8",
+  ).catch(() => "");
+  for (const child of children.split(/\s+/).filter(Boolean).map(Number)) {
+    await transports(child, found);
+    const name = await readFile(`/proc/${child}/comm`, "utf8").catch(() => "");
+    if (name.startsWith("sshd")) found.push(child);
+  }
+  return found;
+}
+
 export class PrivateSshd {
   private child?: ChildProcess;
   readonly home: string;
@@ -131,10 +148,31 @@ export class PrivateSshd {
     }
     throw Error(`Private sshd did not listen: ${await readFile(log, "utf8")}`);
   }
+  /** A persistent helper outlives its SSH session: end the one recorded in this home. */
+  async stopDaemon() {
+    try {
+      const record = JSON.parse(
+        await readFile(
+          join(this.home, ".viscosity-code/daemon/daemon.json"),
+          "utf8",
+        ),
+      ) as { pid?: unknown };
+      if (typeof record.pid === "number") process.kill(record.pid, "SIGTERM");
+    } catch {
+      // No record or no such process: nothing is running.
+    }
+  }
   async stop() {
     const child = this.child;
     this.child = undefined;
     if (!child?.pid) return;
+    for (const pid of await transports(child.pid)) {
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch {
+        // It ended by itself.
+      }
+    }
     try {
       process.kill(-child.pid, "SIGTERM");
     } catch (error) {

@@ -132,6 +132,8 @@ const methods = {
   "servers.helperStatus": true,
   "servers.helperInstall": true,
   "servers.helperUninstall": true,
+  "servers.daemonStatus": true,
+  "servers.daemonStop": true,
   "servers.attach": true,
   "servers.detach": true,
   "checkpoints.create": true,
@@ -264,6 +266,7 @@ const events = {
   "collab.saved": true,
   "collab.externalChange": true,
   "share.proposal": true,
+  "host.eventsLost": true,
 } satisfies Record<keyof Events, true>;
 
 test("the client and host expose the same protocol inventory", () => {

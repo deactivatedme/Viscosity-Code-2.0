@@ -124,6 +124,7 @@ export function Timeline({
         if (event.seq !== null) refresh();
       }),
       host.on("missions.log", refresh),
+      host.on("host.eventsLost", refresh),
       host.on("checkpoints.changed", ({ workspaceId: id }) => {
         if (id === workspaceId) refresh();
       }),

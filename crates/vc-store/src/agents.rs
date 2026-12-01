@@ -204,6 +204,7 @@ impl Store {
         &self,
         id: &str,
         after: Option<u64>,
+        before: Option<u64>,
         limit: u32,
     ) -> Result<Vec<AgentEventEntry>> {
         let (operator, order) = if after.is_some() {
@@ -211,10 +212,11 @@ impl Store {
         } else {
             (">=", "DESC")
         };
-        let mut stmt = self.connection.prepare(&format!("SELECT seq,ts,payload_json FROM agent_events WHERE session_id=?1 AND seq{operator}?2 ORDER BY seq {order} LIMIT ?3"))?;
+        let mut stmt = self.connection.prepare(&format!("SELECT seq,ts,payload_json FROM agent_events WHERE session_id=?1 AND seq{operator}?2 AND (?4 IS NULL OR seq<?4) ORDER BY seq {order} LIMIT ?3"))?;
         let after_value = after.unwrap_or(0).min(i64::MAX as u64) as i64;
+        let before_value = before.map(|seq| seq.min(i64::MAX as u64) as i64);
         let mut events = stmt
-            .query_map(params![id, after_value, limit], |row| {
+            .query_map(params![id, after_value, limit, before_value], |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,

@@ -75,7 +75,8 @@ those tools. The app does not read CLI credential files. CLI output redaction is
 See [Integrations](INTEGRATIONS.md) and [agent process handling](../crates/vc-agents/src/process.rs).
 
 [The daemon](../crates/viscosityd/src/main.rs) binds to IPv4 loopback. It generates a token file
-with Unix mode 0600 unless a sufficiently long token is supplied in the environment.
+with Unix mode 0600 unless a sufficiently long token is supplied in the environment. It holds an
+exclusive lock on its data directory, so a second daemon on the same directory refuses to start.
 [The WebSocket server](../crates/viscosityd/src/server.rs) checks `/rpc`, rejects unapproved
 browser Origins when present, and requires the token before dispatch. It compares token hashes
 in constant time. There is no transport encryption at the daemon boundary. Keep it on loopback.
@@ -235,6 +236,14 @@ key before authentication, and passes remote command arguments through POSIX quo
 file without modifying it. Remember and forget operate on Viscosity Code’s profile file.
 Passwords, key passphrases, and private keys remain with the local client.
 A helper installation uploads the executable and its version stamp. It does not copy provider
-credentials. Each attach passes a new in-memory token to the helper on stdin and returns it
-only through the authenticated attach RPC. Both the remote listener and the local forward bind
-to loopback. The helper exits when its SSH stdin closes.
+credentials. Both the remote listener and the local forward bind to loopback, and the token is
+returned only through the authenticated attach RPC. A server profile selects the helper's
+lifetime. In `session` mode each attach passes a new in-memory token to the helper on stdin and
+the helper exits when its SSH stdin closes. In `persistent` mode the helper runs detached (under
+the `viscosityd.service` user unit when the server has one) and keeps running when the
+connection closes; it writes its token and `daemon.json` (port, pid, protocol version, instance
+id) with mode 0600 in its data directory, and attach reads both over the SSH session. Only an
+explicit stop or an uninstall ends it. A lock on the data directory refuses a second daemon;
+the one exception is a session helper replacing an older session helper, whose pid it takes
+from the lock file that only the lock holder writes. Stop and uninstall signal the persistent
+daemon only after its recorded port answered `host.hello` with the recorded instance id.

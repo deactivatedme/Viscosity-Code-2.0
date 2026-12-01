@@ -511,10 +511,27 @@ export function AppShell({
         },
       }),
       registerCommand({
+        id: "remote.workLocally",
+        title: "Work Locally (Keep Remote Workspace)",
+        category: "Remote",
+        when: () => !!remote.attached,
+        run: () => remote.workLocally(),
+      }),
+      registerCommand({
+        id: "remote.resume",
+        title: "Return to Remote Workspace",
+        category: "Remote",
+        when: () => remote.background?.state === "attached",
+        run: async () => {
+          if (!sessionRef.current || (await sessionRef.current.leave()))
+            await remote.resumeRemote();
+        },
+      }),
+      registerCommand({
         id: "remote.closeRemote",
         title: "Close Remote Connection",
         category: "Remote",
-        when: () => !!remote.attached,
+        when: () => !!remote.attached || !!remote.background,
         run: () => remote.returnLocal(),
       }),
       registerCommand({
@@ -1637,12 +1654,30 @@ export function AppShell({
                 className={remoteStyles.indicator}
                 onClick={(event) =>
                   showMenu({ anchor: event.currentTarget }, [
+                    { command: "remote.workLocally" },
                     { command: "remote.closeRemote" },
                     { command: "remote.showServer" },
                   ])
                 }
               >
                 ⇄ {remote.attached.profile.options.name}
+              </button>
+            )}
+            {remote?.background && (
+              <button
+                type="button"
+                className={remoteStyles.indicator}
+                onClick={(event) =>
+                  showMenu({ anchor: event.currentTarget }, [
+                    { command: "remote.resume" },
+                    { command: "remote.closeRemote" },
+                  ])
+                }
+              >
+                ⇄ {remote.background.target.profile.options.name} ·{" "}
+                {remote.background.state === "attached"
+                  ? "in background"
+                  : remote.background.state}
               </button>
             )}
             <span>{workspace?.name}</span>

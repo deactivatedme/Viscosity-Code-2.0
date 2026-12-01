@@ -84,6 +84,7 @@ pub async fn turn(
             agents.get(AgentGetParams {
                 session_id: id,
                 after_seq: Some(previous),
+                before_seq: None,
                 limit: Some(20_000),
             })
         })

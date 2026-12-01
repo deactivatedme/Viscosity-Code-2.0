@@ -43,6 +43,10 @@ export default async function setup() {
               },
             ]
           : []),
+        {
+          label: "stop the persistent remote daemon",
+          run: async () => sshd?.stopDaemon(),
+        },
         { label: "stop private sshd", run: async () => sshd?.stop() },
       ],
       true,

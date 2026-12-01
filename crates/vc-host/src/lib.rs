@@ -79,6 +79,7 @@ pub struct Host {
     events: broadcast::Sender<EventEnvelope>,
     allowed_roots: Option<Arc<Vec<PathBuf>>>,
     host_version: String,
+    instance_id: String,
     launch_path: Option<String>,
     share: Arc<share::Shares>,
     origins: Arc<Vec<String>>,
@@ -226,6 +227,8 @@ handlers! {
     "servers.helperStatus" => servers_helper_status,
     "servers.helperInstall" => servers_helper_install,
     "servers.helperUninstall" => servers_helper_uninstall,
+    "servers.daemonStatus" => servers_daemon_status,
+    "servers.daemonStop" => servers_daemon_stop,
     "servers.attach" => servers_attach,
     "servers.detach" => servers_detach,
     "checkpoints.create" => checkpoint_create,
@@ -432,7 +435,11 @@ impl Host {
                 .name("checkpoint-maintenance".into())
                 .spawn(move || {
                     let result = (|| -> anyhow::Result<()> {
-                        let runtime = tokio::runtime::Builder::new_current_thread()
+                        // Git runs through `Handle::block_on`, which does not drive a
+                        // current-thread runtime: its child would never be seen to exit
+                        // and the cleanup would hold the engine's lock for good.
+                        let runtime = tokio::runtime::Builder::new_multi_thread()
+                            .worker_threads(1)
                             .enable_all()
                             .build()?;
                         let _runtime = runtime.enter();
@@ -543,6 +550,7 @@ impl Host {
             events,
             allowed_roots,
             host_version: config.host_version,
+            instance_id: uuid::Uuid::new_v4().to_string(),
             launch_path: config
                 .launch_path
                 .and_then(|path| path.into_os_string().into_string().ok()),
@@ -595,6 +603,8 @@ impl Host {
             "collab.saved",
             "collab.externalChange",
             "share.proposal",
+            // Delivered by a transport, never sent on the bus.
+            EVENTS_LOST,
         ]
     }
 
@@ -659,6 +669,11 @@ impl Host {
             .map_err(|error| RpcError::internal(error.to_string()))?
     }
 
+    /// Identifies this start of the host; `host.hello` reports the same value.
+    pub fn instance_id(&self) -> &str {
+        &self.instance_id
+    }
+
     fn hello(&self, _: Empty) -> Result<HelloResult> {
         let hostname = hostname::get()?
             .into_string()
@@ -685,6 +700,7 @@ impl Host {
             arch: std::env::consts::ARCH.into(),
             hostname,
             capabilities,
+            instance_id: Some(self.instance_id.clone()),
         })
     }
 

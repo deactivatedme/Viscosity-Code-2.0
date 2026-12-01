@@ -372,7 +372,12 @@ dto!(AgentWorkspaceParams {
 });
 dto!(AgentSessionId { session_id: String });
 dto!(AgentListResult { sessions: Vec<AgentSession> });
-dto!(AgentGetParams { session_id: String, #[ts(type = "number", optional)] after_seq: Option<u64>, #[ts(optional)] limit: Option<u32> });
+dto!(AgentGetParams {
+    session_id: String, #[ts(type = "number", optional)] after_seq: Option<u64>,
+    /// Only events with a lower `seq`: the cursor for paging backwards from the oldest loaded event.
+    #[serde(default)] #[ts(type = "number", optional)] before_seq: Option<u64>,
+    #[ts(optional)] limit: Option<u32>,
+});
 dto!(AgentGetResult {
     session: AgentSession, events: Vec<AgentEventEntry>, #[serde(skip_serializing_if = "Option::is_none")] #[ts(optional)] options: Option<AgentSessionOptions>,
     /// Codeshare guests only: how prompts reach this shared session.

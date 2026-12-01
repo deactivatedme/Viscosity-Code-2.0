@@ -36,6 +36,7 @@ impl Host {
         let after = self.agents.get(AgentGetParams {
             session_id: source.id.clone(),
             after_seq: Some(link.0.saturating_sub(1)),
+            before_seq: None,
             limit: Some(20000),
         })?;
         let Some(AgentEvent::UserMessage { text, .. }) =

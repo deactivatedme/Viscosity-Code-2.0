@@ -92,6 +92,11 @@ export class TerminalSession {
     this.stop = [
       host.on("pty.data", (event) => this.data(event)),
       host.on("pty.exit", (event) => this.exit(event)),
+      // Output events were dropped: ask each shown terminal for what follows its offset.
+      host.on("host.eventsLost", () => {
+        for (const [id, stream] of this.streams)
+          if (!stream.queued && !stream.exited) this.replay(id, stream);
+      }),
       settingsStore.subscribe((state, previous) => {
         const visible = effectiveSetting(state, "layout.panelVisible");
         const height = effectiveSetting(state, "layout.panelHeight");
@@ -423,13 +428,27 @@ export class TerminalSession {
   bind(id: string, view: PaneView) {
     const stream: Stream = { view, queued: [], offset: 0, exited: false };
     this.streams.set(id, stream);
+    this.replay(id, stream);
+    if (this.focusNext === id) this.focusActive();
+    return () => {
+      if (this.streams.get(id) === stream) this.streams.delete(id);
+    };
+  }
+
+  /** Writes the stored output after the stream's offset; live data waits meanwhile. */
+  private replay(id: string, stream: Stream) {
+    stream.queued = [];
     void this.host
       .call("pty.attach", { ptyId: id })
       .then((replay) => {
         if (this.streams.get(id) !== stream) return;
-        const bytes = decodeBytes(replay.dataBase64);
-        if (bytes.length) view.write(bytes);
-        stream.offset = replay.nextOffset;
+        const chunk = dedupeChunk(
+          stream.offset,
+          replay.offset,
+          decodeBytes(replay.dataBase64),
+        );
+        if (chunk.bytes.length) stream.view.write(chunk.bytes);
+        stream.offset = Math.max(chunk.nextOffset, replay.nextOffset);
       })
       .catch((error: unknown) => {
         if (this.streams.get(id) === stream) showError(error);
@@ -441,10 +460,6 @@ export class TerminalSession {
         for (const event of queued) this.data(event);
         this.showExit(id, stream);
       });
-    if (this.focusNext === id) this.focusActive();
-    return () => {
-      if (this.streams.get(id) === stream) this.streams.delete(id);
-    };
   }
 
   private data(event: PtyData) {

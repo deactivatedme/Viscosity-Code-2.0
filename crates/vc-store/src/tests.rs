@@ -205,14 +205,30 @@ fn agent_v2_upgrade_sequence_and_workspace_cascade() {
         );
     }
     assert_eq!(
-        store.agent_events(&session.id, Some(1), 10).unwrap().len(),
+        store
+            .agent_events(&session.id, Some(1), None, 10)
+            .unwrap()
+            .len(),
         2
     );
+    // Paging backwards: the newest events below the cursor, oldest first.
+    let seqs = |before, limit| {
+        store
+            .agent_events(&session.id, None, before, limit)
+            .unwrap()
+            .iter()
+            .map(|entry| entry.seq)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(seqs(None, 2), [2, 3]);
+    assert_eq!(seqs(Some(3), 10), [1, 2]);
+    assert_eq!(seqs(Some(3), 1), [2]);
+    assert!(seqs(Some(1), 10).is_empty());
     assert_eq!(store.active_agents().unwrap().len(), 1);
     store.forget(&workspace.id).unwrap();
     assert!(
         store
-            .agent_events(&session.id, None, 10)
+            .agent_events(&session.id, None, None, 10)
             .unwrap()
             .is_empty()
     );
@@ -483,6 +499,7 @@ fn ssh_profiles_upgrade_v6_and_bound_connection_history() {
         connect_timeout_secs: 15,
         keepalive_secs: 30,
         auto_reconnect: true,
+        helper_mode: None,
     };
     store.server_save("jump", profile.clone()).unwrap();
     let mut target = profile;
@@ -534,4 +551,42 @@ fn checkpoint_migration_preserves_v7_server_profiles() {
     );
     assert_eq!(store.server("old").unwrap().unwrap().options.name, "Remote");
     assert!(store.checkpoints("missing").unwrap().is_empty());
+}
+
+#[test]
+fn helper_mode_migration_keeps_v12_profiles_on_session_mode() {
+    use vc_protocol::HelperMode;
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("state.db");
+    let earlier = Connection::open(&file).unwrap();
+    earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    for (version, name, sql) in &MIGRATIONS[..12] {
+        earlier.execute_batch(sql).unwrap();
+        earlier
+            .execute(
+                "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                params![version, name],
+            )
+            .unwrap();
+    }
+    earlier.execute("INSERT INTO servers (id,name,host,username,auth_method,auto_reconnect,created_at,updated_at) VALUES ('old','Remote','localhost','fixture','agent',1,'old','old')",[]).unwrap();
+    drop(earlier);
+    let store = Store::open(file).unwrap();
+    assert_eq!(check_version(&store.connection).unwrap(), 13);
+    let old = store.server("old").unwrap().unwrap();
+    assert_eq!(old.options.helper_mode, Some(HelperMode::Session));
+    assert!(old.options.auto_reconnect);
+    let mut options = old.options;
+    options.helper_mode = Some(HelperMode::Persistent);
+    let saved = store.server_save("old", options.clone()).unwrap();
+    assert_eq!(saved.options.helper_mode, Some(HelperMode::Persistent));
+    assert_eq!(saved.created_at, "old");
+    options.name = "Fresh".into();
+    options.helper_mode = None;
+    let fresh = store.server_save("fresh", options).unwrap();
+    assert_eq!(fresh.options.helper_mode, Some(HelperMode::Session));
+    assert_eq!(
+        store.servers().unwrap()[1].options.helper_mode,
+        Some(HelperMode::Persistent)
+    );
 }

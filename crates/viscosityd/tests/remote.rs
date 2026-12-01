@@ -178,6 +178,19 @@ async fn helper_install_attach_recover_detach_and_uninstall() -> Result<()> {
     })
     .await
     .context("Waiting for the disconnected SSH transport to enter reconnecting")?;
+    // Each failed attempt reports its own cause while the host keeps trying.
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            if let Some(Event::State(state)) = events.recv().await
+                && state.state == "reconnecting"
+            {
+                assert_eq!(state.diagnostic.unwrap().kind, "connection_refused");
+                break;
+            }
+        }
+    })
+    .await
+    .context("Waiting for the failed reconnect attempt to be reported")?;
     fixture.start(false).await?;
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
@@ -253,5 +266,795 @@ async fn helper_install_attach_recover_detach_and_uninstall() -> Result<()> {
             .is_err()
     );
     manager.disconnect(&id).await?;
+    Ok(())
+}
+
+type Socket = WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+async fn open(remote: &ServerAttached) -> Result<Socket> {
+    let (mut socket, _) = connect_async(&remote.url).await?;
+    socket
+        .send(Message::Text(
+            json!({"type":"auth","token":remote.token.expose()})
+                .to_string()
+                .into(),
+        ))
+        .await?;
+    ensure!(read(&mut socket).await?["type"] == "ready", "Auth failed");
+    Ok(socket)
+}
+/// Polls `agents.getSession` until `done` accepts the result.
+async fn session_until(
+    socket: &mut Socket,
+    params: Value,
+    done: impl Fn(&Value) -> bool,
+) -> Result<Value> {
+    for id in 1000..1300 {
+        let stored = call(socket, id, "agents.getSession", params.clone()).await?;
+        if done(&stored) {
+            return Ok(stored);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    anyhow::bail!("The agent session did not reach the expected state")
+}
+fn kinds(stored: &Value) -> Vec<&str> {
+    stored["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["event"]["type"].as_str())
+        .collect()
+}
+async fn state(events: &mut mpsc::UnboundedReceiver<Event>, wanted: &str) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(Event::State(state)) = events.recv().await
+                && state.state == wanted
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .with_context(|| format!("Waiting for the SSH connection to become {wanted}"))
+}
+/// Kills a daemon the test left behind, so a failed assertion cannot leak a detached process.
+struct Stray(std::path::PathBuf);
+impl Drop for Stray {
+    fn drop(&mut self) {
+        let pid = fs::read(&self.0)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|record| record["pid"].as_u64());
+        if let Some(pid) = pid {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+}
+
+#[tokio::test]
+async fn persistent_daemon_outlives_the_transport_and_stops_only_explicitly() -> Result<()> {
+    use base64::Engine;
+    let mut fixture = Fixture::new().await?;
+    let record = fixture.home.join(".viscosity-code/daemon/daemon.json");
+    let _stray = Stray(record.clone());
+    let binary = fixture.dir.path().join("viscosityd");
+    let stripped = std::process::Command::new("strip")
+        .args(["--strip-debug", "-o"])
+        .arg(&binary)
+        .arg(env!("CARGO_BIN_EXE_viscosityd"))
+        .status()?;
+    ensure!(stripped.success(), "Could not strip the helper fixture");
+    // A server without a usable `ps` (slim images, BusyBox): nothing may depend on it.
+    let bin = fixture.dir.path().join("bin");
+    fs::create_dir(&bin)?;
+    fs::write(bin.join("ps"), "#!/bin/sh\nexit 1\n")?;
+    fs::set_permissions(bin.join("ps"), fs::Permissions::from_mode(0o755))?;
+    let known = KnownKeys::new(&fixture.data, Some(&fixture.home));
+    let mut profile = fixture.profile("persistent");
+    profile.options.auto_reconnect = true;
+    profile.options.helper_mode = Some(HelperMode::Persistent);
+    let unknown = Transport::connect(
+        &known,
+        &ConnectPlan::new(profile.clone(), None, request("persistent")),
+    )
+    .await
+    .err()
+    .context("Host key should be unknown")?;
+    let mut credentials = request("persistent");
+    credentials.accept_host_key = Some(AcceptHostKey {
+        fingerprint_sha256: unknown
+            .0
+            .extra
+            .fingerprint_sha256
+            .context("No host fingerprint")?,
+        remember: true,
+    });
+    let (send, mut events) = mpsc::unbounded_channel();
+    let manager = Manager::new(
+        known,
+        Configuration {
+            binaries: [("linux-x86_64".into(), binary)].into(),
+            origins: vec![],
+        },
+        env!("CARGO_PKG_VERSION").into(),
+        move |event| {
+            let _ = send.send(event);
+        },
+    );
+    let id = manager
+        .connect(ConnectPlan::new(profile, None, credentials))
+        .await?
+        .connection_id;
+    let installed = manager.helper_install(&id).await?.status;
+    assert!(!installed.running);
+    let installed_path = installed.path;
+    assert!(!manager.daemon_status(&id).await?.running);
+    let directory = fixture.home.join("workspace");
+    fs::create_dir(&directory)?;
+    let request = ServerAttach {
+        connection_id: id.clone(),
+        directory: Some(directory.to_string_lossy().into_owned()),
+    };
+
+    let remote = manager.attach(request.clone()).await?;
+    let instance = remote.hello.instance_id.clone().context("No instance id")?;
+    let status = manager.daemon_status(&id).await?;
+    assert!(status.running);
+    assert_eq!(status.instance_id.as_deref(), Some(instance.as_str()));
+    assert_eq!(status.managed_by, Some(DaemonManager::Detached));
+    assert_eq!(
+        status.host_version.as_deref(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(fs::metadata(&record)?.permissions().mode() & 0o777, 0o600);
+    let recorded: Value = serde_json::from_slice(&fs::read(&record)?)?;
+    assert_eq!(recorded["pid"], status.pid.context("No daemon pid")?);
+    assert_eq!(recorded["protocolVersion"], PROTOCOL_VERSION);
+
+    // A stand-in for the vendor CLI: it starts a turn and finishes only when released.
+    let agent = directory.join("agent-fixture");
+    fs::write(
+        &agent,
+        r#"#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-session"}'
+i=0
+while [ ! -f release ] && [ "$i" -lt 600 ]; do sleep 0.05; i=$((i+1)); done
+[ -f release ] || exit 3
+printf '%s\n' '{"type":"assistant","message":{"id":"fixture-message","content":[{"type":"text","text":"finished after the drop"}]}}' \
+'{"type":"result","is_error":false}'
+"#,
+    )?;
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755))?;
+    let mut socket = open(&remote).await?;
+    let workspace = call(&mut socket, 1, "workspace.open", json!({"path":directory})).await?;
+    call(
+        &mut socket,
+        2,
+        "settings.set",
+        json!({"scope":"user","key":"agents.claude.executable","value":agent}),
+    )
+    .await?;
+    let session = call(
+        &mut socket,
+        3,
+        "agents.createSession",
+        json!({"workspaceId":workspace["id"],"adapterId":"claude-code","permissionMode":"plan"}),
+    )
+    .await?["id"]
+        .as_str()
+        .context("No agent session id")?
+        .to_owned();
+    let pty = call(
+        &mut socket,
+        4,
+        "pty.spawn",
+        json!({"cwd":directory,"program":"/bin/sh","cols":80,"rows":24}),
+    )
+    .await?["ptyId"]
+        .as_str()
+        .context("No PTY id")?
+        .to_owned();
+    call(
+        &mut socket,
+        5,
+        "pty.write",
+        json!({"ptyId":pty,"data":"echo persistent-$((40+2))\n"}),
+    )
+    .await?;
+    call(
+        &mut socket,
+        6,
+        "agents.send",
+        json!({"sessionId":session,"text":"first"}),
+    )
+    .await?;
+    let before = session_until(&mut socket, json!({"sessionId":session}), |stored| {
+        kinds(stored).contains(&"sessionStarted")
+    })
+    .await?;
+    assert_eq!(before["session"]["status"], "running");
+    let seen = before["events"]
+        .as_array()
+        .and_then(|events| events.last())
+        .and_then(|entry| entry["seq"].as_u64())
+        .context("No event sequence")?;
+    drop(socket);
+
+    // (a) The SSH transport drops mid-turn and the turn finishes while nothing is connected.
+    fixture.stop();
+    state(&mut events, "reconnecting").await?;
+    assert!(running(&installed_path));
+    fs::write(directory.join("release"), "")?;
+    fixture.start(false).await?;
+    state(&mut events, "connected").await?;
+    let again = manager.attach(request.clone()).await?;
+    assert_eq!(again.hello.instance_id.as_deref(), Some(instance.as_str()));
+    assert_eq!(again.token.expose(), remote.token.expose());
+    let mut socket = open(&again).await?;
+    let after = session_until(
+        &mut socket,
+        json!({"sessionId":session,"afterSeq":seen}),
+        |stored| stored["session"]["status"] == "idle",
+    )
+    .await?;
+    let missed = after["events"].as_array().context("No events")?;
+    assert!(
+        missed
+            .iter()
+            .all(|entry| entry["seq"].as_u64() > Some(seen))
+    );
+    assert!(missed.iter().any(|entry| {
+        entry["event"]["type"] == "assistantMessage"
+            && entry["event"]
+                .to_string()
+                .contains("finished after the drop")
+    }));
+    assert_eq!(kinds(&after).last(), Some(&"turnCompleted"));
+
+    // (b) The terminal started before the drop is listed and replays its scrollback.
+    let listed = call(&mut socket, 10, "pty.list", json!({})).await?;
+    assert!(listed["sessions"].as_array().is_some_and(|sessions| {
+        sessions
+            .iter()
+            .any(|info| info["ptyId"] == pty.as_str() && info["exited"] == false)
+    }));
+    let scrollback = call(&mut socket, 11, "pty.attach", json!({"ptyId":pty})).await?;
+    let scrollback = base64::engine::general_purpose::STANDARD
+        .decode(scrollback["dataBase64"].as_str().context("No scrollback")?)?;
+    assert!(String::from_utf8_lossy(&scrollback).contains("persistent-42"));
+
+    // Detaching drops the tunnel only.
+    drop(socket);
+    manager.detach(&id).await?;
+    assert!(
+        TcpStream::connect(
+            again
+                .url
+                .trim_start_matches("ws://")
+                .trim_end_matches("/rpc")
+        )
+        .await
+        .is_err()
+    );
+    let status = manager.daemon_status(&id).await?;
+    assert_eq!(status.instance_id.as_deref(), Some(instance.as_str()));
+    assert!(
+        manager.helper_status(&id).await?.running,
+        "The helper status reports the daemon, not this connection's tunnel"
+    );
+
+    // (c) The daemon itself dies mid-turn: the next attach finds a new instance and the turn
+    // is interrupted, never completed.
+    let reattached = manager.attach(request.clone()).await?;
+    assert_eq!(
+        reattached.hello.instance_id.as_deref(),
+        Some(instance.as_str())
+    );
+    let mut socket = open(&reattached).await?;
+    fs::remove_file(directory.join("release"))?;
+    call(
+        &mut socket,
+        20,
+        "agents.send",
+        json!({"sessionId":session,"text":"second"}),
+    )
+    .await?;
+    let second = session_until(&mut socket, json!({"sessionId":session}), |stored| {
+        kinds(stored)
+            .iter()
+            .filter(|kind| **kind == "sessionStarted")
+            .count()
+            == 2
+    })
+    .await?;
+    let seen = second["events"]
+        .as_array()
+        .and_then(|events| events.last())
+        .and_then(|entry| entry["seq"].as_u64())
+        .context("No event sequence")?;
+    drop(socket);
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", &status.pid.context("No daemon pid")?.to_string()])
+        .status()?;
+    ensure!(killed.success(), "Could not kill the daemon");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while running(&installed_path) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .context("Waiting for the killed daemon to exit")?;
+    assert!(record.exists(), "A killed daemon leaves its record behind");
+    assert!(!manager.daemon_status(&id).await?.running);
+    let restarted = manager.attach(request.clone()).await?;
+    let next = restarted
+        .hello
+        .instance_id
+        .clone()
+        .context("No instance id")?;
+    assert_ne!(next, instance);
+    let recorded: Value = serde_json::from_slice(&fs::read(&record)?)?;
+    assert_eq!(recorded["instanceId"], next.as_str());
+    let mut socket = open(&restarted).await?;
+    let interrupted = call(
+        &mut socket,
+        30,
+        "agents.getSession",
+        json!({"sessionId":session,"afterSeq":seen}),
+    )
+    .await?;
+    assert_eq!(interrupted["session"]["status"], "interrupted");
+    assert_eq!(kinds(&interrupted), ["error"]);
+    assert_eq!(
+        interrupted["events"][0]["event"]["message"],
+        "The host stopped while this turn was running."
+    );
+    // Let the orphaned stand-in agent of the killed daemon exit.
+    fs::write(directory.join("release"), "")?;
+    drop(socket);
+
+    // The periodic health check re-discovers by itself: the daemon dies while attached and
+    // nothing calls attach, yet a new daemon is running and attached within one check.
+    let pid = manager.daemon_status(&id).await?.pid.context("No pid")?;
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status()?;
+    ensure!(killed.success(), "Could not kill the daemon");
+    let recovered = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let status = manager.daemon_status(&id).await?;
+            if let Some(found) = status.instance_id {
+                break anyhow::Ok(found);
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    })
+    .await
+    .context("Waiting for the health check to restart the daemon")??;
+    assert_ne!(recovered, next);
+    let held = manager.attach(request.clone()).await?;
+    assert_eq!(held.hello.instance_id.as_deref(), Some(recovered.as_str()));
+
+    // A recorded process that cannot be confirmed to be the daemon (here: its token no longer
+    // authenticates) is never reported stopped, signalled or uninstalled over.
+    let token_file = fixture.home.join(".viscosity-code/daemon/daemon.token");
+    let token = fs::read(&token_file)?;
+    fs::write(&token_file, "0".repeat(64))?;
+    for kind in [
+        manager
+            .daemon_status(&id)
+            .await
+            .err()
+            .map(|error| error.0.kind),
+        manager
+            .helper_status(&id)
+            .await
+            .err()
+            .map(|error| error.0.kind),
+        manager
+            .daemon_stop(&id)
+            .await
+            .err()
+            .map(|error| error.0.kind),
+        manager
+            .helper_uninstall(&id)
+            .await
+            .err()
+            .map(|error| error.0.kind),
+    ] {
+        assert_eq!(kind.as_deref(), Some("helper_unresponsive"));
+    }
+    assert!(running(&installed_path) && record.exists());
+    assert!(Path::new(&installed_path).exists());
+    fs::write(&token_file, token)?;
+
+    // (f) Stopping is explicit and real; uninstall stops a running daemon before removing it.
+    let stopped = manager.daemon_stop(&id).await?;
+    assert!(!stopped.running && stopped.pid.is_none() && !stopped.forced);
+    assert!(!running(&installed_path));
+    assert!(!record.exists(), "A clean shutdown removes the record");
+    manager.attach(request).await?;
+    assert!(running(&installed_path));
+    let removed = manager.helper_uninstall(&id).await?;
+    assert_eq!(removed.removed.len(), 2);
+    assert!(!running(&installed_path));
+    assert!(!fixture.home.join(".viscosity-code/daemon").exists());
+    manager.disconnect(&id).await?;
+    Ok(())
+}
+
+/// Exercises the `systemctl --user` branch against a stand-in script, not against systemd:
+/// it checks which commands the helper issues and how it reads their answers.
+#[tokio::test]
+async fn persistent_daemon_uses_the_user_unit_when_one_exists() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let _stray = Stray(fixture.home.join(".viscosity-code/daemon/daemon.json"));
+    let binary = fixture.dir.path().join("viscosityd");
+    let stripped = std::process::Command::new("strip")
+        .args(["--strip-debug", "-o"])
+        .arg(&binary)
+        .arg(env!("CARGO_BIN_EXE_viscosityd"))
+        .status()?;
+    ensure!(stripped.success(), "Could not strip the helper fixture");
+    let bin = fixture.dir.path().join("bin");
+    fs::create_dir(&bin)?;
+    fs::write(
+        bin.join("systemctl"),
+        r#"#!/bin/sh
+[ "$1" = --user ] || exit 1
+printf '%s\n' "$*" >> "$HOME/systemctl.calls"
+case "$2" in
+cat) exit 0 ;;
+start)
+    "$HOME"/.viscosity-code/bin/viscosityd-* --port 0 \
+        --data-dir "$HOME/.viscosity-code/daemon" </dev/null >/dev/null 2>&1 &
+    echo $! > "$HOME/unit.pid" ;;
+show) cat "$HOME/unit.pid" 2>/dev/null || echo 0 ;;
+stop) kill -TERM "$(cat "$HOME/unit.pid")" && rm "$HOME/unit.pid" ;;
+*) exit 1 ;;
+esac
+"#,
+    )?;
+    fs::set_permissions(bin.join("systemctl"), fs::Permissions::from_mode(0o755))?;
+    let known = KnownKeys::new(&fixture.data, Some(&fixture.home));
+    let mut profile = fixture.profile("unit");
+    profile.options.helper_mode = Some(HelperMode::Persistent);
+    let unknown = Transport::connect(
+        &known,
+        &ConnectPlan::new(profile.clone(), None, request("unit")),
+    )
+    .await
+    .err()
+    .context("Host key should be unknown")?;
+    let mut credentials = request("unit");
+    credentials.accept_host_key = Some(AcceptHostKey {
+        fingerprint_sha256: unknown
+            .0
+            .extra
+            .fingerprint_sha256
+            .context("No host fingerprint")?,
+        remember: true,
+    });
+    let manager = Manager::new(
+        known,
+        Configuration {
+            binaries: [("linux-x86_64".into(), binary)].into(),
+            origins: vec![],
+        },
+        env!("CARGO_PKG_VERSION").into(),
+        |_| {},
+    );
+    let id = manager
+        .connect(ConnectPlan::new(profile, None, credentials))
+        .await?
+        .connection_id;
+    let installed_path = manager.helper_install(&id).await?.status.path;
+    let remote = manager
+        .attach(ServerAttach {
+            connection_id: id.clone(),
+            directory: None,
+        })
+        .await?;
+    let status = manager.daemon_status(&id).await?;
+    assert_eq!(status.managed_by, Some(DaemonManager::Systemd));
+    assert_eq!(status.instance_id, remote.hello.instance_id);
+    assert!(
+        !fixture
+            .home
+            .join(".viscosity-code/daemon/daemon.log")
+            .exists()
+    );
+    assert!(!manager.daemon_stop(&id).await?.running);
+    assert!(!running(&installed_path));
+    let calls = fs::read_to_string(fixture.home.join("systemctl.calls"))?;
+    assert!(calls.contains("--user start viscosityd.service"));
+    assert!(calls.contains("--user stop viscosityd.service"));
+    manager.disconnect(&id).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn second_daemon_on_one_data_directory_refuses_and_stale_record_is_replaced() -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let data = tempfile::tempdir()?;
+    let record = data.path().join("daemon.json");
+    // Left by a daemon that died: no such process holds the lock.
+    fs::write(
+        &record,
+        r#"{"port":1,"pid":4194304,"protocolVersion":1,"instanceId":"gone"}"#,
+    )?;
+    let token = format!("{}\n", "t".repeat(64));
+    let daemon = |stdin: bool| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_viscosityd"));
+        command
+            .arg("--data-dir")
+            .arg(data.path())
+            .arg("--insecure-memory-secrets")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        if stdin {
+            command.arg("--token-stdin");
+        }
+        command.spawn()
+    };
+    let mut first = daemon(false)?;
+    let mut lines = BufReader::new(first.stdout.take().context("No stdout")?).lines();
+    let listening: Value = serde_json::from_str(
+        &tokio::time::timeout(Duration::from_secs(10), lines.next_line())
+            .await??
+            .context("The daemon stopped")?,
+    )?;
+    let recorded: Value = serde_json::from_slice(&fs::read(&record)?)?;
+    assert_eq!(recorded["pid"], first.id().context("No pid")?);
+    assert_eq!(recorded["port"], listening["port"]);
+    assert_eq!(recorded["protocolVersion"], PROTOCOL_VERSION);
+    assert!(
+        recorded["instanceId"]
+            .as_str()
+            .is_some_and(|id| id != "gone")
+    );
+    assert_eq!(fs::metadata(&record)?.permissions().mode() & 0o777, 0o600);
+    for stdin in [false, true] {
+        let refused =
+            tokio::time::timeout(Duration::from_secs(10), daemon(stdin)?.wait_with_output())
+                .await??;
+        assert!(!refused.status.success());
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            stderr.contains("Another viscosityd is already running on data directory")
+                && stderr.contains(&format!("(PID {}, persistent mode)", recorded["pid"])),
+            "{stderr}"
+        );
+    }
+    // The refused daemons left the running one's record alone.
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&record)?)?,
+        recorded
+    );
+    // Losing the session that started it does not end the daemon; a clean stop removes the record.
+    let signal = |name: &str, pid: u32| {
+        std::process::Command::new("kill")
+            .args([name, &pid.to_string()])
+            .status()
+    };
+    let pid = first.id().context("No pid")?;
+    ensure!(
+        signal("-HUP", pid)?.success(),
+        "Could not signal the daemon"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(first.try_wait()?.is_none(), "SIGHUP ended the daemon");
+    ensure!(
+        signal("-TERM", pid)?.success(),
+        "Could not signal the daemon"
+    );
+    tokio::time::timeout(Duration::from_secs(10), first.wait()).await??;
+    assert!(!record.exists());
+
+    // A session daemon whose stdin never closes (its SSH connection is half-open) gives way
+    // to the next session daemon, and a session daemon is never recorded as persistent.
+    use tokio::io::AsyncWriteExt;
+    let session = || {
+        let token = token.clone();
+        let spawned = daemon(true);
+        async move {
+            let mut child = spawned?;
+            let mut stdin = child.stdin.take().context("No stdin")?;
+            stdin.write_all(token.as_bytes()).await?;
+            let mut lines = BufReader::new(child.stdout.take().context("No stdout")?).lines();
+            let line = tokio::time::timeout(Duration::from_secs(15), lines.next_line())
+                .await??
+                .context("The session daemon stopped")?;
+            ensure!(line.contains("listening"), "{line}");
+            anyhow::Ok((child, stdin))
+        }
+    };
+    let (mut stale, _stale_stdin) = session().await?;
+    let (current, _stdin) = session().await?;
+    tokio::time::timeout(Duration::from_secs(5), stale.wait())
+        .await
+        .context("The replaced session daemon is still running")??;
+    assert!(!record.exists());
+    let refused =
+        tokio::time::timeout(Duration::from_secs(10), daemon(false)?.wait_with_output()).await??;
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success()
+            && stderr.contains(&format!(
+                "(PID {}, session mode)",
+                current.id().context("No pid")?
+            )),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+/// Connects a manager of `version` to the fixture with the stripped helper build on offer.
+async fn connected(
+    fixture: &Fixture,
+    profile: ServerProfile,
+    version: &str,
+) -> Result<(
+    std::sync::Arc<Manager>,
+    String,
+    mpsc::UnboundedReceiver<Event>,
+)> {
+    let binary = fixture.dir.path().join("viscosityd");
+    if !binary.exists() {
+        let stripped = std::process::Command::new("strip")
+            .args(["--strip-debug", "-o"])
+            .arg(&binary)
+            .arg(env!("CARGO_BIN_EXE_viscosityd"))
+            .status()?;
+        ensure!(stripped.success(), "Could not strip the helper fixture");
+    }
+    let known = KnownKeys::new(&fixture.data, Some(&fixture.home));
+    let mut credentials = request(&profile.id);
+    // The first connection to the fixture accepts the fingerprint it is shown.
+    if let Err(unknown) = Transport::connect(
+        &known,
+        &ConnectPlan::new(profile.clone(), None, request(&profile.id)),
+    )
+    .await
+    {
+        credentials.accept_host_key = Some(AcceptHostKey {
+            fingerprint_sha256: unknown
+                .0
+                .extra
+                .fingerprint_sha256
+                .context("No host fingerprint")?,
+            remember: true,
+        });
+    }
+    let (send, events) = mpsc::unbounded_channel();
+    let manager = Manager::new(
+        known,
+        Configuration {
+            binaries: [("linux-x86_64".into(), binary)].into(),
+            origins: vec![],
+        },
+        version.into(),
+        move |event| {
+            let _ = send.send(event);
+        },
+    );
+    let id = manager
+        .connect(ConnectPlan::new(profile, None, credentials))
+        .await?
+        .connection_id;
+    manager.helper_install(&id).await?;
+    Ok((manager, id, events))
+}
+
+/// The server keeps a vanished client's connection open (no keepalive answer reaches it, as
+/// behind NAT or after an address change), so the session helper's stdin never closes.
+#[tokio::test]
+async fn session_helper_is_reattached_while_the_server_still_holds_the_old_connection() -> Result<()>
+{
+    let fixture = Fixture::new().await?;
+    let mut profile = fixture.profile("half-open");
+    profile.options.auto_reconnect = true;
+    profile.options.helper_mode = Some(HelperMode::Session);
+    let (manager, id, mut events) = connected(&fixture, profile, env!("CARGO_PKG_VERSION")).await?;
+    let request = ServerAttach {
+        connection_id: id.clone(),
+        directory: None,
+    };
+    let first = manager.attach(request.clone()).await?;
+    let lock = fixture.home.join(".viscosity-code/daemon/daemon.lock");
+    let holder = || -> Result<u64> {
+        let record: Value = serde_json::from_slice(&fs::read(&lock)?)?;
+        ensure!(record["session"] == true, "Not a session daemon: {record}");
+        record["pid"].as_u64().context("No pid in the lock record")
+    };
+    let stale = holder()?;
+    assert!(Path::new(&format!("/proc/{stale}")).exists());
+
+    fixture.freeze();
+    state(&mut events, "reconnecting").await?;
+    // The reconnect re-attaches by itself: connected again with nothing to report.
+    let restored = tokio::time::timeout(Duration::from_secs(40), async {
+        loop {
+            if let Some(Event::State(state)) = events.recv().await
+                && state.state == "connected"
+            {
+                break state;
+            }
+        }
+    })
+    .await
+    .context("Waiting for the connection to come back")?;
+    assert!(
+        restored.diagnostic.is_none(),
+        "{:?}",
+        restored.diagnostic.map(|diagnostic| diagnostic.detail)
+    );
+    let second = manager.attach(request).await?;
+    assert_ne!(second.token.expose(), first.token.expose());
+    assert_ne!(second.hello.instance_id, first.hello.instance_id);
+    let current = holder()?;
+    assert_ne!(current, stale);
+    let gone = fs::read_to_string(format!("/proc/{stale}/stat"))
+        .map(|stat| stat.contains(") Z "))
+        .unwrap_or(true);
+    assert!(gone, "The stale session daemon is still running");
+    manager.disconnect(&id).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn daemon_started_by_another_version_is_reported_and_replaced_only_after_a_stop() -> Result<()>
+{
+    let fixture = Fixture::new().await?;
+    let _stray = Stray(fixture.home.join(".viscosity-code/daemon/daemon.json"));
+    let mut profile = fixture.profile("upgrade");
+    profile.options.helper_mode = Some(HelperMode::Persistent);
+    let attach = |id: &str| ServerAttach {
+        connection_id: id.into(),
+        directory: None,
+    };
+    let version = env!("CARGO_PKG_VERSION");
+    let (old, old_id, _) = connected(&fixture, profile.clone(), version).await?;
+    let started = old.attach(attach(&old_id)).await?;
+    old.disconnect(&old_id).await?;
+
+    // The same build installed under another version stands in for an upgraded desktop.
+    let (new, id, _) = connected(&fixture, profile, "0.0.0-other").await?;
+    let status = new.helper_status(&id).await?;
+    assert_eq!(status.compatible, Some(true));
+    assert!(status.running);
+    let outdated = new
+        .attach(attach(&id))
+        .await
+        .err()
+        .context("Attached to a daemon of another version")?;
+    assert_eq!(outdated.0.kind, "helper_outdated");
+    assert!(
+        outdated.0.detail.contains(version) && outdated.0.detail.contains("0.0.0-other"),
+        "{}",
+        outdated.0.detail
+    );
+    // It is reported, not replaced: the daemon and its work are untouched.
+    let running = new.daemon_status(&id).await?;
+    assert_eq!(running.instance_id, started.hello.instance_id);
+    assert_eq!(running.host_version.as_deref(), Some(version));
+
+    assert!(!new.daemon_stop(&id).await?.running);
+    let restarted = new.attach(attach(&id)).await?;
+    assert_ne!(restarted.hello.instance_id, started.hello.instance_id);
+    let pid = new.daemon_status(&id).await?.pid.context("No pid")?;
+    assert_eq!(
+        fs::read_link(format!("/proc/{pid}/exe"))?,
+        Path::new(&status.path)
+    );
+    new.helper_uninstall(&id).await?;
+    new.disconnect(&id).await?;
     Ok(())
 }

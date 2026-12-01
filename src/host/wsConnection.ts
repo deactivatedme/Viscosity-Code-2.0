@@ -1,3 +1,4 @@
+import type { ErrorCode } from "../protocol/generated/ErrorCode";
 import type { Methods } from "../protocol/methods";
 import { eventListeners, HostError } from "./connection";
 import type { HostConnection } from "./connection";
@@ -38,8 +39,8 @@ export function wsConnection(url: string, token: string): WsConnection {
     for (const observer of observers) observer(state);
   }
 
-  function finish(message: string) {
-    closedError = new HostError("unavailable", message);
+  function finish(message: string, code: ErrorCode = "unavailable") {
+    closedError = new HostError(code, message);
     for (const request of pending.values()) {
       clearTimeout(request.timer);
       request.reject(closedError);
@@ -68,11 +69,10 @@ export function wsConnection(url: string, token: string): WsConnection {
   });
   socket.addEventListener("close", (event) => {
     if (state === "closed") return;
-    finish(
-      event.code === 4401
-        ? "Host authentication failed"
-        : "Host connection closed",
-    );
+    // Redialling with the same token cannot succeed, so this is not `unavailable`.
+    if (event.code === 4401)
+      finish("Host authentication failed", "permission_denied");
+    else finish("Host connection closed");
   });
   socket.addEventListener("error", () => {
     if (state === "closed") return;

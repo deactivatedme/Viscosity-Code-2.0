@@ -1,11 +1,12 @@
 use super::{Result, Store, timestamp};
 use rusqlite::{OptionalExtension, Row, params};
-use vc_protocol::{ServerLog, ServerOptions, ServerProfile, SshAuth};
+use vc_protocol::{HelperMode, ServerLog, ServerOptions, ServerProfile, SshAuth};
 
-const FIELDS: &str = "id,name,host,port,username,auth_method,key_path,jump_server_id,default_dir,connect_timeout_secs,keepalive_secs,auto_reconnect,created_at,updated_at";
+const FIELDS: &str = "id,name,host,port,username,auth_method,key_path,jump_server_id,default_dir,connect_timeout_secs,keepalive_secs,auto_reconnect,created_at,updated_at,helper_mode";
 
 fn read(row: &Row<'_>) -> rusqlite::Result<ServerProfile> {
     let auth: String = row.get(5)?;
+    let mode: String = row.get(14)?;
     Ok(ServerProfile {
         id: row.get(0)?,
         options: ServerOptions {
@@ -24,6 +25,10 @@ fn read(row: &Row<'_>) -> rusqlite::Result<ServerProfile> {
             connect_timeout_secs: row.get(9)?,
             keepalive_secs: row.get(10)?,
             auto_reconnect: row.get(11)?,
+            helper_mode: Some(match mode.as_str() {
+                "persistent" => HelperMode::Persistent,
+                _ => HelperMode::Session,
+            }),
         },
         created_at: row.get(12)?,
         updated_at: row.get(13)?,
@@ -57,16 +62,22 @@ impl Store {
             SshAuth::Agent => "agent",
             SshAuth::Password => "password",
         };
+        // The host resolves an absent mode before saving; the schema default covers the rest.
+        let mode = match options.helper_mode {
+            Some(HelperMode::Persistent) => "persistent",
+            Some(HelperMode::Session) | None => "session",
+        };
         Ok(self.connection.query_row(&format!(
-            "INSERT INTO servers ({FIELDS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13)
+            "INSERT INTO servers ({FIELDS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?14)
              ON CONFLICT(id) DO UPDATE SET name=excluded.name, host=excluded.host, port=excluded.port,
              username=excluded.username, auth_method=excluded.auth_method, key_path=excluded.key_path,
              jump_server_id=excluded.jump_server_id, default_dir=excluded.default_dir,
              connect_timeout_secs=excluded.connect_timeout_secs, keepalive_secs=excluded.keepalive_secs,
-             auto_reconnect=excluded.auto_reconnect, updated_at=excluded.updated_at RETURNING {FIELDS}"),
+             auto_reconnect=excluded.auto_reconnect, helper_mode=excluded.helper_mode,
+             updated_at=excluded.updated_at RETURNING {FIELDS}"),
             params![id,options.name,options.host,options.port,options.username,auth,options.key_path,
                 options.jump_server_id,options.default_dir,options.connect_timeout_secs,options.keepalive_secs,
-                options.auto_reconnect,timestamp()], read)?)
+                options.auto_reconnect,timestamp(),mode], read)?)
     }
 
     pub fn server_delete(&self, id: &str) -> Result<()> {

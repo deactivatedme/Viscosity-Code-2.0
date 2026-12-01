@@ -6,6 +6,8 @@ import { Switch } from "../../design/primitives/settingsControls";
 import { confirm, ModalFrame } from "../../design/primitives/Dialog";
 import { showToast } from "../../shell/toasts";
 import { useAction } from "../../shell/useAction";
+import type { DaemonStatus } from "../../protocol/generated/DaemonStatus";
+import type { HelperMode } from "../../protocol/generated/HelperMode";
 import type { HelperStatus } from "../../protocol/generated/HelperStatus";
 import type { ServerFacts } from "../../protocol/generated/ServerFacts";
 import type { ServerOptions } from "../../protocol/generated/ServerOptions";
@@ -27,7 +29,14 @@ const initial: ServerOptions = {
   defaultDir: null,
   connectTimeoutSecs: 15,
   keepaliveSecs: 30,
-  autoReconnect: false,
+  autoReconnect: true,
+  helperMode: "persistent",
+};
+const helperModes = {
+  persistent:
+    "Persistent: the remote service keeps running on the server after you disconnect, so agent turns and terminals continue until you stop it.",
+  session:
+    "Session: the remote service runs only while this app is connected and stops, with its running work, when the SSH connection closes.",
 };
 export function RemoteSidebar({
   ui,
@@ -311,6 +320,19 @@ function ServerForm({
               onChange={(next) => change("autoReconnect", next)}
             />
           </label>
+          <div className={styles.field}>
+            <span>Remote service</span>
+            <Select
+              label="Remote service"
+              value={value.helperMode ?? "session"}
+              options={["persistent", "session"]}
+              format={(mode) =>
+                mode === "persistent" ? "Persistent" : "Session"
+              }
+              onChange={(mode) => change("helperMode", mode as HelperMode)}
+            />
+            <small>{helperModes[value.helperMode ?? "session"]}</small>
+          </div>
         </div>
         {error && <p role="alert">{error}</p>}
         <div className={styles.actions}>
@@ -487,6 +509,11 @@ export function ServerView({
           facts={facts[id]}
           refresh={refresh}
           attach={attach}
+          release={
+            navigation.background?.target.profile.id === id
+              ? navigation.returnLocal
+              : undefined
+          }
         />
       )}
       <details
@@ -515,12 +542,15 @@ function Connected({
   facts,
   refresh,
   attach,
+  release,
 }: {
   ui: RemoteUI;
   profile: ServerProfile;
   connectionId: string;
   facts?: ServerFacts;
   refresh(): void;
+  /** Closes this server's remote workspace when one is open in the background. */
+  release?(): Promise<void>;
   attach: (
     profile: ServerProfile,
     connectionId: string,
@@ -530,22 +560,69 @@ function Connected({
   const [status, setStatus] = useState<HelperStatus>();
   const [helperError, setHelperError] = useState("");
   const [directory, setDirectory] = useState(profile.options.defaultDir ?? "");
+  const persistent = profile.options.helperMode === "persistent";
+  // undefined: not read yet; null: the server did not give an answer.
+  const [daemon, setDaemon] = useState<DaemonStatus | null>();
   const get = () => ui.host.call("servers.helperStatus", { connectionId });
   useEffect(() => {
     let mounted = true;
+    const failed = (err: unknown) => {
+      if (mounted)
+        setHelperError(err instanceof Error ? err.message : String(err));
+    };
     void ui.host
       .call("servers.helperStatus", { connectionId })
       .then((status) => {
         if (mounted) setStatus(status);
       })
+      .catch(failed);
+    // Whatever the profile says now: an earlier connection may have left a service running.
+    void ui.host
+      .call("servers.daemonStatus", { connectionId })
+      .then((status) => {
+        if (mounted) setDaemon(status);
+      })
       .catch((err: unknown) => {
-        if (mounted)
-          setHelperError(err instanceof Error ? err.message : String(err));
+        if (mounted) setDaemon(null);
+        failed(err);
       });
     return () => {
       mounted = false;
     };
-  }, [ui, connectionId]);
+  }, [ui, connectionId, persistent]);
+  const stopDaemon = useAction(
+    `remote.stopDaemon:${profile.id}`,
+    "Stop Remote Service",
+    "Remote",
+    async () => {
+      if (
+        (await confirm({
+          title: "Stop the remote service?",
+          body: `Agent turns and terminals running on ${profile.options.name} end now, and those turns are shown as interrupted. Sessions and files stay on the server. The service starts again the next time a remote workspace is opened.${release ? " The remote workspace open in the background is closed first." : ""}`,
+          cancelId: "cancel",
+          actions: [
+            { id: "stop", label: "Stop Remote Service", variant: "primary" },
+            { id: "cancel", label: "Cancel" },
+          ],
+        })) !== "stop"
+      )
+        return;
+      // Otherwise the open workspace would re-attach and start the service again.
+      await release?.();
+      const stopped = await ui.host.call("servers.daemonStop", {
+        connectionId,
+        confirm: true,
+      });
+      setDaemon(stopped);
+      setStatus(await get());
+      showToast(
+        stopped.forced
+          ? "The remote service did not exit when asked and was killed. Agent processes it started may still be running on the server."
+          : "Remote service stopped.",
+      );
+    },
+    !daemon?.running,
+  );
   const openTerminal = useAction(
     `remote.terminal:${profile.id}`,
     "Open Remote Terminal",
@@ -565,7 +642,7 @@ function Connected({
       if (
         (await confirm({
           title: "Install Helper?",
-          body: `Upload ${status?.binaryName ?? "viscosityd"} (${status?.binarySize?.toLocaleString() ?? "unavailable"} bytes) to ${status?.path}. The helper listens only on the server’s loopback interface and stops when the SSH connection closes.`,
+          body: `Upload ${status?.binaryName ?? "viscosityd"} (${status?.binarySize?.toLocaleString() ?? "unavailable"} bytes) to ${status?.path}. The helper listens only on the server’s loopback interface and ${profile.options.helperMode === "persistent" ? "keeps running after the SSH connection closes, until it is stopped or uninstalled" : "stops when the SSH connection closes"}.`,
           cancelId: "cancel",
           actions: [
             { id: "install", label: "Install Helper", variant: "primary" },
@@ -603,11 +680,13 @@ function Connected({
         })) !== "remove"
       )
         return;
+      await release?.();
       const { removed } = await ui.host.call("servers.helperUninstall", {
         connectionId,
         confirm: true,
       });
       setStatus(await get());
+      setDaemon(await ui.host.call("servers.daemonStatus", { connectionId }));
       showToast(
         removed.length
           ? `Removed ${removed.join(", ")}`
@@ -650,10 +729,51 @@ function Connected({
         <p>
           {status
             ? status.installed
-              ? `Installed · ${status.installedVersion ?? "version unavailable"} · ${status.running ? "Running" : "Stopped"}`
+              ? `Installed · ${status.installedVersion ?? "version unavailable"} · ${status.running ? "Attached" : "Not attached"}`
               : "Helper not installed"
             : "Helper status unavailable"}
         </p>
+        {!daemon?.running ? (
+          // Session mode has no service of its own to report between connections.
+          (persistent || daemon === null) && (
+            <p>
+              {daemon
+                ? "Remote service not running"
+                : "Remote service state unavailable"}
+            </p>
+          )
+        ) : (
+          <dl className={styles.facts} aria-label="Remote service">
+            {[
+              ["Remote service", "Running"],
+              ["Process ID", daemon.pid],
+              ["Instance", daemon.instanceId],
+              ["Version", daemon.hostVersion],
+              [
+                "Supervised by",
+                daemon.managedBy &&
+                  {
+                    systemd: "systemd user unit viscosityd.service",
+                    detached: "Nothing (detached process)",
+                  }[daemon.managedBy],
+              ],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value ?? "Unavailable"}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {daemon?.running && !persistent && (
+          <p role="alert">
+            A persistent remote service from an earlier connection is still
+            running on this server. This profile now uses session mode, which
+            cannot start while it runs: stop the remote service, or switch the
+            profile back to persistent.
+          </p>
+        )}
+        <small>{helperModes[persistent ? "persistent" : "session"]}</small>
         <div className={styles.inline}>
           <Button onClick={install} disabled={!status?.binarySize}>
             Install Helper…
@@ -661,6 +781,11 @@ function Connected({
           <Button onClick={uninstall} disabled={!status?.installed}>
             Uninstall Helper…
           </Button>
+          {(persistent || daemon?.running) && (
+            <Button onClick={stopDaemon} disabled={!daemon?.running}>
+              Stop Remote Service…
+            </Button>
+          )}
         </div>
         <div className={styles.inline}>
           <TextInput

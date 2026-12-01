@@ -115,6 +115,25 @@ impl Transport {
         direct(&self.handle, host, port, from_port).await
     }
 
+    /// A channel to `port` on the server's loopback, or `None` when nothing accepts
+    /// connections there. An sshd that refuses to forward is an error, not a closed port.
+    pub(crate) async fn loopback(&self, port: u16) -> Result<Option<SshChannel>> {
+        timed(Duration::from_secs(10), async {
+            match self
+                .handle
+                .channel_open_direct_tcpip("127.0.0.1", u32::from(port), "127.0.0.1", 0)
+                .await
+            {
+                Ok(channel) => Ok(Some(channel)),
+                Err(russh::Error::ChannelOpenFailure(russh::ChannelOpenFailure::ConnectFailed)) => {
+                    Ok(None)
+                }
+                Err(error) => Err(error.into()),
+            }
+        })
+        .await
+    }
+
     pub async fn exec(
         &self,
         argv: &[String],

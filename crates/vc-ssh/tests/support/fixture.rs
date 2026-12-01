@@ -88,39 +88,60 @@ impl Fixture {
                 connect_timeout_secs: 3,
                 keepalive_secs: 1,
                 auto_reconnect: false,
+                helper_mode: None,
             },
             created_at: String::new(),
             updated_at: String::new(),
         }
     }
-    pub fn stop(&mut self) {
-        if let Some(mut child) = self.server.take() {
-            // Some sshd descendants create their own session. Stop the isolated
-            // SSH transports before the listener so their command channels close.
-            fn stop_transports(pid: u32) {
-                let path = format!("/proc/{pid}/task/{pid}/children");
-                if let Ok(processes) = fs::read_to_string(path) {
-                    for child in processes
-                        .split_whitespace()
-                        .filter_map(|pid| pid.parse::<u32>().ok())
-                    {
-                        stop_transports(child);
-                        if fs::read_to_string(format!("/proc/{child}/comm"))
-                            .is_ok_and(|name| name.starts_with("sshd"))
-                        {
-                            let _ = Command::new("kill")
-                                .args(["-TERM", "--", &child.to_string()])
-                                .stderr(Stdio::null())
-                                .status();
-                        }
-                    }
+    /// The sshd processes serving accepted connections. Some create their own session, so
+    /// the listener's process group does not cover them.
+    fn transports(pid: u32, found: &mut Vec<u32>) {
+        let path = format!("/proc/{pid}/task/{pid}/children");
+        if let Ok(processes) = fs::read_to_string(path) {
+            for child in processes
+                .split_whitespace()
+                .filter_map(|pid| pid.parse::<u32>().ok())
+            {
+                Self::transports(child, found);
+                if fs::read_to_string(format!("/proc/{child}/comm"))
+                    .is_ok_and(|name| name.starts_with("sshd"))
+                {
+                    found.push(child);
                 }
             }
-            stop_transports(child.id());
+        }
+    }
+    fn signal(name: &str, target: &str) {
+        let _ = Command::new("kill")
+            .args([name, "--", target])
+            .stderr(Stdio::null())
+            .status();
+    }
+    /// Freezes the server side of every open connection: it neither answers nor notices that
+    /// its client is gone, as when a client vanishes behind NAT. New connections still work.
+    #[allow(dead_code)]
+    pub fn freeze(&self) {
+        let mut transports = Vec::new();
+        if let Some(child) = &self.server {
+            Self::transports(child.id(), &mut transports);
+        }
+        for pid in transports {
+            Self::signal("-STOP", &pid.to_string());
+        }
+    }
+    pub fn stop(&mut self) {
+        if let Some(mut child) = self.server.take() {
+            // Stop the isolated SSH transports before the listener so their command channels
+            // close. A frozen one acts on the signal only once it continues.
+            let mut transports = Vec::new();
+            Self::transports(child.id(), &mut transports);
+            for pid in transports {
+                Self::signal("-TERM", &pid.to_string());
+                Self::signal("-CONT", &pid.to_string());
+            }
             // Terminate only the isolated process group created for this fixture.
-            let _ = Command::new("kill")
-                .args(["-TERM", "--", &format!("-{}", child.id())])
-                .status();
+            Self::signal("-TERM", &format!("-{}", child.id()));
             let _ = child.wait();
         }
     }
@@ -132,14 +153,16 @@ impl Fixture {
         fs::write(
             &config,
             format!(
-                "Port {}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nAllowUsers {}\nPidFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPermitUserRC no\nPermitUserEnvironment no\nAllowTcpForwarding local\nAllowAgentForwarding no\nX11Forwarding no\nSetEnv HOME={}\nSubsystem sftp internal-sftp\n",
+                "Port {}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nAllowUsers {}\nPidFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPermitUserRC no\nPermitUserEnvironment no\nAllowTcpForwarding local\nAllowAgentForwarding no\nX11Forwarding no\nSetEnv HOME={} PATH={}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nSubsystem sftp internal-sftp\n",
                 self.port,
                 path.join(if rotate { "host-next" } else { "host" })
                     .display(),
                 path.join("authorized").display(),
                 self.username,
                 path.join("pid").display(),
-                self.home.display()
+                self.home.display(),
+                // Leads the remote PATH so a test can place a stand-in tool there.
+                path.join("bin").display()
             ),
         )?;
         let sshd = ["/usr/sbin/sshd", "/usr/bin/sshd"]

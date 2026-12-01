@@ -13,15 +13,13 @@ import {
 
 type Item = RemoteTerminalId & { label: string };
 type View = { focus(): void; write(data: string | Uint8Array): void };
+type State = { view: View; next: number; queue: RemoteTerminalData[] | null };
 export const remoteTerminalStore = create<{ tabs: Item[]; active?: string }>(
   () => ({ tabs: [] }),
 );
 
 export class RemoteTerminals {
-  private readonly states = new Map<
-    string,
-    { view: View; next: number; queue: RemoteTerminalData[] | null }
-  >();
+  private readonly states = new Map<string, State>();
   private readonly exits = new Map<string, RemoteTerminalExit>();
   private readonly writes = new Map<string, SingleFlight<string>>();
   private readonly closing = new Set<string>();
@@ -35,6 +33,11 @@ export class RemoteTerminals {
         void this.writes.get(event.terminalId)?.close("drop");
         this.writes.delete(event.terminalId);
         this.exit(event.terminalId);
+      }),
+      // Output events were dropped: ask each shown terminal for what follows its offset.
+      host.on("host.eventsLost", () => {
+        for (const [id, state] of this.states)
+          if (!state.queue && !this.exits.has(id)) this.replay(id, state);
       }),
     ];
   }
@@ -90,9 +93,20 @@ export class RemoteTerminals {
     if (focus) this.states.get(id)?.view.focus();
   }
   bind(id: string, view: View) {
-    const state = { view, next: 0, queue: [] as RemoteTerminalData[] | null };
-    const item = this.item(id);
+    const state: State = { view, next: 0, queue: null };
     this.states.set(id, state);
+    this.replay(id, state);
+    requestAnimationFrame(() => {
+      if (remoteTerminalStore.getState().active === id) view.focus();
+    });
+    return () => {
+      if (this.states.get(id) === state) this.states.delete(id);
+    };
+  }
+  /** Writes the stored output after the offset already shown; live data waits meanwhile. */
+  private replay(id: string, state: State) {
+    const item = this.item(id);
+    state.queue = [];
     if (item)
       void this.host
         .call("servers.terminal.attach", {
@@ -101,8 +115,13 @@ export class RemoteTerminals {
         })
         .then((history) => {
           if (this.states.get(id) !== state) return;
-          view.write(decodeBytes(history.dataBase64));
-          state.next = history.nextOffset;
+          const chunk = dedupeChunk(
+            state.next,
+            history.offset,
+            decodeBytes(history.dataBase64),
+          );
+          state.view.write(chunk.bytes);
+          state.next = Math.max(chunk.nextOffset, history.nextOffset);
         })
         .catch((error: unknown) => {
           if (!this.exits.has(id)) showError(error);
@@ -114,12 +133,6 @@ export class RemoteTerminals {
           queue.forEach((event) => this.data(event));
           this.exit(id);
         });
-    requestAnimationFrame(() => {
-      if (remoteTerminalStore.getState().active === id) view.focus();
-    });
-    return () => {
-      if (this.states.get(id) === state) this.states.delete(id);
-    };
   }
   private data(event: RemoteTerminalData) {
     const state = this.states.get(event.terminalId);

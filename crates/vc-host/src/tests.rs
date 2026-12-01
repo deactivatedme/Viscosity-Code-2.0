@@ -464,6 +464,50 @@ async fn restarting_an_agent_host_interrupts_running_sessions() {
     assert_eq!(session["events"][0]["event"]["code"], "process_exit");
 }
 
+#[test]
+fn checkpoints_answer_after_a_restart_ran_their_startup_cleanup() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("file.txt"), "content").unwrap();
+    let config = || HostConfig {
+        data_dir: data.path().to_owned(),
+        launch_path: None,
+        allowed_roots: None,
+        remote: Default::default(),
+        host_version: "test".into(),
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let answered = runtime.block_on(async {
+        let host = Host::new(config()).unwrap();
+        let workspace = host
+            .dispatch("workspace.open", json!({"path":root.path()}))
+            .await
+            .unwrap();
+        let create = json!({"workspaceId":workspace["id"],"reason":"manual"});
+        host.dispatch("checkpoints.create", create.clone())
+            .await
+            .unwrap();
+        drop(host);
+        // The restarted host prunes the shadow repository on a thread of its own, holding
+        // the engine's lock. A cleanup that never finishes blocks every later checkpoint.
+        let host = Host::new(config()).unwrap();
+        host.dispatch("workspace.open", json!({"path":root.path()}))
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            host.dispatch("checkpoints.create", create),
+        )
+        .await
+    });
+    // A call stuck behind that lock would otherwise keep this test from ending.
+    runtime.shutdown_background();
+    answered
+        .expect("checkpoints.create did not answer after a restart")
+        .unwrap();
+}
+
 #[tokio::test]
 async fn managed_git_worktree_is_registered_revoked_and_restored_only_for_owner() {
     use std::process::Command;
@@ -1006,5 +1050,57 @@ async fn live_project_index_updates_a_changed_file_without_an_explorer_watch() {
         .await
         .unwrap(),
         json!([])
+    );
+}
+
+#[tokio::test]
+async fn new_server_profiles_are_persistent_and_each_host_start_has_its_own_instance() {
+    let data = tempfile::tempdir().unwrap();
+    let config = || HostConfig {
+        launch_path: None,
+        data_dir: data.path().into(),
+        allowed_roots: None,
+        remote: Default::default(),
+        host_version: "test".into(),
+    };
+    let host = Host::new_with_memory_secrets(config()).unwrap();
+    let hello = host.dispatch("host.hello", json!({})).await.unwrap();
+    assert_eq!(hello["instanceId"], host.instance_id());
+    let options = json!({"name":"Build box","host":"build.invalid","port":22,"username":"dev",
+        "authMethod":"agent","keyPath":null,"jumpServerId":null,"defaultDir":null,
+        "connectTimeoutSecs":15,"keepaliveSecs":30,"autoReconnect":false});
+    // A client that does not send the field gets the default for new profiles.
+    let created = host
+        .dispatch("servers.create", options.clone())
+        .await
+        .unwrap();
+    assert_eq!(created["options"]["helperMode"], "persistent");
+    let mut session = options.clone();
+    session["helperMode"] = json!("session");
+    let id = created["id"].clone();
+    let updated = host
+        .dispatch("servers.update", json!({"serverId":id,"options":session}))
+        .await
+        .unwrap();
+    assert_eq!(updated["options"]["helperMode"], "session");
+    // Omitting the field on update keeps what is stored.
+    let kept = host
+        .dispatch("servers.update", json!({"serverId":id,"options":options}))
+        .await
+        .unwrap();
+    assert_eq!(kept["options"]["helperMode"], "session");
+    let refused = host
+        .dispatch(
+            "servers.daemonStop",
+            json!({"connectionId":"none","confirm":false}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidParams);
+    drop(host);
+    let restarted = Host::new_with_memory_secrets(config()).unwrap();
+    assert_ne!(
+        restarted.dispatch("host.hello", json!({})).await.unwrap()["instanceId"],
+        hello["instanceId"]
     );
 }

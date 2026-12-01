@@ -775,9 +775,7 @@ export function AgentPanel({
                     }
                   : undefined
               }
-              earlier={() =>
-                ui.select(selected.id, false, events.length + 1000)
-              }
+              earlier={() => ui.earlier()}
               prepareReview={setPrompt}
             />
           )}

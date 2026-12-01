@@ -139,6 +139,23 @@ fn remote_configuration(app: &tauri::App) -> vc_host::RemoteConfiguration {
     configuration
 }
 
+/// What the webview is sent for one read of the event bus; `None` once the bus closed.
+/// The bus is lossy by design: a read that skipped events becomes `host.eventsLost`, and
+/// the UI refetches from its stream cursors.
+fn forwarded(
+    next: Result<vc_protocol::EventEnvelope, tokio::sync::broadcast::error::RecvError>,
+) -> Option<vc_protocol::EventEnvelope> {
+    use tokio::sync::broadcast::error::RecvError;
+    match next {
+        Ok(event) => Some(event),
+        Err(RecvError::Closed) => None,
+        Err(RecvError::Lagged(count)) => {
+            tracing::warn!(count, "Webview lagged behind host events");
+            Some(vc_protocol::EventEnvelope::events_lost(count))
+        }
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--permission-mcp")) {
         let endpoint = vc_agents::permission_mcp::endpoint_from_env()
@@ -196,16 +213,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             None => break,
                         }
                     };
-                    match next {
-                        Ok(event) => {
-                            if let Err(error) = app_handle.emit("host-event", event) {
-                                tracing::warn!(%error, "Cannot forward host event");
-                            }
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(count)) => {
-                            tracing::warn!(count, "Webview lagged behind host events")
-                        }
+                    let Some(event) = forwarded(next) else { break };
+                    if let Err(error) = app_handle.emit("host-event", event) {
+                        tracing::warn!(%error, "Cannot forward host event");
                     }
                 }
             });
@@ -256,4 +266,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .invoke_handler(rpc)
         .run(tauri::generate_context!())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::forwarded;
+    use vc_protocol::EventEnvelope;
+
+    #[tokio::test]
+    async fn a_lagging_webview_is_told_how_many_events_it_lost_and_keeps_receiving() {
+        let (bus, mut events) = tokio::sync::broadcast::channel(2);
+        for index in 0..5 {
+            let event = EventEnvelope {
+                event: "agents.event".into(),
+                payload: serde_json::json!(index),
+            };
+            assert!(bus.send(event).is_ok());
+        }
+        let lost = forwarded(events.recv().await).unwrap();
+        assert_eq!(lost.event, "host.eventsLost");
+        assert_eq!(lost.payload, serde_json::json!({ "count": 3 }));
+        // The forwarder goes on with what the bus still holds.
+        assert_eq!(forwarded(events.recv().await).unwrap().payload, 3);
+        assert_eq!(forwarded(events.recv().await).unwrap().payload, 4);
+        drop(bus);
+        assert!(forwarded(events.recv().await).is_none());
+    }
 }

@@ -79,6 +79,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "0012_usage_share.sql",
         include_str!("../migrations/0012_usage_share.sql"),
     ),
+    (
+        13,
+        "0013_server_helper_mode.sql",
+        include_str!("../migrations/0013_server_helper_mode.sql"),
+    ),
 ];
 
 #[derive(Debug, thiserror::Error)]

@@ -21,10 +21,24 @@ pub enum SshAuth {
     Password,
 }
 
+/// How the remote daemon's lifetime relates to the SSH connection.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum HelperMode {
+    /// Started over the SSH channel; exits when the channel closes.
+    Session,
+    /// Runs detached on the server; connections only attach to it.
+    Persistent,
+}
+
 dto!(ServerOptions {
     name: String, host: String, port: u16, username: String, auth_method: SshAuth,
     key_path: Option<String>, jump_server_id: Option<String>, default_dir: Option<String>,
     connect_timeout_secs: u16, keepalive_secs: u16, auto_reconnect: bool,
+    /// Always present in results. Absent in `servers.create` means `persistent`;
+    /// absent in `servers.update` keeps the stored mode.
+    #[serde(default)] #[ts(optional)] helper_mode: Option<HelperMode>,
 });
 dto!(ServerProfile {
     id: String,
@@ -166,6 +180,28 @@ dto!(HelperUninstall {
     confirm: bool
 });
 dto!(HelperRemoved { removed: Vec<String> });
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DaemonManager {
+    Systemd,
+    Detached,
+}
+dto!(
+    /// The persistent daemon on a server. Every `Option` is `None` when none is running.
+    DaemonStatus {
+    running: bool, pid: Option<u32>, port: Option<u16>, instance_id: Option<String>,
+    managed_by: Option<DaemonManager>,
+    /// The version of the running daemon, which may differ from this client's.
+    host_version: Option<String>,
+    /// Set only by `servers.daemonStop`: the daemon ignored the request and was killed, so
+    /// agent processes it had started may still be running on the server.
+    forced: bool,
+});
+dto!(DaemonStop {
+    connection_id: String,
+    confirm: bool
+});
 dto!(ServerAttach { connection_id: String, #[ts(optional)] directory: Option<String> });
 
 /// Only the authenticated attach RPC may serialize this ephemeral credential.

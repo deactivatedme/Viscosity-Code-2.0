@@ -129,6 +129,8 @@
     "servers.helperStatus",
     "servers.helperInstall",
     "servers.helperUninstall",
+    "servers.daemonStatus",
+    "servers.daemonStop",
     "servers.attach",
     "servers.detach",
     "checkpoints.create",
@@ -259,6 +261,7 @@
     "collab.awareness",
     "collab.saved",
     "collab.externalChange",
-    "share.proposal"
+    "share.proposal",
+    "host.eventsLost"
   ]
 }

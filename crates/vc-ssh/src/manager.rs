@@ -45,6 +45,18 @@ struct Connection {
     stop: tokio::sync::Notify,
 }
 
+impl Connection {
+    /// A persistent daemon outlives this connection: dropping its helper drops only the tunnel.
+    fn persistent(&self) -> bool {
+        self.plan.profile.options.helper_mode == Some(HelperMode::Persistent)
+    }
+    /// Whether a session helper is running. `None` for a persistent daemon, which runs
+    /// whether or not this connection is attached to it.
+    fn attached(&self, helper: &Option<Helper>) -> Option<bool> {
+        (!self.persistent()).then_some(helper.is_some())
+    }
+}
+
 impl Manager {
     pub fn new(
         known: KnownKeys,
@@ -214,6 +226,7 @@ impl Manager {
                 old.stop().await;
             }
             self.state(connection, "connected", Some(*error.0)).await;
+            // Persistent mode re-discovers the daemon and starts one only when none is running.
             if connection.plan.profile.options.auto_reconnect
                 && let Some(transport) = connection.transport.read().await.clone()
             {
@@ -223,6 +236,7 @@ impl Manager {
                     &self.configuration,
                     &self.version,
                     Some(directory),
+                    connection.persistent(),
                 )
                 .await
                 {
@@ -272,6 +286,7 @@ impl Manager {
                                 &self.configuration,
                                 &self.version,
                                 Some(directory),
+                                connection.persistent(),
                             )
                             .await
                             {
@@ -296,6 +311,9 @@ impl Manager {
                         ) {
                             break;
                         }
+                        // Why this attempt failed, while the next one is still to come.
+                        self.state(connection, "reconnecting", Some((*reason).clone()))
+                            .await;
                     }
                 }
             }
@@ -485,13 +503,13 @@ impl Manager {
     pub async fn helper_status(&self, id: &str) -> Result<HelperStatus> {
         let (connection, transport) = self.connected(id).await?;
         let facts = transport.probe(None).await?;
-        let running = connection.helper.lock().await.is_some();
+        let helper = connection.helper.lock().await;
         helper::status(
             &transport,
             &self.configuration,
             &self.version,
             &facts,
-            running,
+            connection.attached(&helper),
         )
         .await
     }
@@ -504,7 +522,7 @@ impl Manager {
             &self.configuration,
             &self.version,
             &facts,
-            helper.is_some(),
+            connection.attached(&helper),
         )
         .await
     }
@@ -515,6 +533,19 @@ impl Manager {
             active.stop().await;
         }
         helper::uninstall(&transport, &self.version).await
+    }
+    pub async fn daemon_status(&self, id: &str) -> Result<DaemonStatus> {
+        let (_, transport) = self.connected(id).await?;
+        helper::daemon_status(&transport, &self.version).await
+    }
+    /// Stops the persistent daemon on the server, ending the work it runs.
+    pub async fn daemon_stop(&self, id: &str) -> Result<DaemonStatus> {
+        let (connection, transport) = self.connected(id).await?;
+        let mut helper = connection.helper.lock().await;
+        if let Some(active) = helper.take() {
+            active.stop().await;
+        }
+        helper::stop_daemon(&transport, &self.version).await
     }
     pub async fn attach(&self, req: ServerAttach) -> Result<ServerAttached> {
         let (connection, transport) = self.connected(&req.connection_id).await?;
@@ -541,6 +572,7 @@ impl Manager {
             &self.configuration,
             &self.version,
             directory,
+            connection.persistent(),
         )
         .await?;
         let info = attached.info.clone();

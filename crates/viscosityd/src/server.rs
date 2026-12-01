@@ -24,7 +24,7 @@ use tokio_tungstenite::{
     },
 };
 use vc_host::{ConnectionOrder, Host, MAX_IN_FLIGHT};
-use vc_protocol::{Request, Response, RpcError};
+use vc_protocol::{EventEnvelope, Request, Response, RpcError};
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -202,7 +202,8 @@ async fn connection(
                     Ok(event) => if enqueue(&outgoing, &event).await.is_err() { break None; },
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
                         tracing::warn!(skipped, "WebSocket client lagged behind host events");
-                        break Some(close_frame(1013, "Host event queue overflow"));
+                        // The bus is lossy by design; the client refetches from its stream cursors.
+                        if enqueue(&outgoing, &EventEnvelope::events_lost(skipped)).await.is_err() { break None; }
                     }
                     Err(broadcast::error::RecvError::Closed) => break None,
                 }

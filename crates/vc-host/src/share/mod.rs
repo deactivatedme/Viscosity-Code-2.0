@@ -458,6 +458,7 @@ pub(crate) fn guest_hello(name: String) -> Result<Value> {
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
         hostname: name,
+        instance_id: None,
         capabilities: guest_capabilities(),
     })
 }

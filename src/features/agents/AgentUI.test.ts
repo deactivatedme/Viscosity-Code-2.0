@@ -1,0 +1,222 @@
+import { afterEach, expect, test, vi } from "vitest";
+import type { HostConnection } from "../../host/connection";
+import type { AgentEvent } from "../../protocol/generated/AgentEvent";
+import type { AgentEventEntry } from "../../protocol/generated/AgentEventEntry";
+import type { AgentSession } from "../../protocol/generated/AgentSession";
+import type { EditorSession } from "../editor/EditorSession";
+import { connectSettings } from "../settings/settingsStore";
+import { agentStore, AgentUI } from "./AgentUI";
+import { conversation } from "./conversation";
+
+const session = { id: "s", workspaceId: "w", lastSeq: 0 } as AgentSession;
+const stored = (seq: number, event: AgentEvent): AgentEventEntry => ({
+  seq,
+  ts: "2026-01-01T00:00:00Z",
+  event,
+});
+const user = (seq: number) =>
+  stored(seq, { type: "userMessage", text: `prompt ${seq}`, context: [] });
+const message = (seq: number, messageId: string, text: string) =>
+  stored(seq, { type: "assistantMessage", messageId, text });
+
+/** An AgentUI over a host that stores `log` and answers `agents.getSession` from it. */
+function open(log: AgentEventEntry[], selected?: string) {
+  const handlers = new Map<string, (payload: unknown) => void>();
+  const requests: unknown[] = [];
+  /** While set, answers to `agents.getSession` wait for it. */
+  const hold: { at?: Promise<void> } = {};
+  const host = {
+    kind: "ws",
+    call: (method: string, params: Record<string, number | undefined>) => {
+      if (method !== "agents.getSession")
+        return Promise.resolve({
+          adapters: [],
+          sessions: [session],
+          values: {},
+        });
+      requests.push(params);
+      const { afterSeq, beforeSeq, limit = 300 } = params;
+      const match = log.filter(
+        ({ seq }) => seq > (afterSeq ?? 0) && seq < (beforeSeq ?? Infinity),
+      );
+      const answer = Promise.resolve({
+        session,
+        events:
+          afterSeq === undefined ? match.slice(-limit) : match.slice(0, limit),
+      });
+      return hold.at ? hold.at.then(() => answer) : answer;
+    },
+    on: (event: string, handler: (payload: unknown) => void) => {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    },
+    close() {},
+  } as unknown as HostConnection;
+  const ui = new AgentUI(
+    host,
+    {
+      workspace: { id: "w", state: { agents: { selected } } },
+    } as unknown as EditorSession,
+    () => undefined,
+  );
+  return {
+    ui,
+    requests,
+    hold,
+    emit: (event: string, payload: unknown) => handlers.get(event)?.(payload),
+    live: (entry: AgentEventEntry | { seq: null; event: AgentEvent }) =>
+      handlers.get("agents.event")?.({
+        ts: "2026-01-01T00:00:00Z",
+        ...entry,
+        sessionId: "s",
+      }),
+  };
+}
+const seqs = () => agentStore.getState().events.map(({ seq }) => seq);
+const texts = () =>
+  conversation(agentStore.getState().events).flatMap((item) =>
+    item.kind === "assistant" ? [item.text] : [],
+  );
+let ui: AgentUI | undefined;
+afterEach(() => ui?.dispose());
+
+test("selecting the displayed session again keeps streamed text single", async () => {
+  const log = [user(1)];
+  const page = open(log);
+  ui = page.ui;
+  await ui.select("s", false);
+  page.live({
+    seq: null,
+    event: { type: "assistantDelta", messageId: "m", text: "Hel" },
+  });
+  page.live({
+    seq: null,
+    event: { type: "assistantDelta", messageId: "m", text: "lo" },
+  });
+  log.push(message(2, "m", "Hello"));
+  page.live(log[1]);
+  const before = agentStore.getState().events;
+  await ui.select("s", false);
+  await ui.select("s", false);
+  expect(agentStore.getState().events).toBe(before);
+  expect(texts()).toEqual(["Hello"]);
+  // A persisted event delivered twice is applied once.
+  page.live(log[1]);
+  expect(agentStore.getState().events).toBe(before);
+});
+
+test("after lost events it refetches from the last sequence number", async () => {
+  const log = [user(1), message(2, "a", "one")];
+  const page = open(log);
+  ui = page.ui;
+  await ui.select("s", false);
+  log.push(user(3), message(4, "b", "two"));
+  page.emit("host.eventsLost", { count: 2 });
+  await expect.poll(seqs).toEqual([1, 2, 3, 4]);
+  expect(page.requests.at(-1)).toMatchObject({ sessionId: "s", afterSeq: 2 });
+  expect(texts()).toEqual(["one", "two"]);
+});
+
+test("Show earlier pages backwards from the oldest loaded event", async () => {
+  const log = Array.from({ length: 2500 }, (_, index) => user(index + 1));
+  const page = open(log);
+  ui = page.ui;
+  await ui.select("s", false);
+  expect(seqs()).toHaveLength(700);
+  await ui.earlier();
+  expect(page.requests.at(-1)).toMatchObject({ beforeSeq: 1801, limit: 1000 });
+  await ui.earlier();
+  expect(page.requests.at(-1)).toMatchObject({ beforeSeq: 801, limit: 1000 });
+  expect(seqs()).toEqual(log.map(({ seq }) => seq));
+  // Everything is loaded: no request is made for what does not exist.
+  const made = page.requests.length;
+  await ui.earlier();
+  expect(page.requests).toHaveLength(made);
+});
+
+test("lost events while the first page is loading do not page from the start", async () => {
+  const log = Array.from({ length: 3000 }, (_, index) => user(index + 1));
+  const page = open(log);
+  ui = page.ui;
+  let release = () => {};
+  page.hold.at = new Promise((resolve) => (release = resolve));
+  const selecting = ui.select("s", false);
+  page.emit("host.eventsLost", { count: 9 });
+  release();
+  await selecting;
+  await expect.poll(seqs).toHaveLength(700);
+  // The newest page, twice: never a page from sequence 0 that would leave a hole.
+  expect(page.requests).toEqual([
+    { sessionId: "s", limit: 700 },
+    { sessionId: "s", limit: 700 },
+  ]);
+  expect(seqs()[0]).toBe(2301);
+});
+
+test("a delta that arrives between the loss and the refetch stays behind the gap", async () => {
+  const log = [user(1), message(2, "a", "one")];
+  const page = open(log);
+  ui = page.ui;
+  await ui.select("s", false);
+  // The transport dropped the next prompt and the start of its answer.
+  log.push(user(3));
+  let release = () => {};
+  page.hold.at = new Promise((resolve) => (release = resolve));
+  page.emit("host.eventsLost", { count: 2 });
+  page.live({
+    seq: null,
+    event: { type: "assistantDelta", messageId: "b", text: "wo" },
+  });
+  release();
+  await expect.poll(seqs).toEqual([1, 2, 3, null]);
+  log.push(message(4, "b", "two"));
+  page.live(log[3]);
+  expect(texts()).toEqual(["one", "two"]);
+  expect(
+    conversation(agentStore.getState().events).map(({ kind }) => kind),
+  ).toEqual(["user", "assistant", "user", "assistant"]);
+});
+
+test("a view that opens the same session again resumes from its last sequence number", async () => {
+  const log = Array.from({ length: 900 }, (_, index) => user(index + 1));
+  const first = open(log);
+  await first.ui.select("s", false);
+  await first.ui.earlier();
+  first.live({
+    seq: null,
+    event: { type: "assistantDelta", messageId: "m", text: "cut off" },
+  });
+  expect(seqs()).toHaveLength(901);
+  // The connection was replaced (a reconnect): the shell builds a new view.
+  first.ui.dispose();
+  log.push(message(901, "m", "finished while away"));
+  const second = open(log, "s");
+  ui = second.ui;
+  await expect.poll(seqs).toHaveLength(901);
+  // Only what came after the last loaded event was asked for, and the text streamed
+  // before the drop is not shown as if it were the whole message.
+  expect(second.requests).toEqual([
+    { sessionId: "s", afterSeq: 900, limit: 20000 },
+  ]);
+  expect(seqs()).toEqual(log.map(({ seq }) => seq));
+  expect(texts()).toEqual(["finished while away"]);
+});
+
+test("the timeline reaches an event older than the newest page", async () => {
+  const log = Array.from({ length: 45_000 }, (_, index) => user(index + 1));
+  const page = open(log);
+  ui = page.ui;
+  // Focusing an event opens the agent panel, which is a setting.
+  await connectSettings(page.ui.host);
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => run());
+  await ui.focusTimeline("s", 7);
+  vi.unstubAllGlobals();
+  expect(agentStore.getState().focusSeq).toBe(7);
+  expect(seqs()[0]).toBe(1);
+  expect(seqs()).toHaveLength(45_000);
+  expect(page.requests).toEqual([
+    { sessionId: "s", limit: 20000 },
+    { sessionId: "s", beforeSeq: 25001, limit: 20000 },
+    { sessionId: "s", beforeSeq: 5001, limit: 20000 },
+  ]);
+});

@@ -12,6 +12,7 @@ import { confirm } from "../../design/primitives/Dialog";
 import { HostError } from "../../host/connection";
 import type { HostConnection } from "../../host/connection";
 import type { AgentAdapterInfo } from "../../protocol/generated/AgentAdapterInfo";
+import type { AgentEventEntry } from "../../protocol/generated/AgentEventEntry";
 import type { AgentEventEnvelope } from "../../protocol/generated/AgentEventEnvelope";
 import type { AgentSessionOptions } from "../../protocol/generated/AgentSessionOptions";
 import type { AgentSession } from "../../protocol/generated/AgentSession";
@@ -27,6 +28,7 @@ import type { TerminalSession } from "../terminal/TerminalSession";
 import { objectState, updateWorkspaceState } from "../workspace/workspaceState";
 import { codeshareStore, isCodeshareGuest } from "../codeshare/store";
 import { wrapPersona } from "./conversation";
+import { lastSeq, mergeEvents } from "./eventLog";
 
 type State = {
   adapters: AgentAdapterInfo[];
@@ -57,6 +59,15 @@ const empty: State = {
   error: undefined,
 };
 export const agentStore = create<State>(() => empty);
+/**
+ * The persisted events of the session each workspace last showed. A view that opens the
+ * same session again (after a reconnect, or on returning to a workspace) starts from
+ * them and asks only for what came after the last one.
+ */
+const kept = new Map<
+  string,
+  { sessionId: string; events: AgentEventEnvelope[] }
+>();
 
 export class AgentUI {
   private alive = true;
@@ -66,6 +77,9 @@ export class AgentUI {
   private probed = 0;
   private displayed: string | undefined;
   private creating?: Promise<void>;
+  private syncing = 0;
+  /** Deltas that arrived after events were lost and before the gap was refetched. */
+  private late = new WeakSet<AgentEventEnvelope>();
   constructor(
     public host: HostConnection,
     public editor: EditorSession,
@@ -75,7 +89,10 @@ export class AgentUI {
     this.stops = [
       // A Codeshare guest's session list follows the sessions the host shares.
       codeshareStore.subscribe((state, previous) => {
-        if (state.sharedSessions !== previous.sharedSessions && state.role === "guest")
+        if (
+          state.sharedSessions !== previous.sharedSessions &&
+          state.role === "guest"
+        )
           void this.list(agentStore.getState().query).catch(showError);
       }),
       host.on("extensions.changed", () => void this.refresh().catch(showError)),
@@ -96,13 +113,21 @@ export class AgentUI {
       }),
       host.on("agents.event", (entry) => {
         if (!this.alive || entry.sessionId !== this.displayed) return;
-        agentStore.setState(({ events }) => ({
-          events: [...events, entry],
-          ...(entry.event.type === "sessionOptions"
-            ? { sessionOptions: entry.event.options }
-            : {}),
-        }));
+        if (entry.seq === null && this.syncing) this.late.add(entry);
+        agentStore.setState(({ events }) =>
+          // A persisted event that a fetch already delivered is not applied twice.
+          entry.seq !== null && entry.seq <= lastSeq(events)
+            ? {}
+            : {
+                events: [...events, entry],
+                ...(entry.event.type === "sessionOptions"
+                  ? { sessionOptions: entry.event.options }
+                  : {}),
+              },
+        );
       }),
+      // The transport dropped events: catch up from the cursors instead of trusting the view.
+      host.on("host.eventsLost", () => void this.sync().catch(showError)),
       host.on("agents.sessionsCleared", ({ workspaceId }) => {
         if (!this.alive || (workspaceId && workspaceId !== editor.workspace.id))
           return;
@@ -132,13 +157,27 @@ export class AgentUI {
     const selected = objectState(
       objectState(editor.workspace.state).agents,
     ).selected;
+    const resume = kept.get(editor.workspace.id);
+    kept.delete(editor.workspace.id);
     if (typeof selected === "string")
-      void this.select(selected, false).catch((error: unknown) => {
+      void (
+        resume?.sessionId === selected
+          ? this.resume(selected, resume.events)
+          : this.select(selected, false)
+      ).catch((error: unknown) => {
         if (HostError.from(error).code !== "not_found") showError(error);
       });
   }
 
   dispose() {
+    if (this.alive && this.displayed) {
+      kept.set(this.editor.workspace.id, {
+        sessionId: this.displayed,
+        events: agentStore.getState().events.filter(({ seq }) => seq !== null),
+      });
+      // The local workspace and one remote one are all a window returns to.
+      if (kept.size > 4) kept.delete(kept.keys().next().value ?? "");
+    }
     this.alive = false;
     for (const stop of this.stops) stop();
   }
@@ -203,12 +242,7 @@ export class AgentUI {
         )
           ? state.sessionOptions
           : (options ?? undefined),
-        events: [
-          ...events.map((event) => ({ ...event, sessionId })),
-          ...state.events.filter(
-            (event) => event.seq === null || event.seq > seq,
-          ),
-        ],
+        events: this.merge(state.events, sessionId, events),
       }));
       updateWorkspaceState(this.host, this.editor.workspace, "agents", {
         selected: sessionId,
@@ -220,8 +254,89 @@ export class AgentUI {
     }
   }
 
+  private merge(
+    shown: AgentEventEnvelope[],
+    sessionId: string,
+    page: AgentEventEntry[],
+  ) {
+    return mergeEvents(
+      shown,
+      page.map((event) => ({ ...event, sessionId })),
+      this.late,
+    );
+  }
+
+  /** Loads the page before the oldest loaded event; false when there is none. */
+  async earlier(limit = 1000) {
+    const sessionId = this.displayed;
+    const beforeSeq = agentStore
+      .getState()
+      .events.find(({ seq }) => seq !== null)?.seq;
+    if (!sessionId || !beforeSeq || beforeSeq <= 1) return false;
+    const { events } = await this.host.call("agents.getSession", {
+      sessionId,
+      beforeSeq,
+      limit,
+    });
+    if (!this.alive || this.displayed !== sessionId) return false;
+    agentStore.setState((state) => ({
+      events: this.merge(state.events, sessionId, events),
+    }));
+    return events.length > 0;
+  }
+
+  /** Shows what an earlier view of the session had loaded, then catches up from there. */
+  private async resume(sessionId: string, events: AgentEventEnvelope[]) {
+    this.displayed = sessionId;
+    agentStore.setState({ events });
+    try {
+      await this.sync();
+    } catch (error) {
+      if (this.alive && this.displayed === sessionId)
+        agentStore.setState({ events: [] });
+      throw error;
+    }
+  }
+
+  /** Refetches the session list and everything after the displayed session's last event. */
+  async sync() {
+    const sessionId = this.displayed;
+    const listing = this.list(agentStore.getState().query);
+    const limit = 20_000;
+    this.syncing++;
+    try {
+      for (let more = !!sessionId; sessionId && more;) {
+        const afterSeq = lastSeq(agentStore.getState().events);
+        // Nothing persisted is loaded yet (a first page is still on its way): paging
+        // from the start would leave a hole before the newest page, so load that page.
+        if (!afterSeq) {
+          await this.select(sessionId, false);
+          break;
+        }
+        const { session, events, options } = await this.host.call(
+          "agents.getSession",
+          { sessionId, afterSeq, limit },
+        );
+        if (!this.alive || this.displayed !== sessionId) break;
+        more = events.length === limit;
+        agentStore.setState((state) => ({
+          selected: session,
+          sessionOptions: options ?? state.sessionOptions,
+          events: this.merge(state.events, sessionId, events),
+        }));
+      }
+    } finally {
+      this.syncing--;
+    }
+    await listing;
+  }
+
   async focusTimeline(sessionId: string, sequence: number) {
     await this.select(sessionId, true, 20_000);
+    // The target may be older than the newest page: page back until it is loaded.
+    const oldest = () =>
+      agentStore.getState().events.find(({ seq }) => seq !== null)?.seq ?? 0;
+    while (oldest() > sequence && (await this.earlier(20_000)));
     const events = agentStore.getState().events;
     const target = events.find((entry) => entry.seq === sequence)?.event;
     const resolved =

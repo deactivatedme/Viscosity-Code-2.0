@@ -522,6 +522,12 @@
     "servers.helperUninstall": {
       "access": "denied"
     },
+    "servers.daemonStatus": {
+      "access": "denied"
+    },
+    "servers.daemonStop": {
+      "access": "denied"
+    },
     "servers.attach": {
       "access": "denied"
     },

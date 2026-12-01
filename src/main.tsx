@@ -8,7 +8,11 @@ import monoLight from "./design/themes/mono-light.json";
 import monoDark from "./design/themes/mono-dark.json";
 import { BackgroundLayer } from "./features/background/BackgroundLayer";
 import { editorStore } from "./features/editor/documents";
-import { RemoteUI, remoteStore } from "./features/remote/RemoteUI";
+import {
+  asDiagnostic,
+  RemoteUI,
+  remoteStore,
+} from "./features/remote/RemoteUI";
 import type {
   RemoteNavigation,
   RemoteTarget,
@@ -19,18 +23,22 @@ import {
   connectSettings,
   loadWorkspaceSettings,
 } from "./features/settings/settingsStore";
+import { latestWorkspaceState } from "./features/workspace/workspaceState";
 import { workspaceStore } from "./features/workspace/workspaceStore";
 import { connect } from "./host/connect";
 import { HostError } from "./host/connection";
 import type { HostConnection } from "./host/connection";
+import { describeRetry, restarted, retry } from "./host/reconnect";
+import type { Retry, RetryStatus } from "./host/reconnect";
 import { wsConnection } from "./host/wsConnection";
 import type { WsConnection } from "./host/wsConnection";
 import type { HelloResult } from "./protocol/generated/HelloResult";
 import type { ServerAttached } from "./protocol/generated/ServerAttached";
 import type { PutRecoveryParams } from "./protocol/generated/PutRecoveryParams";
+import type { Workspace } from "./protocol/generated/Workspace";
 import { PROTOCOL_VERSION } from "./protocol/methods";
 import { AppShell, restoreWorkspace } from "./shell/AppShell";
-import { showError, ToastList } from "./shell/toasts";
+import { showError, showToast, ToastList } from "./shell/toasts";
 import { useAction } from "./shell/useAction";
 import { Button } from "./design/primitives/controls";
 import { ModalFrame } from "./design/primitives/Dialog";
@@ -61,9 +69,25 @@ let local: {
   lastPath?: string;
 };
 let current: Page | undefined;
+type Remote = Page & { target: RemoteTarget };
+/**
+ * The attached remote workspace: the page on screen, or kept open in the background
+ * while the user works on the local host.
+ */
+let attached: Remote | undefined;
+/** Re-attaches `attached` after its connection dropped. */
+let follower: Retry | undefined;
+let following: RetryStatus | undefined;
 let sequence = 0;
 let switching = false;
 const buffers = new Map<string, Omit<PutRecoveryParams, "workspaceId">[]>();
+/** View state (selected session, open tabs) a lost connection may not have stored. */
+const views = new Map<string, Workspace["state"]>();
+const LOCAL = "local";
+const bufferKey = (target: RemoteTarget) =>
+  target.profile.id + ":" + target.directory;
+/** The SSH connection itself is gone and the host is not restoring it. */
+class SshClosed extends Error {}
 
 function blocking(title: string, detail?: ReactNode) {
   root.render(
@@ -80,12 +104,23 @@ function blocking(title: string, detail?: ReactNode) {
 
 function render(page: Page) {
   current = page;
+  const background = attached !== page ? attached : undefined;
   const remote: RemoteNavigation | undefined = local.remote && {
     local: local.remote,
     attached: page.target,
+    background: background && {
+      target: background.target,
+      state: !background.lost
+        ? "attached"
+        : following?.phase === "stopped"
+          ? "disconnected"
+          : "reconnecting",
+    },
     reveal: page.reveal,
-    openRemote,
+    openRemote: (info, target) => attachRemote(info, target, true),
     returnLocal,
+    workLocally,
+    resumeRemote,
   };
   document.title = page.target
     ? `${page.target.profile.options.name} · Viscosity Code`
@@ -102,34 +137,69 @@ function render(page: Page) {
         remote={page.codeshare ? undefined : remote}
         codeshare={page.codeshare}
       />
-      {page.target && page.lost && <ConnectionLost target={page.target} />}
-      {page.codeshare && page.lost && <CodeshareLost session={page.codeshare} />}
+      {page.target && page.lost && (
+        <ConnectionLost target={page.target} status={following} />
+      )}
+      {page.codeshare && page.lost && (
+        <CodeshareLost session={page.codeshare} />
+      )}
     </>,
   );
 }
-function ConnectionLost({ target }: { target: RemoteTarget }) {
-  const tryAgain = useAction("remote.reconnect", "Reconnect", "Remote", () =>
-    reconnect(target),
+/** Redraws the page on screen after connection state changed underneath it. */
+function refresh() {
+  if (current && !switching) render(current);
+}
+function ConnectionLost({
+  target,
+  status,
+}: {
+  target: RemoteTarget;
+  status?: RetryStatus;
+}) {
+  const stopped = !status || status.phase === "stopped";
+  const locally = useAction(
+    "remote.lost.workLocally",
+    "Work Locally",
+    "Remote",
+    () => workLocally(),
+  );
+  const tryAgain = useAction(
+    "remote.reconnect",
+    "Reconnect Now",
+    "Remote",
+    () => (stopped ? reconnect(target) : follower?.now()),
   );
   const back = useAction(
     "remote.returnLocal",
-    "Return to Local",
+    "Close Remote Connection",
     "Remote",
     () => returnLocal(),
   );
-  const title = `Connection to ${target.profile.options.name} lost`;
+  const { name, helperMode } = target.profile.options;
+  const title = `Connection to ${name} lost`;
   return (
     <>
       <ModalFrame label={title} cancel={() => {}}>
         <h2>{title}</h2>
+        {status && (
+          <>
+            <p role="status">{describeRetry(status)}</p>
+            <p>Last diagnostic: {status.error}</p>
+          </>
+        )}
         <p>
+          {helperMode === "persistent"
+            ? "This profile uses persistent mode: the remote service is meant to keep running on the server. This window checks what it reports when the connection returns."
+            : "This profile uses session mode: the remote service stops when its SSH connection closes, and turns that were running are then shown as interrupted."}{" "}
           Unsaved buffers stay in memory until you reconnect or close Viscosity
           Code.
         </p>
-        <Button variant="primary" onClick={tryAgain}>
-          Reconnect
+        <Button variant="primary" onClick={locally}>
+          Work Locally
         </Button>
-        <Button onClick={back}>Return to Local</Button>
+        <Button onClick={tryAgain}>Reconnect Now</Button>
+        <Button onClick={back}>Close Remote Connection</Button>
       </ModalFrame>
       <RemoteSecretPrompt />
     </>
@@ -148,8 +218,8 @@ function CodeshareLost({ session }: { session: GuestSession }) {
       <h2>{title}</h2>
       <p>
         You can reconnect for five minutes after the connection dropped, unless{" "}
-        {session.hostName} removed you or stopped sharing. Edits that reached the host
-        are kept there.
+        {session.hostName} removed you or stopped sharing. Edits that reached
+        the host are kept there.
       </p>
       <Button variant="primary" onClick={tryAgain}>
         Reconnect
@@ -221,7 +291,7 @@ async function leaveCodeshare() {
 }
 joinActions.joined = (joined, name) => openCodeshare(joined, name);
 guestActions.leave = () => leaveCodeshare();
-function rememberBuffers(target: RemoteTarget) {
+function rememberBuffers(key: string) {
   const dirty: Omit<PutRecoveryParams, "workspaceId">[] = [];
   for (const doc of editorStore.getState().documents.values()) {
     if (doc.loadState === "ready" && doc.dirty)
@@ -231,11 +301,78 @@ function rememberBuffers(target: RemoteTarget) {
         baseHash: doc.diskHash,
       });
   }
-  if (dirty.length)
-    buffers.set(target.profile.id + ":" + target.directory, dirty);
+  if (dirty.length) buffers.set(key, dirty);
+  const workspace = workspaceStore.getState().workspace;
+  const view =
+    current && workspace && latestWorkspaceState(current.host, workspace.id);
+  if (view) views.set(key, view);
 }
-async function openRemote(info: ServerAttached, target: RemoteTarget) {
-  if (!current?.target)
+/** Gives a new connection what `rememberBuffers` kept; returns the workspace to show. */
+async function replayBuffers(
+  host: HostConnection,
+  key: string,
+  workspace: Workspace,
+) {
+  const saved = buffers.get(key) ?? [];
+  await Promise.all(
+    saved.map((record) =>
+      host.call("recovery.put", { ...record, workspaceId: workspace.id }),
+    ),
+  );
+  buffers.delete(key);
+  const state = views.get(key);
+  if (!state) return workspace;
+  await host.call("workspace.saveState", { id: workspace.id, state });
+  views.delete(key);
+  return { ...workspace, state };
+}
+/** Asks the host to drop a helper attachment; a connection that is gone has none. */
+const detach = (connectionId: string) =>
+  local.host
+    .call("servers.detach", { connectionId })
+    .catch((error: unknown) => {
+      if (asDiagnostic(error)?.kind !== "disconnected") showError(error);
+    });
+async function showLocal(reveal?: string) {
+  workspaceStore.setState({ workspace: null, selectedPath: null });
+  const values = (await connectSettings(local.host)) ?? {};
+  await restoreWorkspace(local.host, values, local.lastPath ?? null);
+  render({ host: local.host, hello: local.hello, key: ++sequence, reveal });
+}
+async function openWorkspace(host: HostConnection, target: RemoteTarget) {
+  const workspace = await host.call("workspace.open", {
+    path: target.directory,
+  });
+  return replayBuffers(host, bufferKey(target), workspace);
+}
+/** Puts a connected remote page on screen. Never leaves the blocking screen up. */
+async function enter(
+  page: Remote,
+  workspace: Awaited<ReturnType<typeof openWorkspace>>,
+) {
+  flushSync(() => blocking("Opening remote workspace"));
+  try {
+    workspaceStore.setState({ workspace: null, selectedPath: null });
+    await connectSettings(page.host);
+    await loadWorkspaceSettings(workspace.id);
+    workspaceStore.setState({ workspace, selectedPath: null });
+    page.key = ++sequence;
+    render(page);
+  } catch (error) {
+    await showLocal();
+    throw error;
+  }
+}
+/**
+ * Connects to an attached helper and makes it the remote workspace, replacing a previous
+ * one. With `show` false it stays in the background and the page on screen is kept.
+ */
+async function attachRemote(
+  info: ServerAttached,
+  target: RemoteTarget,
+  show: boolean,
+) {
+  if (show && current !== attached)
     local.lastPath = workspaceStore.getState().workspace?.rootPath;
   const host = wsConnection(info.url, info.token);
   try {
@@ -245,45 +382,111 @@ async function openRemote(info: ServerAttached, target: RemoteTarget) {
         "unsupported",
         "Remote host protocol version differs",
       );
-    const workspace = await host.call("workspace.open", {
-      path: info.directory,
-    });
-    const bufferKey = target.profile.id + ":" + target.directory;
-    const saved = buffers.get(bufferKey) ?? [];
-    if (saved.length) {
-      await Promise.all(
-        saved.map((record) =>
-          host.call("recovery.put", { ...record, workspaceId: workspace.id }),
-        ),
-      );
-      buffers.delete(bufferKey);
-    }
-    const previous = current?.target ? current.host : undefined;
-    if (previous) previous.close();
-    flushSync(() => blocking("Opening remote workspace"));
-    workspaceStore.setState({ workspace: null, selectedPath: null });
-    await connectSettings(host);
-    await loadWorkspaceSettings(workspace.id);
-    workspaceStore.setState({ workspace, selectedPath: null });
-    render({ host, hello, key: ++sequence, target });
+    const page: Remote = {
+      host,
+      hello,
+      key: 0,
+      target: { ...target, directory: info.directory },
+    };
+    const workspace = show ? await openWorkspace(host, page.target) : undefined;
+    const previous = attached;
+    attached = page;
+    follower?.stop();
+    follower = following = undefined;
+    previous?.host.close();
+    // A workspace of another server is replaced: its helper attachment goes with it.
+    if (previous && previous.target.connectionId !== target.connectionId)
+      void detach(previous.target.connectionId);
     host.onStateChange((state) => {
-      if (state === "closed" && current?.host === host && !switching) {
-        rememberBuffers(target);
-        render({ ...current, lost: true });
-      }
+      if (state === "closed") lose(host);
     });
-    if (host.state === "closed" && current?.host === host)
-      render({ ...current, lost: true });
+    if (
+      previous?.target.profile.id === target.profile.id &&
+      restarted(previous.hello, hello)
+    )
+      showToast(
+        `The remote service on ${target.profile.options.name} restarted while this window was disconnected. Turns that were running are shown as interrupted.`,
+        { kind: "attention" },
+      );
+    if (workspace) await enter(page, workspace);
+    if (host.state === "closed") lose(host);
   } catch (error) {
-    host.close();
+    // Once adopted, a dead connection is the follower's to restore.
+    if (attached?.host !== host) host.close();
     throw error;
   }
 }
+function lose(host: HostConnection) {
+  const page = attached;
+  if (page?.host !== host || page.lost) return;
+  if (current === page) rememberBuffers(bufferKey(page.target));
+  page.lost = true;
+  const { target } = page;
+  follower?.stop();
+  follower = retry({
+    reason: "The connection to the remote service closed",
+    // The host restores SSH and the helper with its own backoff; this follows it.
+    attempt: async () => {
+      const state = remoteStore.getState().states[target.profile.id];
+      const cause = state?.diagnostic
+        ? `${state.diagnostic.summary}: ${state.diagnostic.detail}`
+        : undefined;
+      if (!state || state.state === "disconnected")
+        throw new SshClosed(cause ?? "The SSH connection is closed");
+      if (state.state !== "connected")
+        throw new Error(
+          `The host is restoring the SSH connection${cause ? ` (${cause})` : ""}`,
+        );
+      const info = await local.host
+        .call("servers.attach", {
+          connectionId: state.connectionId,
+          directory: target.directory,
+        })
+        .catch((error: unknown) => {
+          const diagnostic = asDiagnostic(error);
+          throw diagnostic
+            ? new Error(`${diagnostic.summary}: ${diagnostic.detail}`)
+            : error;
+        });
+      if (attached !== page) {
+        // The workspace was closed during this attempt: nothing uses the attachment.
+        if (attached?.target.connectionId !== state.connectionId)
+          await detach(state.connectionId);
+        return;
+      }
+      if (switching) throw new Error("Another view is being opened");
+      switching = true;
+      try {
+        await attachRemote(
+          info,
+          { ...target, connectionId: state.connectionId },
+          current === page,
+        );
+      } catch (error) {
+        // Re-attached, but its workspace could not be shown: this follower is finished.
+        if (attached === page) throw error;
+        showError(error);
+      } finally {
+        switching = false;
+      }
+      refresh();
+    },
+    fatal: (error) => error instanceof SshClosed,
+    onStatus: (status) => {
+      following = status;
+      refresh();
+    },
+  });
+}
+// Any change the host reports for the lost server may let the next attempt succeed.
+remoteStore.subscribe((state, previous) => {
+  const id = attached?.lost ? attached.target.profile.id : undefined;
+  if (id && state.states[id] !== previous.states[id]) follower?.now();
+});
 async function reconnect(target: RemoteTarget) {
   if (switching || !local.remote) return;
   switching = true;
   try {
-    rememberBuffers(target);
     const state = remoteStore.getState().states[target.profile.id];
     const connectionId =
       state && state.state !== "disconnected"
@@ -294,38 +497,158 @@ async function reconnect(target: RemoteTarget) {
       connectionId,
       directory: target.directory,
     });
-    await openRemote(info, { ...target, connectionId });
+    await attachRemote(info, { ...target, connectionId }, true);
   } finally {
     switching = false;
   }
 }
-async function returnLocal(reveal?: string) {
-  if (!current?.target || switching) return;
+/** Shows the local host and keeps the remote workspace attached in the background. */
+async function workLocally() {
+  if (!attached || current !== attached || switching) return;
   switching = true;
   try {
-    const { target, host } = current;
-    rememberBuffers(target);
-    await local.host
-      .call("servers.detach", { connectionId: target.connectionId })
-      .catch((error: unknown) => {
-        const details = HostError.from(error).details;
-        if (!(
-          details &&
-          typeof details === "object" &&
-          "kind" in details &&
-          details.kind === "disconnected"
-        ))
-          showError(error);
-      });
-    host.close();
-    flushSync(() => blocking("Returning to local host"));
-    workspaceStore.setState({ workspace: null, selectedPath: null });
-    const values = (await connectSettings(local.host)) ?? {};
-    await restoreWorkspace(local.host, values, local.lastPath ?? null);
-    render({ host: local.host, hello: local.hello, key: ++sequence, reveal });
+    rememberBuffers(bufferKey(attached.target));
+    flushSync(() => blocking("Switching to local host"));
+    await showLocal();
   } finally {
     switching = false;
   }
+}
+/** Shows the remote workspace that was kept in the background. */
+async function resumeRemote() {
+  const page = attached;
+  if (!page || current === page || page.lost || switching) return;
+  switching = true;
+  try {
+    local.lastPath = workspaceStore.getState().workspace?.rootPath;
+    await enter(page, await openWorkspace(page.host, page.target));
+  } finally {
+    switching = false;
+  }
+}
+/** Closes the remote workspace, on screen or in the background. */
+async function returnLocal(reveal?: string) {
+  const page = attached;
+  if (!page || switching) return;
+  switching = true;
+  try {
+    const shown = current === page;
+    if (shown) rememberBuffers(bufferKey(page.target));
+    follower?.stop();
+    attached = follower = following = undefined;
+    await detach(page.target.connectionId);
+    page.host.close();
+    if (shown) {
+      flushSync(() => blocking("Returning to local host"));
+      await showLocal(reveal);
+    } else if (current) render(current);
+  } finally {
+    switching = false;
+  }
+}
+
+/** Connects the window to its own host and shows it. */
+async function openLocal(
+  host: HostConnection,
+  path?: string,
+  previous?: HelloResult,
+) {
+  const hello = await host.call("host.hello", {});
+  if (!previous) performance.mark("viscosity.host.hello");
+  if (hello.protocolVersion !== PROTOCOL_VERSION)
+    throw new HostError(
+      "unsupported",
+      `The app expects protocol v${PROTOCOL_VERSION}. The host uses protocol v${hello.protocolVersion}.`,
+    );
+  const values = (await connectSettings(host)) ?? {};
+  await restoreWorkspace(host, values, path ?? hello.launchPath);
+  const workspace = workspaceStore.getState().workspace;
+  if (workspace)
+    workspaceStore.setState({
+      workspace: await replayBuffers(host, LOCAL, workspace),
+    });
+  if (!previous) connectAppearance();
+  local = {
+    host,
+    hello,
+    remote: hello.capabilities.includes("remote")
+      ? new RemoteUI(host)
+      : undefined,
+  };
+  render({ host, hello, key: ++sequence });
+  if (restarted(previous, hello))
+    showToast(
+      "The host restarted while this window was disconnected. Turns that were running are shown as interrupted.",
+      { kind: "attention" },
+    );
+  if (host.kind === "ws") {
+    const socket = host as WsConnection;
+    socket.onStateChange((state) => {
+      if (state === "closed") localLost(host);
+    });
+    if (socket.state === "closed") localLost(host);
+  }
+}
+/** The window's own WebSocket host closed: say so and redial it with backoff. */
+function localLost(host: HostConnection) {
+  if (local.host !== host) return;
+  const shown = current?.host === host;
+  const path = shown
+    ? workspaceStore.getState().workspace?.rootPath
+    : local.lastPath;
+  if (shown) rememberBuffers(LOCAL);
+  else if (attached && current === attached)
+    rememberBuffers(bufferKey(attached.target));
+  // The SSH tunnel and a Codeshare session ran through this host.
+  follower?.stop();
+  const remote = attached;
+  const remoteShown = current === remote;
+  attached = follower = following = undefined;
+  remote?.host.close();
+  if (current?.codeshare) current.host.close();
+  local.remote?.dispose();
+  const previous = local.hello;
+  retry({
+    reason: "Host connection closed",
+    attempt: async () => {
+      const next = connect();
+      if (!next)
+        throw new HostError("not_found", "This window has no host address");
+      await openLocal(next, path, previous).catch((error: unknown) => {
+        next.close();
+        throw error;
+      });
+      if (!remote) return;
+      const { name } = remote.target.profile.options;
+      if (restarted(previous, local.hello))
+        showToast(
+          `The remote workspace on ${name} was closed: the host that held its SSH connection restarted.`,
+          { kind: "attention" },
+        );
+      else {
+        // The same host may still hold the SSH connection: follow it as after a remote loss.
+        remote.lost = false;
+        attached = remote;
+        lose(remote.host);
+        if (remoteShown)
+          showToast(
+            `The host connection is back. The remote workspace on ${name} is being re-attached in the background.`,
+          );
+      }
+    },
+    // A rejected token or another protocol version does not get better by waiting.
+    fatal: (error) =>
+      !["unavailable", "timeout"].includes(HostError.from(error).code),
+    onStatus: (status) =>
+      blocking(
+        "Host connection lost",
+        <>
+          {describeRetry(status)}
+          <br />
+          Last diagnostic: {status.error}
+        </>,
+      ),
+  });
 }
 
 async function start() {
@@ -347,40 +670,15 @@ async function start() {
       return;
     }
     blocking("Connecting to host");
-    const hello = await host.call("host.hello", {});
-    performance.mark("viscosity.host.hello");
-    if (hello.protocolVersion !== PROTOCOL_VERSION) {
-      host.close();
-      blocking(
-        "Protocol version mismatch",
-        `The app expects protocol v${PROTOCOL_VERSION}. The host uses protocol v${hello.protocolVersion}.`,
-      );
-      return;
-    }
-    const values = (await connectSettings(host)) ?? {};
-    await restoreWorkspace(host, values, hello.launchPath);
-    connectAppearance();
-    if (host.kind === "ws") {
-      const socket = host as WsConnection;
-      if (socket.state === "closed")
-        throw new HostError("unavailable", "Host connection closed");
-      socket.onStateChange((state) => {
-        if (state === "closed")
-          showError(new HostError("unavailable", "Host connection closed"));
-      });
-    }
-    local = {
-      host,
-      hello,
-      remote: hello.capabilities.includes("remote")
-        ? new RemoteUI(host)
-        : undefined,
-    };
-    render({ host, hello, key: ++sequence });
+    await openLocal(host);
   } catch (error) {
     host?.close();
-    showError(error);
-    blocking("Host unavailable", HostError.from(error).message);
+    const { code, message } = HostError.from(error);
+    if (code === "unsupported") blocking("Protocol version mismatch", message);
+    else {
+      showError(error);
+      blocking("Host unavailable", message);
+    }
   }
 }
 void start();

@@ -103,7 +103,7 @@ export function connectSettings(host: HostConnection) {
   connection = host;
   loads = new Map();
   settingsStore.setState({ user: {}, workspace: {}, workspaceScope: null });
-  unsubscribe = host.on("settings.changed", ({ scope, key, value }) => {
+  const stopChanges = host.on("settings.changed", ({ scope, key, value }) => {
     const state = settingsStore.getState();
     if (
       !isSettingKey(key) ||
@@ -119,6 +119,16 @@ export function connectSettings(host: HostConnection) {
         workspace: { ...state.workspace, [key]: parsed },
       });
   });
+  // Change events were dropped: read both scopes again.
+  const stopLost = host.on("host.eventsLost", () => {
+    const { workspaceScope } = settingsStore.getState();
+    void load("user");
+    if (workspaceScope) void load(workspaceScope);
+  });
+  unsubscribe = () => {
+    stopChanges();
+    stopLost();
+  };
   return load("user");
 }
 

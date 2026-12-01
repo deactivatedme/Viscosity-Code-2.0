@@ -200,7 +200,7 @@ export function AgentConversation({
   chat?: boolean;
   acp: boolean;
   switchAgent?: () => Promise<void>;
-  earlier(): Promise<void>;
+  earlier(): Promise<unknown>;
   prepareReview(text: string): void;
 }) {
   const items = useMemo(() => conversation(events), [events]);
@@ -223,13 +223,16 @@ export function AgentConversation({
         );
     }
     void refresh().catch(showError);
-    const stop = host.on("checkpoints.changed", ({ workspaceId }) => {
-      if (workspaceId === ui.editor.workspace.id)
-        void refresh().catch(showError);
-    });
+    const stops = [
+      host.on("checkpoints.changed", ({ workspaceId }) => {
+        if (workspaceId === ui.editor.workspace.id)
+          void refresh().catch(showError);
+      }),
+      host.on("host.eventsLost", () => void refresh().catch(showError)),
+    ];
     return () => {
       live = false;
-      stop();
+      stops.forEach((stop) => stop());
     };
   }, [host, sessionId, ui]);
 

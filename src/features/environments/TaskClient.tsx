@@ -30,6 +30,14 @@ export function connectTasks(host: HostConnection, workspaceId: string) {
     host.on("tasks.output", (event) => {
       if (event.workspaceId === workspaceId) appendOutput("Tasks", event.text);
     }),
+    // Task output has no cursor to refetch from: say that part of it is missing.
+    host.on("host.eventsLost", () => {
+      if (active.size)
+        appendOutput(
+          "Tasks",
+          "\n[Some task output was not delivered to this window.]\n",
+        );
+    }),
     host.on("tasks.exit", (event) => {
       if (event.workspaceId !== workspaceId) return;
       const label = active.get(event.taskRunId);

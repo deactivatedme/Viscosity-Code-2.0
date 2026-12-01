@@ -136,6 +136,12 @@ export class MissionUI {
           );
         }
       }),
+      // The transport dropped events: reload the list and every mission that is open.
+      host.on("host.eventsLost", () => {
+        void this.list().catch(showError);
+        for (const id of Object.keys(missionStore.getState().details))
+          void this.get(id).catch(showError);
+      }),
     ];
     void this.list().catch(showError);
   }

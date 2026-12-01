@@ -67,6 +67,14 @@ pub fn failure(kind: &str, detail: impl Into<String>) -> Failure {
             "Remote helper protocol version differs",
             "Install the helper for this version of Viscosity Code.",
         ),
+        "helper_outdated" => (
+            "Remote daemon was started by another version",
+            "Stop the remote daemon and attach again to start this version. Stopping ends the work it is running.",
+        ),
+        "helper_unresponsive" => (
+            "Remote daemon did not answer",
+            "Try again. If it stays unresponsive, end its process on the server.",
+        ),
         "disconnected" => ("SSH connection lost", "Reconnect to the server."),
         _ => (
             "SSH protocol operation failed",

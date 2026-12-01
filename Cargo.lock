@@ -7658,6 +7658,7 @@ dependencies = [
  "futures-util",
  "hex",
  "rand 0.10.4",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.2",

@@ -116,6 +116,8 @@ import type { ConnectionId } from "./generated/ConnectionId";
 import type { HelperInstalled } from "./generated/HelperInstalled";
 import type { HelperRemoved } from "./generated/HelperRemoved";
 import type { HelperStatus } from "./generated/HelperStatus";
+import type { DaemonStatus } from "./generated/DaemonStatus";
+import type { DaemonStop } from "./generated/DaemonStop";
 import type { HelperUninstall } from "./generated/HelperUninstall";
 import type { RemoteTerminalData } from "./generated/RemoteTerminalData";
 import type { RemoteTerminalExit } from "./generated/RemoteTerminalExit";
@@ -254,6 +256,7 @@ import type { ReadBinaryResult } from "./generated/ReadBinaryResult";
 import type { DeleteParams } from "./generated/DeleteParams";
 import type { DirEntry } from "./generated/DirEntry";
 import type { Empty } from "./generated/Empty";
+import type { EventsLost } from "./generated/EventsLost";
 import type { FsChangedEvent } from "./generated/FsChangedEvent";
 import type { HelloResult } from "./generated/HelloResult";
 import type { ListRecoveryParams } from "./generated/ListRecoveryParams";
@@ -430,6 +433,8 @@ export interface Methods {
   "servers.helperStatus": { params: ConnectionId; result: HelperStatus };
   "servers.helperInstall": { params: ConnectionId; result: HelperInstalled };
   "servers.helperUninstall": { params: HelperUninstall; result: HelperRemoved };
+  "servers.daemonStatus": { params: ConnectionId; result: DaemonStatus };
+  "servers.daemonStop": { params: DaemonStop; result: DaemonStatus };
   "servers.attach": { params: ServerAttach; result: ServerAttached };
   "servers.detach": { params: ConnectionId; result: Empty };
   "checkpoints.create": { params: CheckpointCreate; result: Checkpoint };
@@ -577,4 +582,6 @@ export interface Events {
   "collab.saved": CollabSavedEvent;
   "collab.externalChange": CollabExternalChange;
   "share.proposal": ShareProposal;
+  /** Sent by a transport that dropped events for this client: refetch what is shown. */
+  "host.eventsLost": EventsLost;
 }

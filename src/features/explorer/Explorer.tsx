@@ -145,6 +145,10 @@ export function Explorer({
       for (const parent of affectedParents(model.current, event.changes))
         void read(parent, true);
     });
+    // Change events were dropped: read every directory that is loaded again.
+    const stopLost = host.on("host.eventsLost", () => {
+      for (const path of model.current.children.keys()) void read(path, true);
+    });
     void host
       .call("fs.watch", { path: root })
       .then((result) => {
@@ -159,6 +163,7 @@ export function Explorer({
       live = false;
       mounted.current = false;
       stopEvents();
+      stopLost();
       if (watchId !== undefined) void unwatch(watchId);
       setContext("explorerFocus", false);
     };

@@ -117,7 +117,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | `arena:{arenaId}` | `arena.cancel`, `arena.pick`, `arena.merge`, `arena.cleanup` |
 | `routing-policy:{scope}` | `routing.setPolicy` |
 | `server:{serverId}` | `servers.connect`, `servers.update`, `servers.delete` |
-| `ssh-connection:{connectionId}` | `servers.disconnect`, `servers.helperInstall`, `servers.helperUninstall`, `servers.attach`, `servers.detach` |
+| `ssh-connection:{connectionId}` | `servers.disconnect`, `servers.helperInstall`, `servers.helperUninstall`, `servers.daemonStop`, `servers.attach`, `servers.detach` |
 | `tunnel:{tunnelId}` | `tunnels.check`, `tunnels.remove` |
 | `collab:{path}` | `collab.open`, `collab.update`, `collab.awareness`, `collab.save`, `collab.close` |
 | Unordered (host) | `host.hello` |
@@ -135,7 +135,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | Unordered (accounts) | `accounts.providers`, `accounts.secretStore`, `accounts.list`, `accounts.create`, `accounts.update`, `accounts.delete`, `accounts.check`, `accounts.models`, `accounts.envVarPresent` |
 | Unordered (usage) | `usage.summary`, `usage.daily`, `usage.activeSessions`, `usage.limits`, `usage.clear` |
 | Unordered (routing) | `routing.getPolicy`, `routing.recommend` |
-| Unordered (servers) | `servers.list`, `servers.create`, `servers.connections`, `servers.probe`, `servers.forgetHostKey`, `servers.log`, `servers.terminal.spawn`, `servers.helperStatus` |
+| Unordered (servers) | `servers.list`, `servers.create`, `servers.connections`, `servers.probe`, `servers.forgetHostKey`, `servers.log`, `servers.terminal.spawn`, `servers.helperStatus`, `servers.daemonStatus` |
 | Unordered (tunnels) | `tunnels.add`, `tunnels.list` |
 | Unordered (checkpoints) | `checkpoints.create`, `checkpoints.list`, `checkpoints.rename`, `checkpoints.pin`, `checkpoints.delete`, `checkpoints.diff`, `checkpoints.fileContent`, `checkpoints.restore`, `checkpoints.turns` |
 | Unordered (health) | `health.run`, `health.history`, `health.latest` |
@@ -456,7 +456,8 @@ them except the connection they call through. No second protocol is introduced.
 **Persistent remote daemon.** A server profile selects `helperMode`:
 
 - `session` (existing behaviour): the daemon is started over SSH with its token on stdin and
-  exits when the channel closes.
+  exits when the channel closes. A newer session daemon on the same data directory replaces an
+  older one, so a re-attach works while the server still holds a half-open old connection.
 - `persistent` (default for new profiles): the daemon runs detached on the server, under a
   `systemd --user` unit when one is installed and otherwise as a detached process. After binding
   loopback it writes `<data_dir>/daemon.json` (`port`, `pid`, `protocolVersion`, `instanceId`,
@@ -464,6 +465,14 @@ them except the connection they call through. No second protocol is introduced.
   file beside it. Attach reads both over the existing SSH session, tunnels to the port, and
   reports connected only after `host.hello` succeeds. Detach and connection loss drop the tunnel
   only. Stopping the daemon is an explicit action. Uninstall stops it first.
+
+  The daemon is identified by asking it, not by process tools: it is running when the recorded
+  port answers `host.hello` with the recorded `instanceId`, and stopped when the record is gone,
+  the port is closed or no process has the recorded pid. Anything else is unknown
+  (`helper_unresponsive`): it is not reported stopped, signalled or uninstalled over. A running
+  daemon whose `hostVersion` differs from the client's is reported (`helper_outdated`), never
+  attached to or replaced; `servers.daemonStop` followed by attach starts the client's version.
+  The holder of the lock records `{pid, session}` in `daemon.lock`.
 
 The daemon never listens on a non-loopback address and the token never leaves the SSH channel.
 
@@ -477,6 +486,24 @@ log `seq`); clients resynchronise a stream by asking for entries after the last 
 applying an entry twice is a no-op. The bus itself is lossy by design under backpressure, so
 loss is made explicit: a transport that drops events for a slow client delivers
 `host.eventsLost`, and the client refetches the streams it is showing.
+
+**Client reconnection.** The UI holds the local backend and at most one attached remote
+workspace, on screen or kept in the background while the user works locally (`src/main.tsx`).
+When the remote connection closes the UI follows the host rather than racing it: once
+`servers.state` reports `connected` again it calls `servers.attach`, retrying with capped
+exponential backoff and jitter (`src/host/reconnect.ts`), and compares `instanceId` before and
+after. While the host is still retrying SSH it publishes the cause of each failed attempt in
+`servers.state`, and the dialog shows it. The remote view is then built again: the agent view
+starts from the persisted events it had loaded and asks for those after its last `seq`, so a
+continued turn shows its later events once and a restarted service shows the interrupted state
+the daemon recorded, with a notice that it restarted. Streamed deltas are not persisted, so the
+text of a message that was streaming during the gap appears when its final event does. A local
+WebSocket host that closes is redialled the same way; a rejected token or a different protocol
+version is not retried; if the same host instance answers, the remote workspace it held is
+followed again. On `host.eventsLost` the agent view asks for events after its last `seq` and
+merges them by `seq`; terminals replay from their byte offset; mission, session, connection,
+checkpoint and timeline lists, settings, loaded explorer directories and shared documents are
+read again; task output, which has no cursor, gets a line saying part of it is missing.
 
 **Adapters.** Integration kinds: `native-cli`, `acp`, `http-api`, and `cloud-api` (a vendor's
 cloud agent driven through its documented REST API; the work does not run on this machine).

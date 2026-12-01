@@ -34,6 +34,17 @@ export function showToast(
     action,
   }: { kind?: ToastKind; action?: Toast["action"] } = {},
 ) {
+  // One closed connection fails many calls at once: say it once while it is on screen.
+  const shown = toasts
+    .getState()
+    .items.find(
+      (item) =>
+        !action &&
+        !item.action &&
+        item.kind === kind &&
+        item.message === message,
+    );
+  if (shown) return () => dismissToast(shown.id);
   const id = nextId++;
   toasts.setState(({ items }) => ({
     items: [...items, { id, message, kind, action }],

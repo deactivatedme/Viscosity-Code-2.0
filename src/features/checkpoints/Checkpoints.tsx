@@ -65,11 +65,14 @@ export function CheckpointsList({ session }: { session: EditorSession }) {
     );
   }, [host, workspace.id]);
   useEffect(() => {
-    const stop = host.on("checkpoints.changed", ({ workspaceId }) => {
-      if (workspaceId === workspace.id) void refresh().catch(showError);
-    });
+    const stops = [
+      host.on("checkpoints.changed", ({ workspaceId }) => {
+        if (workspaceId === workspace.id) void refresh().catch(showError);
+      }),
+      host.on("host.eventsLost", () => void refresh().catch(showError)),
+    ];
     void refresh().catch(showError);
-    return stop;
+    return () => stops.forEach((stop) => stop());
   }, [host, refresh, workspace.id]);
   useEffect(() => {
     const stops = [

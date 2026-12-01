@@ -8,4 +8,9 @@ dataDir: string | null, protocolVersion: number,
 /**
  * Absent for Codeshare guests.
  */
-hostVersion: string | null, os: string, arch: string, hostname: string, capabilities: Array<string>, };
+hostVersion: string | null, os: string, arch: string, hostname: string, capabilities: Array<string>, 
+/**
+ * Random per host start: the same value after a reconnect means running work continued.
+ * Absent for Codeshare guests and for hosts that predate the field.
+ */
+instanceId: string | null, };

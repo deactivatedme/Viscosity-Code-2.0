@@ -52,6 +52,11 @@ export function updateWorkspaceState(
   );
 }
 
+/** The newest state this window set for a workspace over `host`, saved or not. */
+export function latestWorkspaceState(host: HostConnection, id: string) {
+  return sessions.get(host)?.get(id)?.state;
+}
+
 export async function flushWorkspaceState(host: HostConnection, id: string) {
   const pending = sessions.get(host)?.get(id);
   if (!pending?.queued) return pending?.writer.drained();

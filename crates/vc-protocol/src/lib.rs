@@ -128,6 +128,21 @@ payload!(EventEnvelope {
     event: String,
     payload: Value
 });
+pub const EVENTS_LOST: &str = "host.eventsLost";
+payload!(EventsLost {
+    #[ts(type = "number")]
+    count: u64,
+});
+impl EventEnvelope {
+    /// What a transport delivers in place of `count` bus events it dropped for a slow
+    /// client. The client refetches the streams it shows from their own cursors.
+    pub fn events_lost(count: u64) -> Self {
+        Self {
+            event: EVENTS_LOST.into(),
+            payload: serde_json::json!({ "count": count }),
+        }
+    }
+}
 #[derive(Debug)]
 pub struct Response {
     pub id: u64,
@@ -160,6 +175,9 @@ payload!(HelloResult {
     arch: String,
     hostname: String,
     capabilities: Vec<String>,
+    /// Random per host start: the same value after a reconnect means running work continued.
+    /// Absent for Codeshare guests and for hosts that predate the field.
+    instance_id: Option<String>,
 });
 payload!(PathParams { path: String });
 payload!(Workspace {

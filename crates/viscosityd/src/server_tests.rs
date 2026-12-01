@@ -14,6 +14,7 @@ const TOKEN: &str = "test-only-012345678901234567890123456789";
 type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 struct Fixture {
+    host: Arc<Host>,
     _data: tempfile::TempDir,
     workspace: tempfile::TempDir,
     endpoint: String,
@@ -38,7 +39,7 @@ impl Fixture {
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let server = tokio::spawn(serve(
             listener,
-            host,
+            host.clone(),
             Sha256::digest(TOKEN).into(),
             vec!["http://localhost:4173".into()],
             async {
@@ -47,6 +48,7 @@ impl Fixture {
             },
         ));
         Self {
+            host,
             _data: data,
             workspace,
             endpoint,
@@ -457,6 +459,53 @@ async fn search_delivers_a_large_burst_without_dropping_the_rpc_connection() {
     });
     assert_eq!(matched.len(), count);
     assert_eq!(done.unwrap()["matchCount"], count);
+    assert_eq!(rpc(&mut client, "host.hello", json!({})).await["ok"], true);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn a_lagging_client_is_told_events_were_lost_and_keeps_its_connection() {
+    let fixture = Fixture::start().await;
+    let mut client = fixture.connect().await;
+    auth(&mut client, TOKEN).await;
+    assert_eq!(receive_json(&mut client).await["type"], "ready");
+    // This test's runtime has one thread. While it is blocked in `join`, the connection
+    // task cannot forward anything, so more events than the bus holds overflow its receiver.
+    let host = fixture.host.clone();
+    std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                for index in 0..300 {
+                    host.dispatch(
+                        "settings.set",
+                        json!({"scope":"user","key":"test.lag","value":index}),
+                    )
+                    .await
+                    .unwrap();
+                }
+            });
+    })
+    .join()
+    .unwrap();
+    let mut newest = None;
+    let lost = loop {
+        let frame = receive_json(&mut client).await;
+        if frame["event"] == "host.eventsLost" {
+            break frame["payload"]["count"].as_u64().unwrap();
+        }
+        newest = frame["payload"]["value"].as_u64();
+    };
+    // The loss is reported before the events that survived it, and nothing was closed.
+    assert_eq!(newest, None);
+    assert_eq!(lost, 300 - 256);
+    while newest != Some(299) {
+        let frame = receive_json(&mut client).await;
+        assert_eq!(frame["event"], "settings.changed", "{frame}");
+        newest = frame["payload"]["value"].as_u64();
+    }
     assert_eq!(rpc(&mut client, "host.hello", json!({})).await["ok"], true);
     fixture.finish().await;
 }

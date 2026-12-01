@@ -85,11 +85,16 @@ impl Host {
         }
         store.server_save(id, options).map_err(store_error)
     }
-    pub(super) fn servers_create(&self, request: ServerOptions) -> Result<ServerProfile> {
+    pub(super) fn servers_create(&self, mut request: ServerOptions) -> Result<ServerProfile> {
+        request.helper_mode.get_or_insert(HelperMode::Persistent);
         self.save_server(&uuid::Uuid::new_v4().to_string(), request)
     }
-    pub(super) fn servers_update(&self, request: ServerUpdate) -> Result<ServerProfile> {
-        self.profile(&request.server_id)?;
+    pub(super) fn servers_update(&self, mut request: ServerUpdate) -> Result<ServerProfile> {
+        let stored = self.profile(&request.server_id)?;
+        // A client that predates the field must not change the mode by omitting it.
+        if request.options.helper_mode.is_none() {
+            request.options.helper_mode = stored.options.helper_mode;
+        }
         self.save_server(&request.server_id, request.options)
     }
     pub(super) fn servers_delete(&self, request: ServerId) -> Result<Empty> {
@@ -196,6 +201,17 @@ impl Host {
             ));
         }
         wait(self.remote.helper_uninstall(&req.connection_id))
+    }
+    pub(super) fn servers_daemon_status(&self, req: ConnectionId) -> Result<DaemonStatus> {
+        wait(self.remote.daemon_status(&req.connection_id))
+    }
+    pub(super) fn servers_daemon_stop(&self, req: DaemonStop) -> Result<DaemonStatus> {
+        if !req.confirm {
+            return Err(RpcError::invalid_params(
+                "Confirmation is required to stop the remote daemon and its running work",
+            ));
+        }
+        wait(self.remote.daemon_stop(&req.connection_id))
     }
     pub(super) fn servers_attach(&self, req: ServerAttach) -> Result<ServerAttached> {
         wait(self.remote.attach(req))

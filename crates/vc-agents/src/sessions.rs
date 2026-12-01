@@ -171,7 +171,7 @@ impl SessionManager {
                         &mut session,
                         &AgentEvent::Error {
                             code: AgentErrorCode::ProcessExit,
-                            message: "The app closed while this turn was running.".into(),
+                            message: "The host stopped while this turn was running.".into(),
                             recoverable: true,
                         },
                     )
@@ -253,7 +253,7 @@ impl SessionManager {
             req.confirm_metered.unwrap_or(false),
         )?;
         let entries = store
-            .agent_events(&source.id, Some(0), u32::MAX)
+            .agent_events(&source.id, Some(0), None, u32::MAX)
             .map_err(db)?;
         let name = self
             .resolve_adapter(&store, &source.adapter_id)
@@ -478,6 +478,7 @@ impl SessionManager {
                 .agent_events(
                     &req.session_id,
                     req.after_seq,
+                    req.before_seq,
                     req.limit.unwrap_or(300).min(20_000),
                 )
                 .map_err(db)?,
@@ -637,7 +638,7 @@ impl SessionManager {
         for session in sessions {
             if session.title.to_lowercase().contains(&query)
                 || store
-                    .agent_events(&session.id, Some(0), u32::MAX)
+                    .agent_events(&session.id, Some(0), None, u32::MAX)
                     .map_err(db)?
                     .iter()
                     .any(|entry| match &entry.event {
@@ -660,7 +661,7 @@ impl SessionManager {
             .map_err(db)?
             .ok_or_else(missing)?;
         let events = store
-            .agent_events(&session.id, Some(0), u32::MAX)
+            .agent_events(&session.id, Some(0), None, u32::MAX)
             .map_err(db)?;
         let content = match req.format {
             ExportFormat::Json => {
@@ -750,7 +751,7 @@ impl SessionManager {
                 }
 
                 let history = store
-                    .agent_events(&session.id, Some(0), u32::MAX)
+                    .agent_events(&session.id, Some(0), None, u32::MAX)
                     .map_err(db)?
                     .into_iter()
                     .filter_map(|entry| match entry.event {
@@ -1099,6 +1100,7 @@ impl SessionManager {
                 let result = agents.get(AgentGetParams {
                     session_id,
                     after_seq: Some(previously),
+                    before_seq: None,
                     limit: Some(20000),
                 })?;
                 Ok(Some(result))
