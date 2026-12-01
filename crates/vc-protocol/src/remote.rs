@@ -267,7 +267,15 @@ dto!(HelperStatus {
 });
 dto!(HelperInstalled {
     status: HelperStatus,
-    hash_verified: bool
+    hash_verified: bool,
+    /// How attach will start the persistent daemon: `systemd` through the user unit,
+    /// `detached` as a process of its own. `None` for a session-mode profile.
+    #[serde(default)] service: Option<DaemonManager>,
+    /// Why this install did not install and enable the user unit: the reason the service
+    /// runs `detached` (a unit that is installed without lingering is not used to start it),
+    /// or why a unit installed earlier (`systemd`) was put back as it was. `None` when the
+    /// unit was installed and enabled.
+    #[serde(default)] service_note: Option<String>,
 });
 dto!(HelperUninstall {
     connection_id: String,
@@ -291,6 +299,11 @@ dto!(
     /// Set only by `servers.daemonStop`: the daemon ignored the request and was killed, so
     /// agent processes it had started may still be running on the server.
     forced: bool,
+    /// Why systemd will end this daemon although nobody stopped it: set while the user unit
+    /// runs it and lingering is off for the account, so the unit, its agent turns and its
+    /// terminals are stopped when the account's last session on the server ends. `None`
+    /// for a detached daemon and for a unit with lingering.
+    #[serde(default)] service_note: Option<String>,
 });
 dto!(DaemonStop {
     connection_id: String,

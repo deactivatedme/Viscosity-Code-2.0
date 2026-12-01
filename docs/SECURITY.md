@@ -246,11 +246,23 @@ id) with mode 0600 in its data directory, and attach reads both over the SSH ses
 explicit stop or an uninstall ends it. A lock on the data directory refuses a second daemon;
 the one exception is a session helper replacing an older session helper, whose pid it takes
 from the lock file that only the lock holder writes. Stop and uninstall signal the persistent
-daemon only after its recorded port answered `host.hello` with the recorded instance id.
+daemon only after its recorded port answered `host.hello` with the recorded instance id. Where
+sshd forbids the forwarded connection that would ask the port, they signal it only when the
+kernel's lock table shows the recorded pid holding the data-directory lock and the lock file
+names that pid as a persistent daemon; any other process with that pid is left alone.
+An SSH password is asked for each connection and handed to that connection attempt only: it is
+not written to the profile, the database or a log, the UI drops it once submitted, and a
+password profile is therefore never reconnected automatically.
+The user unit the helper installer writes (`packaging/server/viscosityd.service`) sets
+`NoNewPrivileges` and memory and task ceilings; the installer adds only allowed origins made
+of URL characters to its `ExecStart` line and refuses any other. The installer never runs
+`sudo`; enabling lingering and creating a restricted account are the administrator's steps in
+[REMOTE_SETUP](REMOTE_SETUP.md).
 The persistent daemon's log (`daemon.log` in its data directory, mode 0600, at most 1 MiB plus
 one previous file) passes through the same pattern redaction as agent output before it is
 written. `host.processStop` and `host.processRestart` act only on a pid the host itself started
 and still owns, through the subsystem that owns it; any other pid is refused with
 `permission_denied` and nothing is signalled. `<data_dir>/daemon.path` (written by the helper
 before a unit start, mode 0600 in the 0700 data directory) only ever adds absolute directories
-to the end of the daemon's PATH; it is trusted like the token file beside it.
+to the end of the daemon's PATH and never an empty entry; it is trusted like the token file
+beside it.

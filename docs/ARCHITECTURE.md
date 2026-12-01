@@ -466,6 +466,32 @@ them except the connection they call through. No second protocol is introduced.
   reports connected only after `host.hello` succeeds. Detach and connection loss drop the tunnel
   only. Stopping the daemon is an explicit action. Uninstall stops it first.
 
+  The unit is `packaging/server/viscosityd.service`. It starts `~/.viscosity-code/bin/viscosityd`,
+  a link to the installed `viscosityd-<version>`, with the flags of a detached start, so attach
+  finds either the same way. `servers.helperInstall` moves the link and, for a persistent
+  profile, installs and enables the unit when `systemctl --user` reaches a user session and
+  lingering is on for the account; otherwise it installs none and its result says why
+  (`service`, `serviceNote`): without lingering systemd would stop the unit with the last
+  session, which a detached process survives. Attach applies the same rule: it starts the
+  daemon through the unit only when one is installed and lingering is on, and detached
+  otherwise, so a start by the app never yields a daemon that ends at logout. A unit that
+  is already installed is never lost: without lingering it is left as it is, and when
+  replacing or enabling it fails it is put back. A daemon the unit already runs without
+  lingering (started at login, or by `setup.sh`) is not replaced; `servers.daemonStatus`
+  says so in `serviceNote` and the server view warns before a workspace is opened. The unit
+  sets `OOMPolicy=continue`: at its memory ceiling only the process the kernel kills ends,
+  not the service. A daemon the unit started is checked against the
+  client's version like one found running. Uninstall disables and removes the unit.
+  `packaging/server/setup.sh` does the same installation by hand and has a `check` subcommand
+  for configuration and health; `docs/REMOTE_SETUP.md` is the procedure.
+  The helper is the Linux x86_64 `viscosityd` whatever the desktop's platform: the desktop
+  looks for the bundled resource `helpers/viscosityd` on every platform, `scripts/dist.mjs`
+  bundles the build named by `VISCOSITY_HELPER_LINUX_X64` (refusing one that is not a Linux
+  x86_64 program or whose SHA-256 differs from `VISCOSITY_HELPER_LINUX_X64_SHA256`), and the
+  release workflow builds it once in a Linux job for all three installers. A build without
+  it says so in the server view. The setup guide, `setup.sh` and the unit are built into the
+  UI (Show Manual Server Setup), so the manual setup can be followed from an installed app.
+
   The daemon is identified by asking it, not by process tools: it is running when the recorded
   port answers `host.hello` with the recorded `instanceId`, and stopped when the record is gone,
   the port is closed or no process has the recorded pid. Anything else is unknown
@@ -473,6 +499,14 @@ them except the connection they call through. No second protocol is introduced.
   daemon whose `hostVersion` differs from the client's is reported (`helper_outdated`), never
   attached to or replaced; `servers.daemonStop` followed by attach starts the client's version.
   The holder of the lock records `{pid, session}` in `daemon.lock`.
+
+  On a server whose sshd forbids forwarding the port cannot be asked. A daemon that is
+  already running there (started by its unit at boot, or before the rule was added) is then
+  identified on the server: it is the daemon when the kernel's lock table (`/proc/locks`)
+  shows the recorded pid holding the lock on `daemon.lock` and that file names the same pid
+  as a persistent daemon. Status, stop and uninstall work on it; attach reports
+  `forwarding_prohibited`. A recorded pid that fails this is unknown and is left alone; no
+  process with that pid means stopped.
 
 The daemon never listens on a non-loopback address and the token never leaves the SSH channel.
 
@@ -492,11 +526,16 @@ value that was not is `null` on the wire and "Unavailable" on screen.
   the user's login shell adds to it, and the usual per-user install directories. The login
   shell and each `--version` call run for at most five seconds with their output in a
   temporary file, never through a pipe: a profile that leaves a job running, or never returns,
-  cannot hold up the probe or a daemon start, and no `timeout` program is needed. The remote
+  cannot hold up the probe or a daemon start, and no `timeout` program is needed. A command
+  that is cut off runs in its own process group (where `setsid` exists) and the whole group
+  is ended, and the temporary file is removed however the script ends, including when the
+  SSH channel closes under it. The remote
   daemon is started through the same script, so it finds what the probe found. Before
   `systemctl --user start` the helper records that PATH in `<data_dir>/daemon.path`; a daemon
   started without `--token-stdin` appends the recorded directories its own PATH lacks by
   starting itself again in place (same PID), because a unit runs with systemd's environment.
+  An empty PATH entry, which would mean the working directory, is never kept or added: a
+  daemon started with one starts itself again without it, whether or not a PATH is recorded.
 - *Owned processes.* `host.processes` lists the children a host started and still owns (agent
   turns, terminals, tasks, language servers) with, on Linux, memory and CPU time from `/proc`.
   `host.processStop` and `host.processRestart` act through the owning subsystem and refuse any
@@ -504,8 +543,9 @@ value that was not is `null` on the wire and "Unavailable" on screen.
   the text the agent was given (redaction happens before the first send). Its context is
   checked before the turn is cancelled, so a refused restart leaves the turn running; a turn
   of a mission or an arena run is refused (`unsupported`), because its driver waits for the
-  result. A stopped language server keeps its open documents and starts again when one of
-  them is edited, saved or opened, or on `lsp.restart`. These are ordinary host methods: the
+  result. A stopped language server keeps its open documents, reports state `stopped`, and
+  starts again when one of them is edited, saved or opened, or on `lsp.restart`. These are
+  ordinary host methods: the
   "This Computer" view lists and stops the local backend's processes, and for an attached
   server the local host forwards `servers.processes`, `servers.processStop` and
   `servers.processRestart` through the tunnel.

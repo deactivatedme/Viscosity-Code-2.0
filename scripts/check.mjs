@@ -8,6 +8,7 @@ const commands = [
     "--test",
     "scripts/check-case-collisions.test.mjs",
     "scripts/ci-run.test.mjs",
+    "scripts/dist.test.mjs",
   ],
   ["cargo", "fmt", "--all", "--check"],
   ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],

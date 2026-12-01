@@ -301,6 +301,26 @@ printf '%s\\n' ${message("m2", "continued after the drop")} ${line({ type: "resu
     });
     await expect(open).toBeEnabled({ timeout: 35_000 });
     await expect(page.getByText("Remote service not running")).toBeVisible();
+    // The private sshd gives no systemd user session, and the install says that this is
+    // why the service will run as a detached process.
+    await expect(
+      page.getByText(
+        /^The remote service is not supervised by systemd: the next start runs it as a detached process\. (systemctl was not found on the server\.|`systemctl --user` cannot reach a systemd user session for this login \(.*\)\.) Install the helper again once that is changed\.$/,
+      ),
+    ).toBeVisible();
+    // The setup guide and the files it installs are part of the built UI.
+    await page
+      .getByRole("button", { name: "Show Manual Server Setup", exact: true })
+      .click();
+    const manual = page.getByRole("dialog", { name: "Manual server setup" });
+    await expect(
+      manual.getByRole("region", { name: "viscosityd.service" }),
+    ).toContainText("OOMPolicy=continue");
+    await expect(
+      manual.getByRole("region", { name: "Server setup guide" }),
+    ).toContainText("## Install by hand");
+    await manual.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(manual).toBeHidden();
     await open.click();
     const indicator = page.getByRole("button", { name: "⇄ Dropping Host" });
     await expect(indicator).toBeVisible({ timeout: 30_000 });

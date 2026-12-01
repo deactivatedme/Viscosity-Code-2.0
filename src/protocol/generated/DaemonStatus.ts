@@ -13,4 +13,11 @@ hostVersion: string | null,
  * Set only by `servers.daemonStop`: the daemon ignored the request and was killed, so
  * agent processes it had started may still be running on the server.
  */
-forced: boolean, };
+forced: boolean, 
+/**
+ * Why systemd will end this daemon although nobody stopped it: set while the user unit
+ * runs it and lingering is off for the account, so the unit, its agent turns and its
+ * terminals are stopped when the account's last session on the server ends. `None`
+ * for a detached daemon and for a unit with lingering.
+ */
+serviceNote: string | null, };

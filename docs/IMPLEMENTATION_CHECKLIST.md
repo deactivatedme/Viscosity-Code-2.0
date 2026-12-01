@@ -31,8 +31,9 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
   the baseline run above.
 - Line numbers are the ones the audit recorded at `76d3dce`. Files changed since (1a, 1b, 1c) may
   have moved them; the file and the test name are the stable part of each reference.
-- Package 1c is **in progress**: its code is in the working tree, uncommitted and not reviewed.
-  Rows that depend on it say "1c in progress" and are Unverified until it lands.
+- Packages 1c and 1d are in the tree with their tests. Where a row names a `systemd` behaviour,
+  it was exercised against stand-in `systemctl` and `loginctl` scripts only: no real
+  `systemd --user` session, no reboot and no second machine were available.
 - All SSH tests run against a private OpenSSH server on the same machine. All agent turns in tests
   use stand-in executables that speak the vendor's wire format; they are not live integrations.
 
@@ -42,8 +43,8 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | --- | --- | --- |
 | 1a | Persistent remote daemon, instance identity | Done, reviewed, repaired (`bf2b72d`) |
 | 1b | UI reconnection, `host.eventsLost`, cursor paging | Done, reviewed, repaired (`bf2b72d`) |
-| 1c | Server manager facts and diagnostics | In progress |
-| 1d | Server packaging, setup script, password auth test | Not started |
+| 1c | Server manager facts and diagnostics | Done, reviewed, repaired (`ca46df4`); the five minor items left open by its verification are fixed in 1d |
+| 1d | Server packaging, setup script, password auth test | Done, reviewed, repaired (not yet committed) |
 | 2a | OpenCode and Grok Build over ACP, capability manifest, lifecycle | Not started |
 | 2b | Devin REST v3 cloud adapter | Not started |
 | 2c | Codex account and limit reads, usage corrections | Not started |
@@ -60,7 +61,7 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 
 | Scenario | Status | What works today | What is missing | How it was verified |
 | --- | --- | --- | --- | --- |
-| A Remote coding: connect to an Ubuntu server, open a project, start Codex remotely, live output, inspect changes | Partial | SSH connect with host-key check, helper install from a Linux x86_64 desktop, persistent remote daemon, remote workspace (explorer, editor, terminal), a stand-in agent turn on the remote daemon with live output that continues through an SSH drop | A real Codex turn on a server (no CLI or credentials here); helper install from macOS and Windows desktops (1d); tools in per-user directories found by the daemon (1c in progress); any run against a separate machine | `cargo test -p viscosityd` (`tests/remote.rs`, 6 tests); Playwright `e2e/remote.spec.ts`; loopback sshd only |
+| A Remote coding: connect to an Ubuntu server, open a project, start Codex remotely, live output, inspect changes | Partial | SSH connect with host-key check, helper install from a Linux x86_64 desktop, persistent remote daemon, remote workspace (explorer, editor, terminal), a stand-in agent turn on the remote daemon with live output that continues through an SSH drop | A real Codex turn on a server (no CLI or credentials here); helper install from macOS and Windows desktops (1d: the desktop looks for the helper on every platform and the release workflow bundles it, but no such installer was built or run here); any run against a separate machine | `cargo test -p viscosityd` (`tests/remote.rs`); Playwright `e2e/remote.spec.ts`; loopback sshd only |
 | B Parallel development: three tasks, three agents, one worktree each; progress and test results in the dashboard | Partial | A mission plans, runs implementers in parallel in managed worktrees, validates and reviews; the mission board shows status, changed files and validation results | A dashboard across missions and standalone sessions (3c); assigning tasks to chosen agents without a planner turn (None); three live agents were not run | `crates/vc-host/src/mission_tests.rs:170`, `:320`; Playwright `e2e/missions.spec.ts`; stand-in agents |
 | C Agent handoff: provider hits its limit, transfer to another authorized provider with a structured handoff | Partial | Handoff backend and passport; the offer appears after a 429 from an HTTP API account; metered targets need explicit consent | Subscription CLI and ACP agents never emit a rate-limit code, so the offer never appears for them; manual handoff is disabled on an errored session; the handoff drops the source working directory; most §7 fields are absent (3a); mission task reassignment (3b) | `crates/vc-agents/src/handoff.rs:95`; Playwright `e2e/routing.spec.ts:177` (HTTP account only) |
 | D Connection failure: desktop stays responsive, local sessions available, remote sessions recover known state | Implemented | Remote daemon outlives the connection; the UI follows the host's SSH reconnect with backoff, shows the last diagnostic, offers Work Locally; same `instanceId` continues the turn, a new one shows it interrupted | Text streamed during the gap is not replayed until the final message; `host.eventsLost` is not handled by every view. Unverified on: desktop webview, `systemd --user`, a separate machine | Playwright `e2e/remote.spec.ts` (SSH cut twice, remote service ended once), `e2e/reconnect.spec.ts`; `cargo test -p viscosityd`; Vitest `reconnect.test.ts`, `eventLog.test.ts`, `AgentUI.test.ts` |
@@ -103,7 +104,7 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | Remote: Git worktrees | Unverified | as above | None | Same; implemented and tested locally |
 | Remote: isolated dev environments | Partial | `crates/vc-orchestrator/src/services.rs:97-171` | None | One worktree per task; no containers (see §14) |
 | Remote: compile and test | Unverified | as above | None | Tasks and validation run on the remote host by construction; untested there |
-| Remote: process monitoring | Unverified | `host.processes` in `crates/vc-protocol/methods.json` (working tree) | 1c | 1c in progress |
+| Remote: process monitoring | Implemented | `host.processes`, `servers.processes`; `owned_processes_are_listed_and_only_they_can_be_stopped` (vc-host), `owned_agent_turn_is_listed_restarted_and_stopped` (viscosityd `tests/agents.rs`) | 1c | Memory and CPU time on Linux only; "Unavailable" elsewhere |
 | Remote: session recovery | Implemented | `viscosityd/tests/remote.rs`; `e2e/remote.spec.ts` | 1a, 1b | A restarted daemon shows turns as interrupted, never completed |
 | Remote: centralized event streaming | Implemented | `a_lagging_client_is_told_events_were_lost_and_keeps_its_connection` | 1b | Per-stream cursors; loss is explicit as `host.eventsLost` |
 | Desktop is the control interface; remote is primary when connected | Partial | `src/main.tsx` | 3c | Local plus one remote workspace (on screen or in the background); no combined view |
@@ -120,39 +121,39 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | --- | --- | --- | --- | --- |
 | Add multiple servers | Implemented | `crates/vc-store/migrations/0007_servers.sql`; `crates/vc-store/src/servers.rs` | — | |
 | SSH key authentication | Implemented | `vc-ssh/tests/openssh.rs` | — | Windows SSH agent pipe untested |
-| Supported password-based SSH setup | Unverified | `crates/vc-ssh/src/transport.rs:369-386` | 1d | Code path exists; both sshd fixtures disable password auth |
+| Supported password-based SSH setup | Implemented | `password_authentication_connects_and_a_wrong_password_names_authentication` (`vc-ssh/tests/openssh.rs`); `ssh_password_is_used_for_the_connection_and_is_neither_stored_nor_logged` (`viscosityd/tests/remote.rs`); Vitest "an SSH password is asked for each connection and is not kept once submitted" | 1d | Against the private sshd with `PasswordAuthentication yes` and its own accounts file in a private mount namespace; both tests print SKIPPED and pass without exercising anything where that needs root, `unshare` or `openssl` and they are missing. Asked per connection, never stored; no automatic reconnect for a password profile |
 | Save profiles securely | Implemented | `0007_servers.sql` (profiles hold no secrets) | — | Passwords and passphrases are asked each time, never stored |
 | Connect and disconnect | Implemented | `vc-ssh/tests/openssh.rs`; `e2e/remote.spec.ts` | — | |
 | Test connections | Implemented | `servers.probe`, `tunnels.check` (`crates/vc-host/src/remote.rs`) | — | |
-| Display latency | Unverified | `servers.latency` (working tree) | 1c | 1c in progress; absent at the audit |
-| Show server resource usage | Implemented | `ServerFacts` (CPU count, load, memory, disk), `crates/vc-ssh/src/transport.rs` | 1c | Point-in-time snapshot; periodic refresh and uptime are 1c in progress |
-| Detect installed agent CLIs | Partial | `transport.rs:434-437` | 1c | Baseline detects `claude` and `codex` only; `servers.tools` is 1c in progress |
-| Detect installed runtime dependencies | Partial | `transport.rs:434-437` | 1c | Baseline detects `git` and `rg` only; 1c in progress |
-| Configure project directories | Partial | `default_dir` in `0007_servers.sql` | 1c | One directory per profile; `0014_server_projects.sql` is 1c in progress |
+| Display latency | Implemented | `servers.latency`; `facts_latency_tools_directories_and_terminal_list_come_from_the_server` (`vc-ssh/tests/openssh.rs`); `persistent_daemon_path_log_processes_and_pairing_causes` (30 s publication, `viscosityd/tests/remote.rs`); `ServerView.test.tsx` | 1c | SSH round trip always; `host.hello` round trip only with a remote workspace attached |
+| Show server resource usage | Implemented | `ServerFacts` (CPU count, load, memory, uptime, disk of project and data directories); `facts_latency_tools_directories_and_terminal_list_come_from_the_server`; `ServerView.test.tsx` (15 s refresh) | 1c | Linux servers only; other systems show "Unavailable" |
+| Detect installed agent CLIs | Implemented | `servers.tools`; `facts_latency_tools_directories_and_terminal_list_come_from_the_server`, `tool_probe_is_not_held_by_what_the_login_profile_leaves_running`, `tool_probe_interrupted_by_a_closed_connection_leaves_no_temporary_file` (`vc-ssh/tests/openssh.rs`) | 1c, 1d | Stand-in CLIs in the tests; eight agent CLIs and ACP adapters searched |
+| Detect installed runtime dependencies | Implemented | `servers.tools` (git, node, npm, bun, gh, systemctl with user session, sshd); same tests as the row above | 1c | |
+| Configure project directories | Implemented | `0014_server_projects.sql`; `project_migration_keeps_v13_profiles_and_stores_directories_per_server` (vc-store); `facts_latency_tools_directories_and_terminal_list_come_from_the_server`; Playwright `remote.spec.ts` "server view shows measured facts, tools, owned processes and the cause of each failure" | 1c | The 50 most recent per profile, validated on the server |
 | Configure remote agent installations | Unverified | `src/shell/AppShell.tsx:447-462` | — | Available in the Agents panel of an attached remote window; no test drives it there |
 | Create and manage persistent sessions | Implemented | `viscosityd/tests/remote.rs`; `servers.daemonStatus`, `servers.daemonStop` | 1a, 1b | Stop needs confirmation; a hung daemon cannot be stopped from the app by design |
-| View remote process status | Unverified | `servers.processes` (working tree) | 1c | 1c in progress |
-| Stop and restart owned agent processes | Unverified | `servers.processStop`, `servers.processRestart` (working tree) | 1c | 1c in progress |
-| View logs | Partial | `servers.log` (SSH state transitions) | 1c | Remote daemon log tail (`servers.daemonLog`) is 1c in progress |
+| View remote process status | Implemented | `servers.processes`; `persistent_daemon_path_log_processes_and_pairing_causes`; `owned_agent_turn_is_listed_restarted_and_stopped`; Playwright `remote.spec.ts` (server view test) | 1c | Needs an attached remote workspace; otherwise the view says why |
+| Stop and restart owned agent processes | Implemented | `servers.processStop`, `servers.processRestart`; `owned_agent_turn_is_listed_restarted_and_stopped`; `owned_processes_are_listed_and_only_they_can_be_stopped`; `ServerView.test.tsx` | 1c, 1d | Restart is for standalone agent turns; a mission or arena turn is refused. A language server stopped on request reports state `stopped` (1d, `vc-lsp/tests/servers.rs`) |
+| View logs | Implemented | `servers.log`, `servers.daemonLog`; `rotates_at_the_limit_keeps_one_generation_and_redacts` (`viscosityd/src/log.rs`); `persistent_daemon_path_log_processes_and_pairing_causes` | 1c | Connection log and the end of the remote daemon's rotated log |
 | Reconnect automatically | Implemented | `crates/vc-ssh/src/manager.rs` (`recover`); `e2e/remote.spec.ts` | 1b | Host gives up after 10 attempts; not for password or passphrase profiles (secrets are not kept) |
-| Recover after server restarts | Partial | `viscosityd/tests/remote.rs` (daemon killed, new one attached on the health tick) | 1d | Works after sshd or daemon restarts; a server reboot needs the systemd unit and linger |
+| Recover after server restarts | Partial | `viscosityd/tests/remote.rs` (daemon killed, new one attached on the health tick); `packaging/server/viscosityd.service` (`WantedBy=default.target`, `Restart=on-failure`); `persistent_daemon_uses_the_user_unit_when_one_exists` | 1d | Works after sshd or daemon restarts. After a reboot the enabled unit starts the service when lingering is on; the installer enables it only then. No reboot and no real systemd were available: the boot start is unverified |
 | Multiple simultaneous sessions | Partial | `crates/vc-ssh/src/manager.rs:130-138` | 3c | Many connections, terminals and agent sessions; the UI shows one remote workspace at a time |
 | Diagnostic: SSH authentication failure | Implemented | `vc-ssh/tests/openssh.rs` (`auth_failed`, `passphrase_required`) | — | |
 | Diagnostic: host unreachable | Implemented | `openssh.rs:200` (`dns`, `timeout`); `network_unreachable` | — | |
-| Diagnostic: remote service not running | Partial | `helper_not_running` | 1c | Baseline kind also covered "not installed" and a rejected token; 1a added `helper_unresponsive`, `helper_outdated`; split kinds are 1c in progress |
+| Diagnostic: remote service not running | Implemented | `helper_not_installed`, `helper_not_running`, `helper_unresponsive`, `helper_not_attached`; `each_owner_cause_has_its_own_kind_summary_and_fix` (`vc-ssh/src/diagnostic.rs`); `viscosityd/tests/remote.rs` | 1a, 1c | |
 | Diagnostic: connection refused | Implemented | `openssh.rs:200` (`connection_refused`) | — | Also shown per reconnect attempt (1b) |
-| Diagnostic: incorrect port forwarding | Partial | `channel_open_failed`, `port_in_use` | 1c | Prohibited and closed destination shared one kind; 1c in progress |
-| Diagnostic: invalid pairing state | Unverified | `pairing_invalid` (working tree) | 1c | No kind at the audit; 1c in progress |
-| Diagnostic: expired authentication | Unverified | `auth_expired`, `agent_signed_out` (working tree) | 1c | No kind at the audit; 1c in progress |
-| Diagnostic: missing agent CLI | Unverified | `agent_cli_missing` (working tree) | 1c | No kind at the audit; 1c in progress |
-| Diagnostic: incorrect remote working directory | Unverified | `workdir_invalid` (working tree) | 1c | Was reported as a generic protocol failure; 1c in progress |
-| Diagnostic: insufficient permissions | Unverified | `permission_denied` (working tree) | 1c | Was reported as a generic protocol failure; 1c in progress |
-| Never a generic "connection failed" when a cause is identifiable | Partial | `src/features/remote/RemoteUI.ts` (`asDiagnostic`) | 1c | Connect and the reconnect dialog show cause, detail and fix; attach, install, terminal and probe showed a summary toast at the audit |
-| Restricted service account where practical | Planned | — | 1d | Documented procedure only; the daemon runs as the SSH user |
-| Linux service lifecycle via systemd or equivalent | Partial | `viscosityd/tests/remote.rs` (stand-in `systemctl` test) | 1d | Attach starts `viscosityd.service` when it exists, else a detached process; no unit file ships; never run against real systemd |
-| Explicit server setup procedure | Planned | — | 1d | `docs/REMOTE_SETUP.md` and `setup.sh` do not exist |
-| Configuration validation | Planned | — | 1d | |
-| Health checks | Partial | `crates/vc-ssh/src/manager.rs` (30 s helper health check, `host.hello`) | 1d | No server-side check command |
+| Diagnostic: incorrect port forwarding | Implemented | `forwarding_prohibited`, `forward_target_closed`, `port_in_use`; `forwarding_refused_by_sshd_and_a_closed_destination_have_their_own_causes` (`vc-ssh/tests/openssh.rs`); `attach_to_a_server_that_forbids_forwarding_names_port_forwarding`, `daemon_behind_forbidden_forwarding_is_still_reported_stopped_and_uninstalled`, `restricted_account_forwarding_rule_still_reaches_the_remote_service` (`viscosityd/tests/remote.rs`) | 1c, 1d | A daemon already running behind forbidden forwarding can be reported, stopped and uninstalled (1d) |
+| Diagnostic: invalid pairing state | Implemented | `pairing_invalid`; `persistent_daemon_path_log_processes_and_pairing_causes` (rejected token and another instance) | 1c | Reported, never signalled |
+| Diagnostic: expired authentication | Implemented | `auth_expired`: `a_key_rejected_after_it_worked_is_reported_as_expired_authentication` (`vc-ssh/tests/openssh.rs`); `agent_signed_out`: stand-in signed-out `codex` in `persistent_daemon_path_log_processes_and_pairing_causes` (`viscosityd/tests/remote.rs`) | 1c | The signed-out case uses a stand-in CLI, not a vendor's |
+| Diagnostic: missing agent CLI | Implemented | `agent_cli_missing`; `tools_parser_reads_paths_versions_and_marks_missing_agents` (`vc-ssh/src/transport.rs`); `facts_latency_tools_directories_and_terminal_list_come_from_the_server` | 1c | |
+| Diagnostic: incorrect remote working directory | Implemented | `workdir_invalid`; `classifies_directory_checks_and_command_errors`; `facts_latency_tools_directories_and_terminal_list_come_from_the_server` | 1c | |
+| Diagnostic: insufficient permissions | Implemented | `permission_denied`; `classifies_directory_checks_and_command_errors`; `facts_latency_tools_directories_and_terminal_list_come_from_the_server` (unwritable directory) | 1c | |
+| Never a generic "connection failed" when a cause is identifiable | Implemented | `src/features/remote/RemoteUI.ts` (`guard`, `asDiagnostic`), `src/shell/toasts.tsx` (`diagnosticText`); `remote.test.ts` "a failed remote action shows its cause, detail and fix, and a success clears them"; Playwright `remote.spec.ts` (server view test) | 1c | Every remote action shows cause, detail and fix in the server view; error toasts carry the same three |
+| Restricted service account where practical | Partial | `docs/REMOTE_SETUP.md` ("A restricted service account"); `restricted_account_forwarding_rule_still_reaches_the_remote_service`; `NoNewPrivileges`, memory and task ceilings in `packaging/server/viscosityd.service` | 1d | A documented procedure the administrator carries out; the app creates no account and the daemon runs as the SSH user. The documented `PermitOpen 127.0.0.1:*` rule is tested against the private sshd; the unit's directives were never run under systemd |
+| Linux service lifecycle via systemd or equivalent | Partial | `packaging/server/viscosityd.service`; `unit_starts_the_daemon_the_way_attach_looks_for_it` (`vc-ssh/src/helper.rs`); `persistent_daemon_uses_the_user_unit_when_one_exists` (`viscosityd/tests/remote.rs`); `viscosityd/tests/setup.rs` | 1d | The helper installer writes and enables the unit when a user session and lingering exist, and says why when it falls back to a detached process; attach starts it through the unit only with lingering and detached otherwise; a unit-run daemon without lingering is reported (`DaemonStatus.serviceNote`) and warned about in the server view (`ServerView.test.tsx`); a failed enable puts an earlier unit back; stop and uninstall go through `systemctl`. `OOMPolicy=continue` keeps the service when one process is killed at the memory ceiling. All against stand-in `systemctl`/`loginctl` scripts that run the unit's own `ExecStart`; the file is parsed by `systemd-analyze verify` (`shipped_unit_has_no_directive_systemd_rejects`) but never run against real systemd: ceilings, OOM handling, `KillMode`, lingering and the boot start are unverified |
+| Explicit server setup procedure | Implemented | `docs/REMOTE_SETUP.md`; `packaging/server/setup.sh`; `setup_installs_idempotently_and_check_reports_each_fault`, `setup_refuses_a_binary_that_does_not_run_and_a_missing_user_session` (`viscosityd/tests/setup.rs`) | 1d | `setup.sh` runs in a temporary HOME with the real `viscosityd` and stand-in `systemctl`/`loginctl`; `shellcheck` was not available where it was written, only `bash -n`. The guide, `setup.sh` and the unit are built into the UI (Show Manual Server Setup; `ServerView.test.tsx`) |
+| Configuration validation | Implemented | `setup.sh check` (binary, directories, unit, session, enabled, linger, record, token mode); `setup_installs_idempotently_and_check_reports_each_fault` | 1d | One line per check, exit status 1 when one fails. The recorded pid is believed only when it holds the lock on `daemon.lock`; a stale record is reported and never acted on |
+| Health checks | Implemented | `crates/vc-ssh/src/manager.rs` (30 s helper health check, `host.hello`); `setup.sh check` (unit active, loopback-only listener from `/proc`, `host.hello` through the local port); `setup_installs_idempotently_and_check_reports_each_fault`, `check_fails_a_service_that_listens_beyond_loopback` | 1d | The server-side `host.hello` needs `python3` and is skipped without it |
 | No hardcoded IP, password or credentials | Implemented | `0007_servers.sql`; `crates/vc-ssh/tests/support/fixture.rs` (temporary keys) | — | |
 
 ## §5 Universal agent adapter system
@@ -486,7 +487,7 @@ taste are Unverified until the owner reviews the application.
 | PTY: Unicode | Unverified | `crates/vc-host/src/lib.rs:391` (raw bytes) | None | No test sends non-ASCII |
 | PTY: signals | Partial | `pty.kill` | None | Kill only; Ctrl+C works as bytes; no signal method |
 | PTY: exit codes | Implemented | `crates/vc-pty/src/tests.rs` (exit code 7) | — | |
-| PTY: reconnection | Partial | `e2e/terminal.spec.ts` (reattach after reload) | 1a, 1c | Local: tested. Remote PTYs live in the persistent daemon, but no test reattaches one after a drop. Direct SSH terminal list is 1c in progress |
+| PTY: reconnection | Partial | `e2e/terminal.spec.ts` (reattach after reload) | 1a, 1c | Local: tested. Remote PTYs live in the persistent daemon, but no test reattaches one after a drop. Direct SSH terminals are listed again after a reload (`servers.terminal.list`, 1c) |
 | PTY: output buffering | Implemented | `crates/vc-pty/src/stream.rs`; scrollback cap test | — | |
 | PTY: bounded memory | Partial | 2 MiB per terminal | None | No limit on the number of terminals |
 | PTY: secure execution | Partial | `vc-host/src/tests.rs:155` (cwd outside workspace refused) | 4a | Terminals inherit the full environment |
@@ -531,13 +532,13 @@ taste are Unverified until the owner reviews the application.
 | OS keychain | Unverified | `crates/vc-secrets/src/lib.rs` (`KeyringStore`) | — | The keyring test skips without a Secret Service session; never exercised on any OS |
 | Secure credential storage | Implemented | `crates/vc-protocol/src/secret.rs`; `e2e/stack.spec.ts` | — | No plaintext fallback |
 | SSH host-key verification | Implemented | `crates/vc-ssh/src/host_keys.rs`; `openssh.rs:44` | — | |
-| Restricted remote permissions | Partial | `crates/vc-ssh/src/helper.rs` (0700 directories, 0600 token) | 1d | Loopback-only daemon; no service-account procedure, no root restriction |
+| Restricted remote permissions | Partial | `crates/vc-ssh/src/helper.rs` (0700 directories, 0600 token); `packaging/server/viscosityd.service` (`NoNewPrivileges`, `MemoryMax`, `TasksMax`); `docs/REMOTE_SETUP.md` | 1d | Loopback-only daemon; service-account procedure documented; `setup.sh` warns when run as root but does not refuse; the unit's limits apply only under systemd and were not run there |
 | Encrypted transport | Implemented | `crates/vc-ssh` (SSH tunnel) | — | |
 | Explicit tool approval boundaries | Partial | `agents.rs:166`, `:519-614` | 4a | Claude Code and ACP agents; native Codex never asks |
 | Secret redaction in logs | Partial | `crates/vc-agents/src/process.rs:29` | None | Agent output is scrubbed; task and validation output, the connection log and tracing output are not |
 | Safe path handling | Implemented | `crates/vc-fs/src/tests.rs` | — | |
 | Protected environment variables | Planned | — | 4a | Agents, tasks, language servers and terminals inherit the full environment |
-| Process ownership tracking | Partial | `crates/vc-platform/src/windows_process.rs:174` | 1c | Windows Job object is complete; Unix is per caller; `host.processes` is 1c in progress |
+| Process ownership tracking | Partial | `crates/vc-platform/src/windows_process.rs:174` | 1c | Windows Job object is complete; Unix is per caller; `host.processes` lists what a host owns and refuses other pids (1c) |
 | Command cancellation | Implemented | `agents.rs:454-479`; `vc-search/src/tests.rs:153` | — | |
 | Resource limits | Planned | — | 3b | Turn timeouts are in 3b; memory, CPU and concurrent-turn limits are in no package |
 | Audit logs | Partial | permission events; `connection_log`; mission log | 4a | No `audit_log` table; decisions are deleted with their session |
@@ -582,7 +583,7 @@ taste are Unverified until the owner reviews the application.
 | Streaming transport | Implemented | `terminal_data_round_trip_over_websocket` | — | |
 | Efficient session indexing | Unverified | — | 4c | The session list is unpaged; no figure at scale |
 | Controlled concurrency | Partial | `MAX_IN_FLIGHT = 64` (`crates/vc-host/src/ordering.rs`); `max_parallel` | None | No host-wide agent limit |
-| Resource monitoring | Unverified | `host.processes` (working tree) | 1c | 1c in progress |
+| Resource monitoring | Implemented | `host.processes` (memory and CPU time per owned process, Linux); `ServerFacts`; `owned_processes_are_listed_and_only_they_can_be_stopped` | 1c | Linux only |
 | Process cleanup | Partial | `drop_reaps_a_running_child` | 4c | No proof that agent process groups die on cancel |
 | Proper cancellation | Implemented | `agents.rs:454-479` | — | |
 | Reconnection backoff | Implemented | `src/host/reconnect.test.ts`; `crates/vc-ssh/src/manager.rs` | 1b | The host-side delay bounds have no unit test |
@@ -615,7 +616,7 @@ taste are Unverified until the owner reviews the application.
 
 ## Defects found by the audit
 
-State is "Fixed in" a package, "In progress" (1c), or "Open" with the package that will address it.
+State is "Fixed in" a package, or "Open" with the package that will address it.
 
 | Defect | Location | State |
 | --- | --- | --- |
@@ -628,11 +629,11 @@ State is "Fixed in" a package, "In progress" (1c), or "Open" with the package th
 | "Show earlier" unreachable past 20,000 stored events | `src/features/agents/AgentConversation.tsx:306-311` | Fixed in 1b (`beforeSeq`) |
 | Remote terminals killed on any connection drop | `crates/vc-pty/src/lib.rs:277-289` | Fixed in 1a for persistent mode; no test reattaches a remote terminal after a drop |
 | `docs/ROADMAP.md` claimed agents run on the server; no test ran one | `crates/viscosityd/tests/remote.rs` | Fixed in 1b for a stand-in turn (`e2e/remote.spec.ts`); a real agent on a server is unverified |
-| Remote daemon log discarded after startup | `crates/vc-ssh/src/helper.rs:445-462` | 1a writes `daemon.log` for a detached start; rotation and the view are In progress (1c) |
-| Remote failures other than connect shown as a summary-only toast | `src/shell/toasts.ts:20-22` | In progress (1c) |
-| Direct SSH terminals not rediscoverable after a UI reload | `crates/vc-host/src/remote.rs:145-171` | In progress (1c) |
-| Helper install impossible from macOS and Windows desktops | `src-tauri/src/main.rs:123-137`, `scripts/dist.mjs:11-20` | Open (1d) |
-| Password authentication has no test | `crates/vc-ssh/src/transport.rs:369-386` | Open (1d) |
+| Remote daemon log discarded after startup | `crates/vc-ssh/src/helper.rs:445-462` | Fixed in 1a and 1c (rotated `daemon.log`, `servers.daemonLog`, view section) |
+| Remote failures other than connect shown as a summary-only toast | `src/shell/toasts.ts:20-22` | Fixed in 1c (`remote.test.ts`) |
+| Direct SSH terminals not rediscoverable after a UI reload | `crates/vc-host/src/remote.rs:145-171` | Fixed in 1c (`servers.terminal.list`; `remote.test.ts`) |
+| Helper install impossible from macOS and Windows desktops | `src-tauri/src/main.rs:123-137`, `scripts/dist.mjs:11-20` | Addressed in 1d, unverified: the desktop looks for the helper resource on every platform, `scripts/dist.mjs` bundles a supplied Linux x86_64 build (`scripts/dist.test.mjs`), `release.yml` builds it in a Linux job for all installers. The workflow and a macOS or Windows installer were not run. A build without the helper says so in the server view (`ServerView.test.tsx`) |
+| Password authentication has no test | `crates/vc-ssh/src/transport.rs:369-386` | Fixed in 1d (`vc-ssh/tests/openssh.rs`, `viscosityd/tests/remote.rs`) |
 | Attach from the real desktop shell is unverified | `e2e-desktop` | Open (no package; see Known limitations) |
 | ACP manifest hard-codes `resume: false`, `model_selection: false` | `crates/vc-agents/src/adapters/acp/mod.rs:217-223` | Open (2a) |
 | Native CLI model lists are hard-coded strings | `codex.rs:66`, `claude_code.rs:73` | Open (2a) |

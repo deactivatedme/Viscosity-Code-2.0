@@ -120,21 +120,26 @@ fn remote_configuration(app: &tauri::App) -> vc_host::RemoteConfiguration {
         .into(),
         ..Default::default()
     };
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let packaged = app
-            .path()
-            .resolve("helpers/viscosityd", tauri::path::BaseDirectory::Resource)
-            .ok();
-        let development = cfg!(debug_assertions).then(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/release/viscosityd")
-        });
-        if let Some(binary) = packaged
-            .into_iter()
-            .chain(development)
-            .find(|file| file.is_file())
-        {
-            configuration.binaries.insert("linux-x86_64".into(), binary);
-        }
+    // The helper runs on the server, so every desktop platform carries the Linux x86_64
+    // build when its installer was given one (`scripts/dist.mjs`).
+    let packaged = app
+        .path()
+        .resolve("helpers/viscosityd", tauri::path::BaseDirectory::Resource)
+        .ok();
+    // A development build on Linux x86_64 can use the daemon built beside it. On any other
+    // desktop that file is a program for the desktop's own platform, not for the server.
+    let development = cfg!(all(
+        debug_assertions,
+        target_os = "linux",
+        target_arch = "x86_64"
+    ))
+    .then(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/release/viscosityd"));
+    if let Some(binary) = packaged
+        .into_iter()
+        .chain(development)
+        .find(|file| file.is_file())
+    {
+        configuration.binaries.insert("linux-x86_64".into(), binary);
     }
     configuration
 }

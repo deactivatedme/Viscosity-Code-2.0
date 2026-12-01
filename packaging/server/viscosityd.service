@@ -1,0 +1,52 @@
+# systemd USER unit for the Viscosity Code remote service (the persistent viscosityd).
+#
+# Installed as ~/.config/systemd/user/viscosityd.service by the app's "Install Helper" and by
+# packaging/server/setup.sh. Both replace this file on every install; keep your own changes
+# in a drop-in, which they leave alone:  systemctl --user edit viscosityd.service
+#
+# ~/.viscosity-code/bin/viscosityd is a link to the installed viscosityd-<version>. The data
+# directory and the flags are the ones the app uses for a persistent daemon, so the app
+# finds this daemon through ~/.viscosity-code/daemon/daemon.json and attaches to it.
+# The daemon listens on 127.0.0.1 only and is reached through SSH. See docs/REMOTE_SETUP.md.
+[Unit]
+Description=Viscosity Code remote service (viscosityd)
+# A start that keeps failing (for example while another viscosityd holds the data directory)
+# is given up after five attempts in a minute instead of being repeated for ever.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# One line: installers append an --allow-origin for each further origin their UI is served from.
+ExecStart=%h/.viscosity-code/bin/viscosityd --port 0 --data-dir %h/.viscosity-code/daemon --allow-origin tauri://localhost --allow-origin http://tauri.localhost --allow-origin https://tauri.localhost
+Restart=on-failure
+RestartSec=5
+# Stopping asks the daemon to end its work (SIGTERM), then ends whatever it left running.
+KillMode=mixed
+TimeoutStopSec=10
+
+# The daemon, its agents and its terminals cannot gain privileges: sudo and other setuid
+# programs do not work in remote terminals. Remove this in a drop-in if you need them.
+NoNewPrivileges=yes
+
+# Ceilings for the daemon and everything it starts (agent CLIs, terminals, language servers,
+# builds), as shares of the server's memory. Defaults; change them in a drop-in to fit the
+# server. MemoryHigh slows the group down by reclaiming memory. At MemoryMax the kernel
+# kills one process of the group, the one it picks (usually the largest: a build, an agent
+# CLI, or the daemon itself). TasksMax counts processes and threads. They need the memory
+# and pids controllers in the user session, which Ubuntu delegates by default.
+MemoryHigh=70%
+MemoryMax=80%
+TasksMax=4096
+# Only the process the kernel killed for memory ends. systemd's default (stop) would end the
+# whole service with it: the daemon, every other agent turn and every terminal. When the
+# daemon itself is the one killed, the service has failed and Restart= starts it again.
+OOMPolicy=continue
+
+# Not set: PrivateTmp, ProtectHome, ProtectSystem and the other mount-namespace options.
+# Agents work in the user's own project directories and share /tmp with the user's other
+# sessions, and in a user unit these options depend on unprivileged user namespaces, which
+# not every server allows.
+
+[Install]
+WantedBy=default.target

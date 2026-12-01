@@ -46,8 +46,15 @@ rm -r -- "$scratch"
 ```
 
 For a separate loopback host, run `cargo build --release -p viscosityd`. The executable is
-`target/release/viscosityd` (add `.exe` on Windows). Linux x86-64 distribution builds also include
-it as a helper resource. The desktop app uploads it only after the user confirms **Install Helper**.
+`target/release/viscosityd` (add `.exe` on Windows). The desktop app uploads the Linux x86-64
+build to a server only after the user confirms **Install Helper**, so installers for every
+platform carry that build as a helper resource: `npm run dist` builds it on Linux x86-64, and
+elsewhere bundles the prebuilt file named by `VISCOSITY_HELPER_LINUX_X64`. It refuses a file
+that is not a Linux x86-64 program or whose SHA-256 differs from
+`VISCOSITY_HELPER_LINUX_X64_SHA256` when that is set. Without a helper the build still works
+and says in the server view that it cannot install one. The release workflow builds the helper
+in a Linux job and passes it to all three installer jobs; that workflow change has not been
+run. [Remote server setup](REMOTE_SETUP.md) covers the server side.
 
 The Linux SSH integration tests and browser suite require OpenSSH server and client tools
 (`openssh-server`, `openssh-client`) and an existing `/run/sshd` directory. Fixtures start their own

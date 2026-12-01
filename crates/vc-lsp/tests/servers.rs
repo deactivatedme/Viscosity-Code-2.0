@@ -227,7 +227,8 @@ async fn stopped_server_starts_again_for_a_document_that_is_still_open() {
         }
         let status = server.manager.status("test", &server.spec).unwrap();
         assert_eq!(status.pid, None);
-        assert_ne!(status.state, LspState::Ready);
+        // No process exists, and the state says so until a document needs the server again.
+        assert_eq!(status.state, LspState::Stopped);
     }
     stopped(&mut server, pid).await;
     let refused = server

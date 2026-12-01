@@ -282,7 +282,7 @@ pub(crate) async fn run(server: Server, mut inbox: mpsc::UnboundedReceiver<Comma
                     "Stopped on request. It starts again when an open document is edited or saved."
                         .into(),
                 );
-                server.state(LspState::Starting);
+                server.state(LspState::Stopped);
                 attempts = 0;
                 None
             }

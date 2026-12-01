@@ -617,23 +617,36 @@ const RUNTIMES: &[&str] = &["git", "node", "npm", "bun", "gh", "systemctl"];
 /// `vc_capture` runs a command for at most five seconds with its output in a temporary file.
 /// Nothing is read through a pipe, which would stay open for as long as any process the
 /// command left in the background (a login profile that starts a service), and the bound
-/// does not need `timeout` to be installed.
+/// does not need `timeout` to be installed. The command runs in its own process group where
+/// `setsid` exists, so a command that is cut off takes what it was running in the foreground
+/// with it. The temporary file is removed when the script ends for any reason, including the
+/// SSH channel closing under it (the next write then raises SIGPIPE).
 // shortcut: the nvm entry is the highest installed version, not nvm's default alias; resolve
 // the alias if a server needs an older default.
+// shortcut: without `setsid` only the command itself is killed at the bound, not its children;
+// start a process group another way if a server without util-linux or BusyBox matters.
 pub(crate) const USER_PATH: &str = r#"
+vc_out=
+vc_close() { if [ -n "$vc_out" ]; then rm -f -- "$vc_out"; fi; vc_out=; }
+trap vc_close EXIT
+trap 'vc_close; exit 1' HUP INT TERM PIPE
 vc_open() {
   vc_out=$(mktemp 2>/dev/null) || {
     vc_out=${TMPDIR:-/tmp}/.vc-probe.$$
     ( umask 077; set -C; : >"$vc_out" ) 2>/dev/null || vc_out=
   }
 }
-vc_close() { if [ -n "$vc_out" ]; then rm -f -- "$vc_out"; fi; vc_out=; }
 vc_capture() {
-  "$@" </dev/null >"${vc_out:-/dev/null}" 2>/dev/null &
-  vc_pid=$!
+  if command -v setsid >/dev/null 2>&1; then
+    setsid "$@" </dev/null >"${vc_out:-/dev/null}" 2>/dev/null &
+    vc_pid=$!; vc_group=-$vc_pid
+  else
+    "$@" </dev/null >"${vc_out:-/dev/null}" 2>/dev/null &
+    vc_pid=$!; vc_group=$vc_pid
+  fi
   ( trap 'kill "$vc_nap" 2>/dev/null; exit 0' TERM
     sleep 5 & vc_nap=$!
-    wait "$vc_nap"; kill -9 "$vc_pid" ) </dev/null >/dev/null 2>&1 &
+    wait "$vc_nap"; kill -s KILL -- "$vc_group" ) </dev/null >/dev/null 2>&1 &
   vc_watch=$!
   wait "$vc_pid" 2>/dev/null; vc_status=$?
   kill "$vc_watch" 2>/dev/null; wait "$vc_watch" 2>/dev/null

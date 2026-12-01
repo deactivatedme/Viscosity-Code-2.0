@@ -7,6 +7,7 @@ import { confirm, ModalFrame } from "../../design/primitives/Dialog";
 import { showError, showToast } from "../../shell/toasts";
 import { useAction } from "../../shell/useAction";
 import type { DaemonStatus } from "../../protocol/generated/DaemonStatus";
+import type { HelperInstalled } from "../../protocol/generated/HelperInstalled";
 import type { HelperMode } from "../../protocol/generated/HelperMode";
 import type { HelperStatus } from "../../protocol/generated/HelperStatus";
 import type { ServerFacts } from "../../protocol/generated/ServerFacts";
@@ -17,6 +18,7 @@ import type { SshAuth } from "../../protocol/generated/SshAuth";
 import type { TunnelStatus } from "../../protocol/generated/TunnelStatus";
 import { address, asDiagnostic, LOCAL_HOST, remoteStore } from "./RemoteUI";
 import type { RemoteNavigation, RemoteUI } from "./RemoteUI";
+import { ManualSetup } from "./ManualSetup";
 import {
   duration,
   LocalHost,
@@ -594,6 +596,21 @@ function ProfileView({ id, navigation, attach, close }: ServerViewProps) {
   );
 }
 
+/**
+ * What an install reported about how the remote service will be started from now on; empty
+ * in session mode. It says nothing about a service that is already running: that is the
+ * "Supervised by" line, read from the server.
+ */
+function supervision({ service, serviceNote }: HelperInstalled) {
+  if (service === "detached")
+    return `The remote service is not supervised by systemd: the next start runs it as a detached process. ${serviceNote ?? "The reason is unavailable."}`;
+  if (service === "systemd")
+    return serviceNote
+      ? `The systemd user unit viscosityd.service that was already installed on the server still starts the remote service; this install put it back as it was. ${serviceNote}`
+      : "The systemd user unit viscosityd.service is installed and enabled: it starts the remote service the next time it is started and at boot, and restarts it after a failure.";
+  return "";
+}
+
 function Connected({
   ui,
   profile,
@@ -620,6 +637,8 @@ function Connected({
 }) {
   const [status, setStatus] = useState<HelperStatus>();
   const [helperError, setHelperError] = useState("");
+  // What the last install on this connection reported about supervision.
+  const [supervised, setSupervised] = useState("");
   const [directory, setDirectory] = useState(profile.options.defaultDir ?? "");
   const persistent = profile.options.helperMode === "persistent";
   // undefined: not read yet; null: the server did not give an answer.
@@ -745,10 +764,14 @@ function Connected({
         ui.host.call("servers.helperInstall", { connectionId }),
       );
       setStatus(result.status);
+      const service = supervision(result);
+      setSupervised(service);
       showToast(
-        result.hashVerified
-          ? "Helper installed. SHA-256 and size verified."
-          : "Helper installed. Size verified. SHA-256 unavailable.",
+        `${
+          result.hashVerified
+            ? "Helper installed. SHA-256 and size verified."
+            : "Helper installed. Size verified. SHA-256 unavailable."
+        } ${service}`.trim(),
       );
     },
     !status?.binarySize,
@@ -761,7 +784,7 @@ function Connected({
       if (
         (await confirm({
           title: "Uninstall Helper?",
-          body: "Stop the helper and remove ~/.viscosity-code/bin and ~/.viscosity-code/daemon, including remote helper settings and recovery data.",
+          body: "Stop the helper and remove ~/.viscosity-code/bin and ~/.viscosity-code/daemon, including remote helper settings and recovery data, and the systemd user unit viscosityd.service when one is installed.",
           cancelId: "cancel",
           actions: [
             { id: "remove", label: "Uninstall Helper", variant: "primary" },
@@ -777,6 +800,8 @@ function Connected({
           confirm: true,
         }),
       );
+      // The unit an install reported went with the rest.
+      setSupervised("");
       setStatus(await get());
       setDaemon(await ui.host.call("servers.daemonStatus", { connectionId }));
       showToast(
@@ -786,6 +811,13 @@ function Connected({
       );
     },
     !status?.installed,
+  );
+  const [manual, setManual] = useState(false);
+  const showManual = useAction(
+    `remote.manualSetup:${profile.id}`,
+    "Show Manual Server Setup",
+    "Remote",
+    () => setManual(true),
   );
   const open = useAction(
     `remote.attach:${profile.id}`,
@@ -876,7 +908,27 @@ function Connected({
             profile back to persistent.
           </p>
         )}
+        {daemon?.running && daemon.serviceNote && (
+          <p role="alert">
+            This remote service, its agent turns and its terminals will not keep
+            running after you disconnect. {daemon.serviceNote}
+          </p>
+        )}
+        {supervised && <p>{supervised}</p>}
         <small>{helperModes[persistent ? "persistent" : "session"]}</small>
+        {status && !status.binarySize && (
+          // The reason the button below is disabled, and what to do instead.
+          <p role="note">
+            This build of Viscosity Code bundles no helper for this server (
+            {[facts?.os, facts?.arch].filter(Boolean).join(" ") ||
+              "platform unavailable"}
+            ), so it cannot install one. Install viscosityd on the server by
+            hand: Show Manual Server Setup opens the instructions and the files
+            they use. Open Remote Workspace works from here once {status.path}{" "}
+            exists on the server.
+          </p>
+        )}
+        {manual && <ManualSetup close={() => setManual(false)} />}
         <div className={styles.inline}>
           <Button onClick={install} disabled={!status?.binarySize}>
             Install Helper…
@@ -884,6 +936,7 @@ function Connected({
           <Button onClick={uninstall} disabled={!status?.installed}>
             Uninstall Helper…
           </Button>
+          <Button onClick={showManual}>Show Manual Server Setup</Button>
           {(persistent || daemon?.running) && (
             <Button onClick={stopDaemon} disabled={!daemon?.running}>
               Stop Remote Service…

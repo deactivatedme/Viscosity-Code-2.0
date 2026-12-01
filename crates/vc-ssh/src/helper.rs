@@ -18,6 +18,37 @@ use vc_protocol::{
 
 /// The `systemd --user` unit that owns the persistent daemon when a server has one installed.
 const UNIT: &str = "viscosityd.service";
+/// The unit as shipped, written to the server by `install` and by `packaging/server/setup.sh`.
+const UNIT_FILE: &str = include_str!("../../../packaging/server/viscosityd.service");
+
+/// The unit file with an `--allow-origin` for each of `origins` its `ExecStart` lacks, or why
+/// one of them cannot be written there.
+fn unit_file(origins: &[String]) -> std::result::Result<String, String> {
+    let mut unit = String::with_capacity(UNIT_FILE.len());
+    for line in UNIT_FILE.lines() {
+        unit.push_str(line);
+        if line.starts_with("ExecStart=") {
+            for origin in origins {
+                // Nothing systemd would expand, split or unquote.
+                if origin.is_empty()
+                    || !origin
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b":/.-_[]".contains(&c))
+                {
+                    return Err(format!(
+                        "The allowed origin {origin:?} cannot be written in a unit file."
+                    ));
+                }
+                if !line.split_whitespace().any(|word| word == origin) {
+                    unit.push_str(" --allow-origin ");
+                    unit.push_str(origin);
+                }
+            }
+        }
+        unit.push('\n');
+    }
+    Ok(unit)
+}
 
 #[derive(Default)]
 pub struct Configuration {
@@ -32,6 +63,10 @@ struct Paths {
     version: String,
     data: String,
     home: String,
+    /// `bin/viscosityd`, a link to the installed version: what the unit starts.
+    link: String,
+    /// Where a user unit is installed.
+    units: String,
 }
 
 impl Paths {
@@ -55,6 +90,8 @@ impl Paths {
         let root = format!("{}/.viscosity-code", home.trim_end_matches('/'));
         let bin = format!("{root}/bin");
         Ok(Self {
+            link: format!("{bin}/viscosityd"),
+            units: format!("{}/.config/systemd/user", home.trim_end_matches('/')),
             executable: format!("{bin}/viscosityd-{version}"),
             version: format!("{bin}/version"),
             data: format!("{root}/daemon"),
@@ -282,6 +319,9 @@ pub async fn install(
             let _ = sftp.remove_file(stamp_tmp.as_str()).await;
         }
         stamp?;
+        // What the user unit starts, whoever installed that unit.
+        let target = format!("viscosityd-{version}");
+        command(transport, &["ln", "-sfn", "--", &target, &paths.link]).await?;
         Ok(hash_verified)
     }
     .await;
@@ -289,10 +329,139 @@ pub async fn install(
         let _ = sftp.remove_file(temporary.as_str()).await;
     }
     let hash_verified = outcome?;
+    // Only a persistent daemon outlives the connection, so only it has a unit.
+    let (service, service_note) = if running.is_none() {
+        match supervise(transport, &sftp, &paths, config).await? {
+            Ok(()) => (Some(DaemonManager::Systemd), None),
+            Err(reason) => {
+                // A unit installed earlier (by hand, or before lingering was turned off) is
+                // as it was. Attach starts the daemon through it only while it is usable.
+                let manager = if unit_usable(transport).await? {
+                    DaemonManager::Systemd
+                } else {
+                    DaemonManager::Detached
+                };
+                (Some(manager), Some(reason))
+            }
+        }
+    } else {
+        (None, None)
+    };
     Ok(HelperInstalled {
         status: status(transport, config, version, facts, running).await?,
         hash_verified,
+        service,
+        service_note,
     })
+}
+
+/// Asks the server whether a user unit would keep the daemon running. Prints `ok`, or a
+/// keyword and what was found.
+const SUPERVISION: &str = r#"
+command -v systemctl >/dev/null 2>&1 || { echo no_systemctl; exit 0; }
+if ! found=$(systemctl --user show-environment 2>&1); then
+  printf 'no_session %s\n' "$(printf '%s\n' "$found" | head -n 1)"; exit 0
+fi
+user=$(id -un)
+linger=$(loginctl show-user "$user" --property=Linger --value 2>/dev/null) || linger=
+[ "$linger" = yes ] || { printf 'no_linger %s\n' "$user"; exit 0; }
+echo ok
+"#;
+
+/// Whether a user unit would keep the daemon running after the account's last session on
+/// the server ends: `Ok`, or why not.
+async fn supervision(transport: &Transport) -> Result<std::result::Result<(), String>> {
+    let answer = command(transport, &["sh", "-c", SUPERVISION]).await?;
+    let answer = String::from_utf8_lossy(&answer);
+    let (found, rest) = answer.trim().split_once(' ').unwrap_or((answer.trim(), ""));
+    Ok(Err(match found {
+        "ok" => return Ok(Ok(())),
+        "no_systemctl" => "systemctl was not found on the server.".into(),
+        "no_session" => format!(
+            "`systemctl --user` cannot reach a systemd user session for this login ({rest})."
+        ),
+        "no_linger" => format!(
+            "Lingering is not enabled for {rest}, so systemd stops a user unit, and everything it runs, when the last session of {rest} on the server ends. Run `loginctl enable-linger {rest}` on the server (with sudo if it asks for authentication)."
+        ),
+        _ => format!("The server did not say whether a user unit can run ({answer})."),
+    }))
+}
+
+/// Whether attach starts the daemon through the user unit: one is installed, and systemd
+/// would keep what it starts running after this connection ends.
+async fn unit_usable(transport: &Transport) -> Result<bool> {
+    Ok(exec(transport, &["systemctl", "--user", "cat", UNIT])
+        .await?
+        .exit_code
+        == Some(0)
+        && supervision(transport).await?.is_ok())
+}
+
+/// Installs and enables the user unit for the persistent daemon, replacing one that is
+/// there. The inner error is why this call installed none; the unit path is then as it was
+/// before the call: a unit that was already there is put back, and none of this call's is
+/// left behind for attach to start.
+async fn supervise(
+    transport: &Transport,
+    sftp: &SftpSession,
+    paths: &Paths,
+    config: &Configuration,
+) -> Result<std::result::Result<(), String>> {
+    let unit = match unit_file(&config.origins) {
+        Ok(unit) => unit,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    if let Err(reason) = supervision(transport).await? {
+        return Ok(Err(format!(
+            "{reason} Install the helper again once that is changed."
+        )));
+    }
+    command(transport, &["mkdir", "-p", "--", &paths.units]).await?;
+    let path = format!("{}/{UNIT}", paths.units);
+    let temporary = format!("{path}.{}.tmp", uuid::Uuid::new_v4());
+    // systemd reads only names that end in a unit type, so neither file is taken for a unit.
+    let backup = format!("{path}.{}.bak", uuid::Uuid::new_v4());
+    let previous = metadata(sftp, &path).await?.is_some();
+    if previous {
+        command(transport, &["cp", "-pP", "--", &path, &backup]).await?;
+    }
+    let written = async {
+        sftp.write(temporary.as_str(), unit.as_bytes())
+            .await
+            .map_err(operation)?;
+        rename(sftp, &temporary, &path).await
+    }
+    .await;
+    if written.is_err() {
+        let _ = sftp.remove_file(temporary.as_str()).await;
+        if previous {
+            let _ = sftp.remove_file(backup.as_str()).await;
+        }
+    }
+    written?;
+    for action in ["daemon-reload", "enable"] {
+        let mut argv = vec!["systemctl", "--user", action];
+        if action == "enable" {
+            argv.push(UNIT);
+        }
+        let done = exec(transport, &argv).await?;
+        if done.exit_code != Some(0) {
+            if previous {
+                rename(sftp, &backup, &path).await?;
+            } else {
+                sftp.remove_file(path.as_str()).await.map_err(operation)?;
+            }
+            let _ = exec(transport, &["systemctl", "--user", "daemon-reload"]).await;
+            return Ok(Err(format!(
+                "`systemctl --user {action}` failed: {}",
+                String::from_utf8_lossy(&done.stderr).trim()
+            )));
+        }
+    }
+    if previous {
+        sftp.remove_file(backup.as_str()).await.map_err(operation)?;
+    }
+    Ok(Ok(()))
 }
 
 async fn rename(sftp: &SftpSession, source: &str, destination: &str) -> Result<()> {
@@ -318,9 +487,15 @@ enum Found {
     /// The recorded port answered `host.hello` with the recorded instance id.
     Running(Daemon),
     Stopped,
-    /// The recorded port is open and a process has the recorded pid, but nothing answered as
-    /// the recorded daemon: it may be busy, or both numbers may belong to something else now.
-    Unknown(u32),
+    /// A process has the recorded pid, but nothing shows it to be the recorded daemon (the
+    /// second value says what was tried): it may be busy, or the numbers may belong to
+    /// something else now.
+    Unknown(u32, &'static str),
+    /// sshd forbids the forwarded connection that would ask the recorded port, so the daemon
+    /// was identified on the server instead (see `witnessed`). It can be reported and
+    /// stopped, not attached to: `token` is empty and `hello` holds only the recorded
+    /// instance id.
+    Unreachable(Daemon),
     /// A daemon answered on the recorded port, but not as the one recorded: it rejected the
     /// token stored beside the record, or it is a different instance.
     Mismatched(String),
@@ -357,8 +532,13 @@ async fn discover(transport: &Transport, sftp: &SftpSession, paths: &Paths) -> R
     ) else {
         return Ok(Found::Stopped);
     };
-    let Some(channel) = transport.loopback(port).await? else {
-        return Ok(Found::Stopped);
+    let channel = match transport.loopback(port).await {
+        Ok(Some(channel)) => channel,
+        Ok(None) => return Ok(Found::Stopped),
+        Err(error) if error.0.kind == "forwarding_prohibited" => {
+            return witnessed(transport, sftp, paths, port, pid, instance_id).await;
+        }
+        Err(error) => return Err(error),
     };
     let token = small_file(sftp, &format!("{}/daemon.token", paths.data))
         .await?
@@ -405,10 +585,71 @@ async fn discover(transport: &Transport, sftp: &SftpSession, paths: &Paths) -> R
     )
     .await?;
     Ok(if exists.exit_code == Some(0) {
-        Found::Unknown(pid)
+        Found::Unknown(
+            pid,
+            "its port is open, but it did not answer host.hello as the recorded daemon",
+        )
     } else {
         Found::Stopped
     })
+}
+
+/// Whether the process with the recorded pid holds the lock on `daemon.lock`, read from the
+/// kernel's lock table. Shell builtins, `ls` and `/proc` only, like the `kill -0` above.
+const WITNESS: &str = r#"
+kill -0 "$1" 2>/dev/null || { printf gone; exit 0; }
+inode=$(ls -i -- "$2" 2>/dev/null | { read -r number _; printf '%s' "$number"; })
+if [ -n "$inode" ] && [ -r /proc/locks ]; then
+  while read -r _ kind _ _ pid file _; do
+    if [ "$kind" = FLOCK ] && [ "$pid" = "$1" ] && [ "${file##*:}" = "$inode" ]; then
+      printf holder; exit 0
+    fi
+  done </proc/locks
+fi
+printf other
+"#;
+
+/// Identifies the recorded daemon without its port, for a server whose sshd forbids
+/// forwarding. It is the daemon when the process with the recorded pid holds the lock on the
+/// data directory and `daemon.lock`, which only that holder writes, names the same pid as a
+/// persistent daemon. No such process means the record is stale. Anything else is unknown
+/// and is left alone.
+async fn witnessed(
+    transport: &Transport,
+    sftp: &SftpSession,
+    paths: &Paths,
+    port: u16,
+    pid: u32,
+    instance_id: &str,
+) -> Result<Found> {
+    let lock = format!("{}/daemon.lock", paths.data);
+    let process = command(
+        transport,
+        &["sh", "-c", WITNESS, "witness", &pid.to_string(), &lock],
+    )
+    .await?;
+    if process == b"gone" {
+        return Ok(Found::Stopped);
+    }
+    let holder = small_file(sftp, &lock)
+        .await?
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .unwrap_or_default();
+    Ok(
+        if process == b"holder" && holder["pid"] == pid && holder["session"] == false {
+            Found::Unreachable(Daemon {
+                port,
+                pid,
+                token: Secret::new(String::new()),
+                hello: serde_json::json!({ "instanceId": instance_id }),
+            })
+        } else {
+            Found::Unknown(
+                pid,
+                "the server forbids the forwarded connection that would ask it, and it does not hold the lock on the data directory",
+            )
+        },
+    )
 }
 
 /// The running daemon, `None` when there is none, or an error when that cannot be told.
@@ -422,12 +663,12 @@ async fn find_daemon(transport: &Transport, version: &str) -> Result<(Paths, Opt
 
 fn known(found: Found) -> Result<Option<Daemon>> {
     match found {
-        Found::Running(daemon) => Ok(Some(daemon)),
+        Found::Running(daemon) | Found::Unreachable(daemon) => Ok(Some(daemon)),
         Found::Stopped => Ok(None),
-        Found::Unknown(pid) => Err(failure(
+        Found::Unknown(pid, tried) => Err(failure(
             "helper_unresponsive",
             format!(
-                "A process with the recorded daemon PID {pid} exists and its port is open, but it did not answer host.hello as the recorded daemon. It was left untouched."
+                "A process with the recorded daemon PID {pid} exists, but {tried}. It was left untouched."
             ),
         )),
         Found::Mismatched(detail) => Err(failure("pairing_invalid", detail)),
@@ -443,6 +684,7 @@ fn stopped() -> DaemonStatus {
         managed_by: None,
         host_version: None,
         forced: false,
+        service_note: None,
     }
 }
 
@@ -463,6 +705,13 @@ async fn describe(transport: &Transport, daemon: &Daemon) -> Result<DaemonStatus
     let managed = unit.exit_code == Some(0)
         && String::from_utf8_lossy(&unit.stdout).trim() == daemon.pid.to_string();
     let text = |field: &str| daemon.hello[field].as_str().map(str::to_owned);
+    // A unit already running the daemon (started at login, or by setup.sh) is not replaced;
+    // that systemd will stop it at logout is said instead.
+    let service_note = if managed {
+        supervision(transport).await?.err()
+    } else {
+        None
+    };
     Ok(DaemonStatus {
         running: true,
         pid: Some(daemon.pid),
@@ -475,6 +724,7 @@ async fn describe(transport: &Transport, daemon: &Daemon) -> Result<DaemonStatus
         }),
         host_version: text("hostVersion"),
         forced: false,
+        service_note,
     })
 }
 
@@ -523,7 +773,8 @@ pub async fn stop_daemon(transport: &Transport, version: &str) -> Result<DaemonS
     loop {
         if exec(transport, &present).await?.exit_code != Some(0)
             // A killed process stays visible until its parent collects it; its port does not.
-            || (forced && transport.loopback(daemon.port).await?.is_none())
+            // Where the port cannot be asked, the wait runs out instead.
+            || (forced && matches!(transport.loopback(daemon.port).await, Ok(None)))
         {
             return Ok(DaemonStatus {
                 forced,
@@ -552,6 +803,15 @@ pub async fn uninstall(transport: &Transport, version: &str) -> Result<HelperRem
     let sftp = sftp(transport).await?;
     paths.check_dirs(&sftp).await?;
     let mut removed = Vec::new();
+    // An enabled unit would otherwise be started at the next boot without its program.
+    let unit = format!("{}/{UNIT}", paths.units);
+    if metadata(&sftp, &unit).await?.is_some() {
+        // Without a user session there is nothing to disable; the file is removed all the same.
+        let _ = exec(transport, &["systemctl", "--user", "disable", UNIT]).await?;
+        sftp.remove_file(unit.as_str()).await.map_err(operation)?;
+        let _ = exec(transport, &["systemctl", "--user", "daemon-reload"]).await?;
+        removed.push(unit);
+    }
     for path in [&paths.bin, &paths.data] {
         if metadata(&sftp, path).await?.is_some() {
             command(transport, &["rm", "-rf", "--", path]).await?;
@@ -634,11 +894,19 @@ async fn attach_persistent(
 ) -> Result<(Arc<Tunnel>, String, Secret, HelloResult)> {
     let sftp = sftp(&transport).await?;
     let mut found = discover(&transport, &sftp, paths).await?;
-    let fresh = matches!(found, Found::Stopped);
+    // Only a detached start is known to run the executable installed for this version: a
+    // unit starts whatever `bin/viscosityd` links to.
+    let mut fresh = matches!(found, Found::Stopped);
+    let mut by_unit = false;
     // A service that answers as someone else holds the data directory: starting another fails.
-    if !matches!(found, Found::Running(_) | Found::Mismatched(_)) {
-        let unit = exec(&transport, &["systemctl", "--user", "cat", UNIT]).await?;
-        if unit.exit_code == Some(0) {
+    if !matches!(
+        found,
+        Found::Running(_) | Found::Mismatched(_) | Found::Unreachable(_)
+    ) {
+        // A unit without lingering would be stopped, with the turns and terminals it runs,
+        // when this account's last session ends: the detached start is used instead.
+        if unit_usable(&transport).await? {
+            (fresh, by_unit) = (false, true);
             // The unit runs with systemd's environment: the daemon adopts the recorded PATH.
             let record = record_path_script();
             command(
@@ -683,18 +951,50 @@ async fn attach_persistent(
     let daemon = match found {
         Found::Running(daemon) => daemon,
         Found::Mismatched(detail) => return Err(failure("pairing_invalid", detail)),
+        Found::Unreachable(daemon) => {
+            return Err(failure(
+                "forwarding_prohibited",
+                format!(
+                    "The remote service is running (PID {}), but sshd refuses the forwarded connection to its port {} on the server's loopback interface.",
+                    daemon.pid, daemon.port
+                ),
+            ));
+        }
         other => {
-            let log = small_file(&sftp, &format!("{}/daemon.start.log", paths.data)).await?;
+            // Only a detached start writes the start log; systemd knows why a unit failed.
+            let cause = if by_unit {
+                let status = exec(
+                    &transport,
+                    &[
+                        "systemctl",
+                        "--user",
+                        "status",
+                        "--no-pager",
+                        "--full",
+                        UNIT,
+                    ],
+                )
+                .await?;
+                format!(
+                    "{}\nSee `journalctl --user -u {UNIT}` on the server.",
+                    String::from_utf8_lossy(&status.stdout).trim()
+                )
+            } else {
+                let log = small_file(&sftp, &format!("{}/daemon.start.log", paths.data)).await?;
+                String::from_utf8_lossy(&log.unwrap_or_default())
+                    .trim()
+                    .to_owned()
+            };
             return Err(failure(
                 "helper_not_running",
                 format!(
                     "{} {}",
                     match other {
-                        Found::Unknown(pid) =>
+                        Found::Unknown(pid, _) =>
                             format!("The recorded daemon (PID {pid}) did not answer host.hello."),
                         _ => "The daemon did not record a listening port.".into(),
                     },
-                    String::from_utf8_lossy(&log.unwrap_or_default()).trim()
+                    cause
                 ),
             ));
         }
@@ -702,13 +1002,20 @@ async fn attach_persistent(
     // The daemon this call started runs the executable installed for this version.
     let running = daemon.hello["hostVersion"].as_str().unwrap_or("unknown");
     if !fresh && running != version {
-        return Err(failure(
+        let mut outdated = failure(
             "helper_outdated",
             format!(
                 "The running daemon is version {running} (protocol {}); this client is version {version} (protocol {PROTOCOL_VERSION}).",
                 daemon.hello["protocolVersion"]
             ),
-        ));
+        );
+        if by_unit {
+            // Stopping and attaching again would start the same version again.
+            outdated.0.suggestion = format!(
+                "{UNIT} starts the version that ~/.viscosity-code/bin/viscosityd links to. Install the helper again from this version of Viscosity Code, stop the remote service, then open the remote workspace again. Stopping ends the work it is running."
+            );
+        }
+        return Err(outdated);
     }
     let hello = compatible(daemon.hello)?;
     let forward = internal(transport, connection_id.into(), daemon.port).await?;
@@ -1025,4 +1332,55 @@ pub async fn daemon_log(transport: &Transport, version: &str) -> Result<DaemonLo
         text.drain(..=line);
     }
     Ok(DaemonLog { path, text })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_starts_the_daemon_the_way_attach_looks_for_it() {
+        let start = UNIT_FILE
+            .lines()
+            .filter(|line| line.starts_with("ExecStart="))
+            .collect::<Vec<_>>();
+        // One line, so further origins can be appended to it.
+        assert_eq!(start.len(), 1);
+        assert!(
+            start[0].starts_with(
+                "ExecStart=%h/.viscosity-code/bin/viscosityd --port 0 --data-dir %h/.viscosity-code/daemon "
+            ),
+            "{}",
+            start[0]
+        );
+        assert!(!start[0].ends_with('\\') && !start[0].contains("--token-stdin"));
+        assert!(UNIT_FILE.contains("\nRestart=on-failure\n"));
+        assert!(UNIT_FILE.contains("\nNoNewPrivileges=yes\n"));
+        assert!(UNIT_FILE.contains("\nWantedBy=default.target\n"));
+
+        // The desktop's origins are in the shipped line; others are appended once.
+        assert_eq!(unit_file(&["tauri://localhost".into()]).unwrap(), UNIT_FILE);
+        let more = unit_file(&[
+            "http://localhost:1420".into(),
+            "https://tauri.localhost".into(),
+            "http://[::1]:5173".into(),
+        ])
+        .unwrap();
+        assert!(more.contains(&format!(
+            "{} --allow-origin http://localhost:1420 --allow-origin http://[::1]:5173\n",
+            start[0]
+        )));
+        assert_eq!(more.matches("https://tauri.localhost").count(), 1);
+        // Nothing systemd would expand or split is written.
+        for origin in [
+            "http://a b",
+            "http://%h",
+            "$HOME",
+            "",
+            "http://x\ny",
+            "a\"b",
+        ] {
+            assert!(unit_file(&[origin.into()]).is_err(), "{origin:?}");
+        }
+    }
 }

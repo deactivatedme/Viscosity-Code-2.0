@@ -21,6 +21,9 @@ pub struct Fixture {
     /// fixture's own settings.
     #[allow(dead_code)]
     pub sshd_options: String,
+    /// A shadow file the next `start` gives sshd in place of the machine's (see
+    /// `password_login`).
+    shadow: Option<PathBuf>,
     server: Option<Child>,
 }
 
@@ -48,7 +51,15 @@ impl Background {
             .unwrap_or_default()
             .lines()
             .filter_map(|pid| pid.trim().parse().ok())
-            .filter(|pid| Path::new(&format!("/proc/{pid}")).exists())
+            // A killed job stays listed as a zombie until its new parent collects it.
+            .filter(|pid| {
+                fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                    !stat
+                        .rsplit(')')
+                        .next()
+                        .is_some_and(|state| state.trim_start().starts_with('Z'))
+                })
+            })
             .collect()
     }
 }
@@ -86,6 +97,8 @@ impl Fixture {
         let data = root.join("data");
         fs::create_dir_all(home.join(".ssh"))?;
         fs::create_dir(&data)?;
+        // What remote commands create as temporary files stays inside the fixture.
+        fs::create_dir(root.join("tmp"))?;
         let key_path = root.join("client");
         let encrypted = root.join("encrypted");
         key(&root.join("host"), "")?;
@@ -109,6 +122,7 @@ impl Fixture {
             port,
             username,
             sshd_options: String::new(),
+            shadow: None,
             server: None,
         };
         fixture.start(false).await?;
@@ -134,6 +148,49 @@ impl Fixture {
             created_at: String::new(),
             updated_at: String::new(),
         }
+    }
+    /// Makes the next `start` accept `password` for the fixture user, next to its keys.
+    /// sshd checks passwords against `/etc/shadow`, so the fixture's sshd is started in a
+    /// private mount namespace where that file is one written here; the machine's accounts
+    /// are not touched. Returns `false` where that cannot be done (it needs root, `unshare`
+    /// and `openssl`).
+    #[allow(dead_code)]
+    pub fn password_login(&mut self, password: &str) -> Result<bool> {
+        use std::io::Write;
+        let namespace = Command::new("unshare")
+            .args(["--mount", "--propagation", "private", "true"])
+            .stderr(Stdio::null())
+            .status();
+        if self.username != "root" || !namespace.is_ok_and(|status| status.success()) {
+            return Ok(false);
+        }
+        let Ok(mut hasher) = Command::new("openssl")
+            .args(["passwd", "-6", "-stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+        else {
+            return Ok(false);
+        };
+        hasher
+            .stdin
+            .take()
+            .context("openssl stdin")?
+            .write_all(format!("{password}\n").as_bytes())?;
+        let hash = hasher.wait_with_output()?;
+        ensure!(hash.status.success(), "openssl passwd failed");
+        let shadow = self.dir.path().join("shadow");
+        fs::write(
+            &shadow,
+            format!(
+                "{}:{}:19000:0:99999:7:::\n",
+                self.username,
+                String::from_utf8(hash.stdout)?.trim()
+            ),
+        )?;
+        self.shadow = Some(shadow);
+        self.sshd_options = "PasswordAuthentication yes\nPermitRootLogin yes\n".into();
+        Ok(true)
     }
     /// The sshd processes serving accepted connections. Some create their own session, so
     /// the listener's process group does not cover them.
@@ -194,7 +251,7 @@ impl Fixture {
         fs::write(
             &config,
             format!(
-                "{}Port {}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nAllowUsers {}\nPidFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPermitUserRC no\nPermitUserEnvironment no\nAllowTcpForwarding local\nAllowAgentForwarding no\nX11Forwarding no\nSetEnv HOME={} PATH={}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nSubsystem sftp internal-sftp\n",
+                "{}Port {}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nAllowUsers {}\nPidFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPermitUserRC no\nPermitUserEnvironment no\nAllowTcpForwarding local\nAllowAgentForwarding no\nX11Forwarding no\nSetEnv HOME={} TMPDIR={} PATH={}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nSubsystem sftp internal-sftp\n",
                 self.sshd_options,
                 self.port,
                 path.join(if rotate { "host-next" } else { "host" })
@@ -203,6 +260,7 @@ impl Fixture {
                 self.username,
                 path.join("pid").display(),
                 self.home.display(),
+                path.join("tmp").display(),
                 // Leads the remote PATH so a test can place a stand-in tool there.
                 path.join("bin").display()
             ),
@@ -211,7 +269,20 @@ impl Fixture {
             .into_iter()
             .find(|name| Path::new(name).is_file())
             .context("Install OpenSSH server for the isolated integration fixture")?;
-        let mut child = Command::new(sshd)
+        let mut command = match &self.shadow {
+            None => Command::new(sshd),
+            Some(shadow) => {
+                let mut command = Command::new("unshare");
+                command
+                    .args(["--mount", "--propagation", "private", "sh", "-c"])
+                    .arg(r#"mount --bind "$1" /etc/shadow && shift && exec "$@""#)
+                    .arg("sh")
+                    .arg(shadow)
+                    .arg(sshd);
+                command
+            }
+        };
+        let mut child = command
             .args(["-D", "-e", "-f"])
             .arg(&config)
             .env("HOME", &self.home)

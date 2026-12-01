@@ -39,30 +39,24 @@ struct Args {
 /// A daemon started by a service manager has that manager's environment, not the PATH the
 /// user's shell would give it. Before it starts such a unit, the desktop's helper records the
 /// PATH it searched for tools in `<data_dir>/daemon.path`. Directories recorded there that
-/// this process's PATH lacks are appended by starting this program again in place (same
-/// PID): a running process cannot safely change its own environment.
+/// this process's PATH lacks are appended, and empty entries it has are dropped, by starting
+/// this program again in place (same PID): a running process cannot safely change its own
+/// environment.
 #[cfg(unix)]
 fn adopt_recorded_path(data_dir: &Path) {
     use std::os::unix::process::CommandExt;
     let file = data_dir.join("daemon.path");
     let small = std::fs::symlink_metadata(&file)
         .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= 64 * 1024);
-    let Some(recorded) = small.then(|| std::fs::read_to_string(&file).ok()).flatten() else {
+    // No record: nothing to add, and an empty entry is still dropped.
+    let recorded = small
+        .then(|| std::fs::read_to_string(&file).ok())
+        .flatten()
+        .unwrap_or_default();
+    let Some(path) = merged_path(std::env::var_os("PATH"), &recorded) else {
         return;
     };
-    let mut search =
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect::<Vec<_>>();
-    let known = search.len();
-    for directory in std::env::split_paths(recorded.trim()) {
-        if directory.is_absolute() && !search.contains(&directory) {
-            search.push(directory);
-        }
-    }
-    // Also the case after the restart below: nothing is missing any more.
-    if search.len() == known {
-        return;
-    }
-    let (Ok(path), Ok(program)) = (std::env::join_paths(search), std::env::current_exe()) else {
+    let Ok(program) = std::env::current_exe() else {
         return;
     };
     // `exec` returns only when the program could not be started again.
@@ -71,6 +65,36 @@ fn adopt_recorded_path(data_dir: &Path) {
         .env("PATH", path)
         .exec();
     eprintln!("Could not restart with the PATH recorded in daemon.path: {error}");
+}
+
+/// `current` without its empty entries and with the absolute directories of `recorded` it
+/// lacks appended, or `None` when that changes nothing (also the case after the restart
+/// above). An empty entry means the current directory to whoever searches the PATH, so none
+/// is ever kept or produced.
+#[cfg(unix)]
+fn merged_path(current: Option<std::ffi::OsString>, recorded: &str) -> Option<std::ffi::OsString> {
+    let original = current
+        .as_deref()
+        .map(|path| std::env::split_paths(path).collect::<Vec<_>>());
+    let mut search = original
+        .iter()
+        .flatten()
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .cloned()
+        .collect::<Vec<_>>();
+    for directory in std::env::split_paths(recorded.trim()) {
+        if directory.is_absolute() && !search.contains(&directory) {
+            search.push(directory);
+        }
+    }
+    if original.as_ref().unwrap_or(&Vec::new()) == &search {
+        return None;
+    }
+    if search.is_empty() {
+        // The PATH was nothing but empty entries: what is searched when there is no PATH.
+        search = vec!["/usr/bin".into(), "/bin".into()];
+    }
+    std::env::join_paths(search).ok()
 }
 
 #[tokio::main]
@@ -401,5 +425,49 @@ fn shutdown_signal(detached: bool) -> Result<impl Future<Output = std::io::Resul
     {
         let _ = detached;
         Ok(tokio::signal::ctrl_c())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::merged_path;
+
+    #[test]
+    fn recorded_path_never_adds_an_empty_entry() {
+        let merged = |current: Option<&str>, recorded| {
+            merged_path(current.map(Into::into), recorded)
+                .map(|path| path.to_string_lossy().into_owned())
+        };
+        // Started with no PATH, or an empty one: only the recorded directories.
+        assert_eq!(merged(None, "/a:/b\n").as_deref(), Some("/a:/b"));
+        assert_eq!(merged(Some(""), "/a:/b").as_deref(), Some("/a:/b"));
+        // Empty and relative recorded entries are not adopted.
+        assert_eq!(
+            merged(Some("/usr/bin"), ":/a::bin:/usr/bin:").as_deref(),
+            Some("/usr/bin:/a")
+        );
+        // An empty entry the daemon was started with does not survive the restart.
+        assert_eq!(
+            merged(Some(":/usr/bin:"), "/a").as_deref(),
+            Some("/usr/bin:/a")
+        );
+        // Also when nothing is missing, or nothing is recorded.
+        assert_eq!(
+            merged(Some(":/usr/bin"), "/usr/bin").as_deref(),
+            Some("/usr/bin")
+        );
+        assert_eq!(
+            merged(Some("/usr/bin::/a"), "").as_deref(),
+            Some("/usr/bin:/a")
+        );
+        // Nothing but empty entries: the system directories, and then no further restart.
+        for empty in ["", ":"] {
+            assert_eq!(merged(Some(empty), "").as_deref(), Some("/usr/bin:/bin"));
+        }
+        assert_eq!(merged(Some("/usr/bin:/bin"), ""), None);
+        // Nothing missing: no restart.
+        assert_eq!(merged(Some("/usr/bin:/a"), "/a:/usr/bin"), None);
+        assert_eq!(merged(Some("/usr/bin"), ""), None);
+        assert_eq!(merged(None, ""), None);
     }
 }

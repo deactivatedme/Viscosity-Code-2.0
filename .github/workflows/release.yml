@@ -12,8 +12,35 @@ permissions:
   contents: read
 
 jobs:
+  # The remote helper runs on the server, so it is built once for Linux x86_64 and bundled
+  # into the installers of every desktop platform. Built on the oldest supported Ubuntu so
+  # it runs there and on newer releases.
+  helper:
+    name: Remote helper (Linux x86_64)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Build viscosityd
+        run: node scripts/ci-run.mjs "Remote helper build" -- cargo build --release --locked -p viscosityd
+      - name: Collect the helper, its hash and the manual server setup files
+        run: |
+          mkdir helper
+          cp target/release/viscosityd packaging/server/setup.sh packaging/server/viscosityd.service helper/
+          (cd helper && sha256sum viscosityd > viscosityd.sha256 && ./viscosityd --version)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: viscosityd-linux-x64
+          path: helper/
+          if-no-files-found: error
+
   installers:
     name: Installers on ${{ matrix.os }}
+    needs: helper
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -43,6 +70,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2
       - run: npm ci
+      - name: Download the remote helper built for Linux x86_64
+        uses: actions/download-artifact@v7
+        with:
+          name: viscosityd-linux-x64
+          path: helper
+      - name: Point the installer build at the helper and its recorded hash
+        shell: bash
+        run: |
+          echo "VISCOSITY_HELPER_LINUX_X64=$GITHUB_WORKSPACE/helper/viscosityd" >> "$GITHUB_ENV"
+          echo "VISCOSITY_HELPER_LINUX_X64_SHA256=$(cut -d ' ' -f 1 helper/viscosityd.sha256)" >> "$GITHUB_ENV"
+      # scripts/dist.mjs refuses a helper whose SHA-256 differs or that is not a Linux x86_64 program.
       - run: node scripts/ci-run.mjs "Installer build" -- npm run dist
       - name: Build the Codeshare relay
         run: node scripts/ci-run.mjs "Relay build" -- cargo build --release --locked -p viscosity-relay

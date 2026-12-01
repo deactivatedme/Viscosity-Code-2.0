@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { DialogHost } from "../../design/primitives/Dialog";
 import { eventListeners, HostError } from "../../host/connection";
 import type { HostConnection } from "../../host/connection";
 import type { ServerFacts } from "../../protocol/generated/ServerFacts";
@@ -65,6 +66,14 @@ const notAttached = new HostError(
     suggestion: "Open a remote workspace on this server first.",
   },
 );
+
+// jsdom has no modal dialogs.
+HTMLDialogElement.prototype.showModal = function () {
+  this.setAttribute("open", "");
+};
+HTMLDialogElement.prototype.close = function () {
+  this.removeAttribute("open");
+};
 
 afterEach(() => {
   cleanup();
@@ -299,5 +308,147 @@ test("this computer's backend lists the processes it owns and stops or restarts 
   expect(asked.some(([method]) => method.startsWith("servers.process"))).toBe(
     false,
   );
+  ui.dispose();
+});
+
+test("a build without a bundled helper says so and points to the manual setup", async () => {
+  const { answers, host } = stub();
+  answers["servers.helperStatus"] = () => ({
+    installed: false,
+    running: false,
+    path: "/home/dev/.viscosity-code/bin/viscosityd-2.0.0",
+    binaryName: null,
+    binarySize: null,
+  });
+  const ui = new RemoteUI(host);
+  show(ui);
+  const note = await screen.findByRole("note");
+  expect(note.textContent).toBe(
+    "This build of Viscosity Code bundles no helper for this server (Darwin arm64), so it cannot install one. Install viscosityd on the server by hand: Show Manual Server Setup opens the instructions and the files they use. Open Remote Workspace works from here once /home/dev/.viscosity-code/bin/viscosityd-2.0.0 exists on the server.",
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Install Helper…" })
+      .disabled,
+  ).toBe(true);
+  // The pointer can be followed from an installed app: the guide and both files it
+  // installs are part of the build, and where the program comes from is said.
+  fireEvent.click(
+    screen.getByRole("button", { name: "Show Manual Server Setup" }),
+  );
+  const manual = within(
+    await screen.findByRole("dialog", { name: "Manual server setup" }),
+  );
+  expect(manual.getByText(/viscosityd-linux-x64 artifact/)).toBeTruthy();
+  const file = (name: string) =>
+    manual.getByRole("region", { name }).querySelector("pre")?.textContent;
+  expect(file("Server setup guide")).toContain("## Install by hand");
+  expect(file("setup.sh")).toContain("setup.sh install [VISCOSITYD]");
+  expect(file("viscosityd.service")).toContain("OOMPolicy=continue");
+  fireEvent.click(manual.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  ui.dispose();
+});
+
+test("installing the helper reports how the remote service is supervised, and why not by systemd", async () => {
+  const { answers, host } = stub();
+  const status = {
+    installed: false,
+    running: false,
+    path: "/home/dev/.viscosity-code/bin/viscosityd-2.0.0",
+    binaryName: "viscosityd",
+    binarySize: 1024,
+  };
+  answers["servers.helperStatus"] = () => status;
+  const reason =
+    "Lingering is not enabled for dev, so systemd stops a user unit when the last session of dev on the server ends.";
+  let installed: object = { service: "detached", serviceNote: reason };
+  answers["servers.helperInstall"] = () => ({
+    status: { ...status, installed: true },
+    hashVerified: true,
+    ...installed,
+  });
+  const ui = new RemoteUI(host);
+  show(ui);
+  render(<DialogHost />);
+  const install = async () => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Install Helper…" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Install Helper" }),
+    );
+  };
+  // A build with a helper has nothing to explain about the button.
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: "Install Helper…",
+      }).disabled,
+    ).toBe(false),
+  );
+  expect(screen.queryByRole("note")).toBeNull();
+  await install();
+  expect(
+    await screen.findByText(
+      `The remote service is not supervised by systemd: the next start runs it as a detached process. ${reason}`,
+    ),
+  ).toBeTruthy();
+  // A unit installed earlier that this install could not bring up to date.
+  installed = { service: "systemd", serviceNote: reason };
+  await install();
+  expect(
+    await screen.findByText(
+      `The systemd user unit viscosityd.service that was already installed on the server still starts the remote service; this install put it back as it was. ${reason}`,
+    ),
+  ).toBeTruthy();
+  installed = { service: "systemd", serviceNote: null };
+  await install();
+  const enabled =
+    "The systemd user unit viscosityd.service is installed and enabled: it starts the remote service the next time it is started and at boot, and restarts it after a failure.";
+  expect(await screen.findByText(enabled)).toBeTruthy();
+  expect(screen.queryByText(/detached process/)).toBeNull();
+  // Uninstalling removes the unit, and what the install said about it with it.
+  answers["servers.helperUninstall"] = () => ({
+    removed: ["/home/dev/.config/systemd/user/viscosityd.service"],
+  });
+  answers["servers.helperStatus"] = () => status;
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Uninstall Helper…" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Uninstall Helper" }),
+  );
+  await waitFor(() => expect(screen.queryByText(enabled)).toBeNull());
+  expect(screen.queryByText(/viscosityd\.service is installed/)).toBeNull();
+  ui.dispose();
+});
+
+test("a remote service that systemd will stop at logout is said to be so before a workspace is opened", async () => {
+  const { answers, host } = stub();
+  const note =
+    "Lingering is not enabled for dev, so systemd stops a user unit, and everything it runs, when the last session of dev on the server ends. Run `loginctl enable-linger dev` on the server (with sudo if it asks for authentication).";
+  let serviceNote: string | null = note;
+  answers["servers.daemonStatus"] = () => ({
+    running: true,
+    pid: 7,
+    managedBy: "systemd",
+    serviceNote,
+  });
+  const ui = new RemoteUI(host);
+  show(ui);
+  const warning = (await screen.findAllByRole("alert")).find((alert) =>
+    alert.textContent.includes("will not keep running"),
+  );
+  expect(warning?.textContent).toBe(
+    `This remote service, its agent turns and its terminals will not keep running after you disconnect. ${note}`,
+  );
+  cleanup();
+  // With lingering there is nothing to warn about.
+  serviceNote = null;
+  show(ui);
+  expect(
+    await screen.findByText("systemd user unit viscosityd.service"),
+  ).toBeTruthy();
+  expect(screen.queryByText(/will not keep running/)).toBeNull();
   ui.dispose();
 });

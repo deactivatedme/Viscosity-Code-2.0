@@ -71,4 +71,6 @@ pub enum LspState {
     Crashed,
     Disabled,
     NotInstalled,
+    /// Stopped on request: no process runs until an open document needs the server again.
+    Stopped,
 }

@@ -98,7 +98,7 @@ To remove the whole profile, delete provider accounts in the app first to remove
 
 ## Documentation
 
-[Architecture](docs/ARCHITECTURE.md) · [Integrations](docs/INTEGRATIONS.md) · [Roadmap](docs/ROADMAP.md) · [Security](docs/SECURITY.md) · [Themes](docs/THEMES.md) · [Extensions](docs/EXTENSIONS.md) · [Building](docs/BUILDING.md) · [Performance](docs/PERFORMANCE.md) · [Release checklist](docs/RELEASE_CHECKLIST.md)
+[Architecture](docs/ARCHITECTURE.md) · [Integrations](docs/INTEGRATIONS.md) · [Roadmap](docs/ROADMAP.md) · [Remote server setup](docs/REMOTE_SETUP.md) · [Security](docs/SECURITY.md) · [Themes](docs/THEMES.md) · [Extensions](docs/EXTENSIONS.md) · [Building](docs/BUILDING.md) · [Performance](docs/PERFORMANCE.md) · [Release checklist](docs/RELEASE_CHECKLIST.md)
 
 ## Licence
 

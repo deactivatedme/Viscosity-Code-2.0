@@ -856,7 +856,139 @@ async fn tool_probe_is_not_held_by_what_the_login_profile_leaves_running() -> Re
         Some(format!("{home}/.local/bin/opencode"))
     );
     assert_ne!(path(&tools, "grok"), Some(format!("{home}/tools/bin/grok")));
+    // Cut off after five seconds, the login shell took what it was running with it.
+    assert_eq!(_hanging.running(), Vec::<u32>::new());
     manager.disconnect(&id).await?;
+    Ok(())
+}
+
+/// The connection closes while the probe is asking a tool for its version: the script ends
+/// on its next line of output and still removes its temporary file.
+#[tokio::test]
+async fn tool_probe_interrupted_by_a_closed_connection_leaves_no_temporary_file() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let started = fixture.home.join("claude.started");
+    // The first tool asked for. A stand-in, slow enough to be interrupted, in the directory
+    // that leads the fixture's PATH.
+    executable(
+        &fixture.dir.path().join("bin/claude"),
+        "#!/bin/sh\n: >\"$HOME/claude.started\"\nsleep 3\necho 'claude standin'\n",
+    )?;
+    let (manager, id, _events, _) = connected(&fixture, fixture.profile("interrupted")).await?;
+    let temporary = fixture.dir.path().join("tmp");
+    let files = || anyhow::Ok(fs::read_dir(&temporary)?.count());
+    assert_eq!(files()?, 0);
+    let probe = tokio::spawn({
+        let (manager, id) = (manager.clone(), id.clone());
+        async move { manager.tools(&id).await }
+    });
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !started.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .context("the probe never asked the stand-in for its version")?;
+    assert_eq!(files()?, 1, "the probe holds one temporary file");
+    manager.disconnect(&id).await?;
+    assert!(probe.await?.is_err(), "the probe outlived its connection");
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while files()? != 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await
+    .context("the interrupted probe left its temporary file behind")??;
+    Ok(())
+}
+
+/// Password authentication against the private sshd, whose accounts file is the fixture's
+/// own. The password is given per connection and is not kept for a reconnect.
+#[tokio::test]
+async fn password_authentication_connects_and_a_wrong_password_names_authentication() -> Result<()>
+{
+    let mut fixture = Fixture::new().await?;
+    // New on every run: while this test runs, the fixture sshd lets this account in with it.
+    let password = format!("fixture {}", hex::encode(rand::random::<[u8; 16]>()));
+    let password = password.as_str();
+    if !fixture.password_login(password)? {
+        eprintln!(
+            "SKIPPED password_authentication: needs root, unshare and openssl to give the private sshd its own accounts file"
+        );
+        return Ok(());
+    }
+    fixture.start(false).await?;
+    let known = KnownKeys::new(&fixture.data, Some(&fixture.home));
+    let mut profile = fixture.profile("password");
+    profile.options.auth_method = SshAuth::Password;
+    profile.options.key_path = None;
+    profile.options.auto_reconnect = true;
+    let sha = fingerprint(&known, &profile).await;
+    let attempt = |password: Option<&str>| {
+        let mut request = request("password", Some(&sha), true);
+        request.password = password.map(|password| Secret::new(password.to_owned()));
+        ConnectPlan::new(profile.clone(), None, request)
+    };
+    let missing = Transport::connect(&known, &attempt(None))
+        .await
+        .err()
+        .context("connected without a password")?;
+    assert_eq!(missing.0.kind, "auth_failed");
+    assert!(
+        missing.0.detail.contains("Password is required"),
+        "{missing}"
+    );
+    let wrong = Transport::connect(&known, &attempt(Some("not the fixture password")))
+        .await
+        .err()
+        .context("connected with a wrong password")?;
+    assert_eq!(wrong.0.kind, "auth_failed");
+    assert_eq!(wrong.0.summary, "SSH authentication failed");
+    assert!(wrong.0.detail.contains("Tried password"), "{wrong}");
+    assert!(!format!("{wrong:?}").contains("not the fixture password"));
+
+    let ssh = Transport::connect(&known, &attempt(Some(password))).await?;
+    let whoami = ssh
+        .exec(&["id".into(), "-un".into()], None, Duration::from_secs(5))
+        .await?;
+    assert_eq!(
+        String::from_utf8_lossy(&whoami.stdout).trim(),
+        fixture.username
+    );
+    ssh.close().await;
+
+    let (send, mut events) = mpsc::unbounded_channel();
+    let manager = Manager::new(
+        known,
+        Configuration::default(),
+        "test".into(),
+        move |event| {
+            let _ = send.send(event);
+        },
+    );
+    let connection = manager.connect(attempt(Some(password))).await?;
+    assert_eq!(connection.facts.os.as_deref(), Some("Linux"));
+    // The password was not kept: when the connection drops there is nothing to reconnect
+    // with, so the profile's automatic reconnect does not apply and the user is asked again.
+    fixture.stop();
+    let ended = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match events.recv().await {
+                Some(Event::State(state)) if state.state == "reconnecting" => {
+                    anyhow::bail!("a password connection tried to reconnect")
+                }
+                Some(Event::State(state)) if state.state == "disconnected" => return Ok(state),
+                Some(_) => {}
+                None => anyhow::bail!("the manager stopped reporting"),
+            }
+        }
+    })
+    .await??;
+    assert_eq!(
+        ended.diagnostic.map(|cause| cause.kind).as_deref(),
+        Some("disconnected")
+    );
     Ok(())
 }
 

@@ -707,8 +707,10 @@ printf '%s\n' '{"type":"assistant","message":{"id":"fixture-message","content":[
     Ok(())
 }
 
-/// Exercises the `systemctl --user` branch against a stand-in script, not against systemd:
-/// it checks which commands the helper issues and how it reads their answers.
+/// Exercises the `systemctl --user` branch against stand-in `systemctl` and `loginctl`
+/// scripts, not against systemd: it checks which commands the helper issues, how it reads
+/// their answers, the unit file it installs, and that the unit's own `ExecStart` line starts
+/// a daemon attach then finds.
 #[tokio::test]
 async fn persistent_daemon_uses_the_user_unit_when_one_exists() -> Result<()> {
     let fixture = Fixture::new().await?;
@@ -727,12 +729,20 @@ async fn persistent_daemon_uses_the_user_unit_when_one_exists() -> Result<()> {
         r#"#!/bin/sh
 [ "$1" = --user ] || exit 1
 printf '%s\n' "$*" >> "$HOME/systemctl.calls"
+unit=$HOME/.config/systemd/user/viscosityd.service
 case "$2" in
-cat) exit 0 ;;
+show-environment) exit 0 ;;
+daemon-reload|disable) [ ! -e "$HOME/no.session" ] || { echo 'Failed to connect to bus' >&2; exit 1; } ;;
+enable) [ ! -e "$HOME/enable.fails" ] || { echo 'Failed to enable unit: stand-in' >&2; exit 1; } ;;
+cat) [ -f "$unit" ] ;;
 start)
-    "$HOME"/.viscosity-code/bin/viscosityd-* --port 0 \
-        --data-dir "$HOME/.viscosity-code/daemon" </dev/null >/dev/null 2>&1 &
+    # A unit that systemd accepts and that then does not come up.
+    [ ! -e "$HOME/start.fails" ] || exit 0
+    # As systemd would: the unit's own ExecStart with %h expanded, no shell profile.
+    line=$(sed -n 's/^ExecStart=//p' "$unit" | sed "s|%h|$HOME|g")
+    sh -c "exec $line" </dev/null >/dev/null 2>&1 &
     echo $! > "$HOME/unit.pid" ;;
+status) echo 'viscosityd.service: stand-in status, start-limit-hit'; exit 3 ;;
 show) cat "$HOME/unit.pid" 2>/dev/null || echo 0 ;;
 stop) kill -TERM "$(cat "$HOME/unit.pid")" && rm "$HOME/unit.pid" ;;
 *) exit 1 ;;
@@ -740,6 +750,11 @@ esac
 "#,
     )?;
     fs::set_permissions(bin.join("systemctl"), fs::Permissions::from_mode(0o755))?;
+    fs::write(
+        bin.join("loginctl"),
+        "#!/bin/sh\nif [ -e \"$HOME/linger\" ]; then echo yes; else echo no; fi\n",
+    )?;
+    fs::set_permissions(bin.join("loginctl"), fs::Permissions::from_mode(0o755))?;
     // What a login shell adds to the PATH is not in the environment a unit is started with.
     fs::write(
         fixture.home.join(".profile"),
@@ -768,7 +783,8 @@ esac
         known,
         Configuration {
             binaries: [("linux-x86_64".into(), binary)].into(),
-            origins: vec![],
+            // One the shipped unit does not name, and one it does.
+            origins: vec!["http://localhost:1420".into(), "tauri://localhost".into()],
         },
         env!("CARGO_PKG_VERSION").into(),
         |_| {},
@@ -777,19 +793,180 @@ esac
         .connect(ConnectPlan::new(profile, None, credentials))
         .await?
         .connection_id;
-    let installed_path = manager.helper_install(&id).await?.status.path;
-    let remote = manager
-        .attach(ServerAttach {
-            connection_id: id.clone(),
-            directory: None,
-        })
-        .await?;
+    // Without lingering a user unit would be stopped with the last session: no unit is
+    // installed, and the result says why.
+    let unit = fixture.home.join(".config/systemd/user/viscosityd.service");
+    let detached = manager.helper_install(&id).await?;
+    assert_eq!(detached.service, Some(DaemonManager::Detached));
+    let why = detached.service_note.context("No fallback reason")?;
+    assert!(
+        why.contains(&format!("loginctl enable-linger {}", fixture.username)),
+        "{why}"
+    );
+    assert!(!unit.exists());
+    fs::write(fixture.home.join("linger"), "")?;
+    // Enabling fails where no unit was: none is left for attach to start, nor a stray file.
+    let fails = fixture.home.join("enable.fails");
+    fs::write(&fails, "")?;
+    let failed = manager.helper_install(&id).await?;
+    assert_eq!(failed.service, Some(DaemonManager::Detached));
+    let why = failed
+        .service_note
+        .context("No reason for the failed enable")?;
+    assert!(
+        why.contains("`systemctl --user enable` failed: Failed to enable unit: stand-in"),
+        "{why}"
+    );
+    assert!(!unit.exists());
+    let units = || -> Result<Vec<String>> {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(fixture.home.join(".config/systemd/user"))? {
+            names.push(entry?.file_name().to_string_lossy().into_owned());
+        }
+        Ok(names)
+    };
+    assert!(units()?.is_empty(), "{:?}", units()?);
+    fs::remove_file(&fails)?;
+    let installed = manager.helper_install(&id).await?;
+    assert_eq!(
+        (installed.service, installed.service_note),
+        (Some(DaemonManager::Systemd), None)
+    );
+    let installed_path = installed.status.path;
+    let text = fs::read_to_string(&unit)?;
+    assert!(
+        text.contains(
+            "\nExecStart=%h/.viscosity-code/bin/viscosityd --port 0 --data-dir %h/.viscosity-code/daemon --allow-origin tauri://localhost --allow-origin http://tauri.localhost --allow-origin https://tauri.localhost --allow-origin http://localhost:1420\n"
+        ),
+        "{text}"
+    );
+    // One process killed for memory must not take the daemon and every other turn with it.
+    assert!(text.contains("\nOOMPolicy=continue\n"), "{text}");
+    assert_eq!(
+        fs::canonicalize(fixture.home.join(".viscosity-code/bin/viscosityd"))?,
+        fs::canonicalize(&installed_path)?
+    );
+    let calls = fs::read_to_string(fixture.home.join("systemctl.calls"))?;
+    assert!(calls.contains("--user daemon-reload\n--user enable viscosityd.service"));
+    assert!(!calls.contains("--user start"), "installing starts nothing");
+
+    // Enabling fails over a unit that is there (one setup.sh installed, say): that unit is
+    // put back as it was and is still what attach starts.
+    let kept = format!("{text}# kept\n");
+    fs::write(&unit, &kept)?;
+    fs::write(&fails, "")?;
+    let failed = manager.helper_install(&id).await?;
+    assert_eq!(failed.service, Some(DaemonManager::Systemd));
+    assert!(
+        failed
+            .service_note
+            .is_some_and(|note| note.contains("`systemctl --user enable` failed"))
+    );
+    assert_eq!(fs::read_to_string(&unit)?, kept);
+    assert_eq!(units()?, ["viscosityd.service"]);
+    fs::remove_file(&fails)?;
+
+    // Lingering is turned off again. The unit that is installed is left as it is, and it is
+    // not what starts the daemon: systemd would stop it when the last session ends.
+    fs::remove_file(fixture.home.join("linger"))?;
+    let unused = manager.helper_install(&id).await?;
+    assert_eq!(unused.service, Some(DaemonManager::Detached));
+    assert!(
+        unused
+            .service_note
+            .is_some_and(|note| note.contains("loginctl enable-linger"))
+    );
+    assert_eq!(fs::read_to_string(&unit)?, kept);
+    let attach = || ServerAttach {
+        connection_id: id.clone(),
+        directory: None,
+    };
+    let start_log = fixture.home.join(".viscosity-code/daemon/daemon.start.log");
+    manager.attach(attach()).await?;
+    let status = manager.daemon_status(&id).await?;
+    assert_eq!(status.managed_by, Some(DaemonManager::Detached));
+    assert_eq!(status.service_note, None);
+    assert!(start_log.exists(), "not the detached start");
+    assert!(
+        !fs::read_to_string(fixture.home.join("systemctl.calls"))?.contains("--user start"),
+        "a unit without lingering was started"
+    );
+    assert!(!manager.daemon_stop(&id).await?.running);
+
+    // The unit already runs the daemon without lingering (systemd started it at login, or
+    // setup.sh did): it is not replaced, and its status says what systemd will do to it.
+    let at_login = std::process::Command::new(bin.join("systemctl"))
+        .args(["--user", "start", "viscosityd.service"])
+        .env("HOME", &fixture.home)
+        .status()?;
+    ensure!(at_login.success(), "the stand-in unit did not start");
+    let mut status = None;
+    for _ in 0..100 {
+        // Not an answer yet while the daemon is still starting.
+        if let Ok(found) = manager.daemon_status(&id).await
+            && found.running
+        {
+            status = Some(found);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let status = status.context("The unit's daemon did not come up")?;
+    assert_eq!(status.managed_by, Some(DaemonManager::Systemd));
+    let note = status.service_note.context("No note without lingering")?;
+    assert!(
+        note.contains("when the last session of")
+            && note.contains(&format!("loginctl enable-linger {}", fixture.username)),
+        "{note}"
+    );
+    manager.attach(attach()).await?;
+    assert_eq!(manager.daemon_status(&id).await?.pid, status.pid);
+    fs::write(fixture.home.join("linger"), "")?;
+    let status = manager.daemon_status(&id).await?;
+    assert_eq!(
+        (status.managed_by, status.service_note),
+        (Some(DaemonManager::Systemd), None)
+    );
+    assert!(!manager.daemon_stop(&id).await?.running);
+
+    // A unit that does not come up: the cause shown is what systemd says about the unit,
+    // not the log an earlier detached start left behind.
+    fs::write(&start_log, "Another viscosityd is already running")?;
+    fs::write(fixture.home.join("start.fails"), "")?;
+    let down = manager
+        .attach(attach())
+        .await
+        .err()
+        .context("Attached to a unit that did not start")?;
+    assert_eq!(down.0.kind, "helper_not_running");
+    assert!(
+        down.0.detail.contains("stand-in status, start-limit-hit")
+            && down
+                .0
+                .detail
+                .contains("journalctl --user -u viscosityd.service")
+            && !down.0.detail.contains("Another viscosityd"),
+        "{}",
+        down.0.detail
+    );
+    fs::remove_file(fixture.home.join("start.fails"))?;
+    fs::remove_file(&start_log)?;
+
+    let starts = |calls: &str| calls.matches("--user start viscosityd.service").count();
+    let before = starts(&fs::read_to_string(fixture.home.join("systemctl.calls"))?);
+    let remote = manager.attach(attach()).await?;
     let status = manager.daemon_status(&id).await?;
     // Still the unit's main process: adopting the recorded PATH kept its PID.
     assert_eq!(status.managed_by, Some(DaemonManager::Systemd));
     assert_eq!(status.instance_id, remote.hello.instance_id);
     let home = fixture.home.to_string_lossy().into_owned();
     let pid = status.pid.context("No pid")?;
+    // Started by the unit's line, through the link, with the origin the installer appended.
+    assert!(
+        String::from_utf8_lossy(&fs::read(format!("/proc/{pid}/cmdline"))?)
+            .replace('\0', " ")
+            .contains("--allow-origin http://localhost:1420"),
+    );
     let environment = fs::read(format!("/proc/{pid}/environ"))?;
     let path = environment
         .split(|byte| *byte == 0)
@@ -811,17 +988,125 @@ esac
         "the probe and the unit's daemon search the same directories"
     );
     // The unit started it, not the detached start, which leaves its own start log.
-    assert!(
-        !fixture
-            .home
-            .join(".viscosity-code/daemon/daemon.start.log")
-            .exists()
-    );
+    assert!(!start_log.exists());
     assert!(!manager.daemon_stop(&id).await?.running);
     assert!(!running(&installed_path));
     let calls = fs::read_to_string(fixture.home.join("systemctl.calls"))?;
-    assert!(calls.contains("--user start viscosityd.service"));
+    assert_eq!(starts(&calls), before + 1);
     assert!(calls.contains("--user stop viscosityd.service"));
+    // Uninstalling takes the unit with it, so nothing is left enabled without its program;
+    // also when no user session answers that could disable it first.
+    fs::write(fixture.home.join("no.session"), "")?;
+    let removed = manager.helper_uninstall(&id).await?.removed;
+    assert!(
+        removed.contains(&unit.to_string_lossy().into_owned()),
+        "{removed:?}"
+    );
+    assert!(!unit.exists());
+    assert!(
+        fs::read_to_string(fixture.home.join("systemctl.calls"))?
+            .contains("--user disable viscosityd.service")
+    );
+    manager.disconnect(&id).await?;
+    Ok(())
+}
+
+/// A daemon the app did not just start, on a server whose sshd forbids forwarding (the rule
+/// was added while it ran, or a unit started it at boot): it cannot be asked through its
+/// port, and is still reported, stopped and uninstalled. A record whose pid belongs to
+/// something else is not acted on, and a record of a dead process counts as stopped.
+#[tokio::test]
+async fn daemon_behind_forbidden_forwarding_is_still_reported_stopped_and_uninstalled() -> Result<()>
+{
+    let mut fixture = Fixture::new().await?;
+    let data = fixture.home.join(".viscosity-code/daemon");
+    let _stray = Stray(data.join("daemon.json"));
+    let mut profile = fixture.profile("locked-down");
+    profile.options.helper_mode = Some(HelperMode::Persistent);
+    let version = env!("CARGO_PKG_VERSION");
+    let (manager, id, _events) = connected(&fixture, profile.clone(), version).await?;
+    let remote = manager
+        .attach(ServerAttach {
+            connection_id: id.clone(),
+            directory: None,
+        })
+        .await?;
+    let before = manager.daemon_status(&id).await?;
+    let pid = before.pid.context("No pid")?;
+    manager.disconnect(&id).await?;
+
+    fixture.sshd_options = "AllowTcpForwarding no\n".into();
+    fixture.start(false).await?;
+    // Connecting installs the helper again, which replaces the file the daemon runs from.
+    let (manager, id, _events) = connected(&fixture, profile, version).await?;
+    // A process that ended but was not collected yet is not alive.
+    let alive = |pid: u32| {
+        fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+            !stat
+                .rsplit(')')
+                .next()
+                .is_some_and(|state| state.trim_start().starts_with('Z'))
+        })
+    };
+    assert!(alive(pid));
+    let status = manager.daemon_status(&id).await?;
+    assert!(status.running);
+    assert_eq!(status.pid, Some(pid));
+    assert_eq!(status.port, before.port);
+    assert_eq!(status.instance_id, remote.hello.instance_id);
+    assert_eq!(status.managed_by, Some(DaemonManager::Detached));
+    // Read from the daemon's answer, which this server does not let through.
+    assert_eq!(status.host_version, None);
+    assert!(manager.helper_status(&id).await?.running);
+    let refused = manager
+        .attach(ServerAttach {
+            connection_id: id.clone(),
+            directory: None,
+        })
+        .await
+        .err()
+        .context("Attached without forwarding")?;
+    assert_eq!(refused.0.kind, "forwarding_prohibited");
+
+    // The record names a process that is not the daemon: nothing is signalled.
+    let record = fs::read(data.join("daemon.json"))?;
+    let mut bystander = std::process::Command::new("sleep").arg("300").spawn()?;
+    let mut forged: Value = serde_json::from_slice(&record)?;
+    forged["pid"] = json!(bystander.id());
+    fs::write(data.join("daemon.json"), forged.to_string())?;
+    for unknown in [
+        manager.daemon_status(&id).await.err(),
+        manager.daemon_stop(&id).await.err(),
+        manager.helper_uninstall(&id).await.err(),
+    ] {
+        let unknown = unknown.context("An unidentified process was treated as the daemon")?;
+        assert_eq!(unknown.0.kind, "helper_unresponsive", "{unknown}");
+    }
+    assert!(
+        bystander.try_wait()?.is_none(),
+        "the bystander was signalled"
+    );
+    bystander.kill()?;
+    bystander.wait()?;
+    // Its pid is now nobody's: the record is stale and the daemon counts as stopped.
+    assert!(!manager.daemon_status(&id).await?.running);
+    assert!(alive(pid), "the daemon was stopped");
+
+    fs::write(data.join("daemon.json"), record)?;
+    let stopped = manager.daemon_stop(&id).await?;
+    assert!(!stopped.running && !stopped.forced);
+    // Removing the record is the last thing a daemon does before it exits.
+    for _ in 0..100 {
+        if !alive(pid) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!alive(pid));
+    assert!(!data.join("daemon.json").exists());
+    let removed = manager.helper_uninstall(&id).await?.removed;
+    assert_eq!(removed.len(), 2, "{removed:?}");
+    assert!(!data.exists());
     manager.disconnect(&id).await?;
     Ok(())
 }
@@ -1395,5 +1680,213 @@ async fn attach_is_not_held_by_what_the_login_profile_leaves_running() -> Result
         }
         manager.disconnect(&id).await?;
     }
+    Ok(())
+}
+
+/// A password profile through the host's own RPC surface, against the private sshd with
+/// password authentication: the password reaches sshd, and afterwards it is in nothing the
+/// host keeps (its database, its log, the profile it returns).
+#[tokio::test]
+async fn ssh_password_is_used_for_the_connection_and_is_neither_stored_nor_logged() -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let mut fixture = Fixture::new().await?;
+    // New on every run: while this test runs, the fixture sshd lets this account in with it.
+    let password = format!("fixture {}", hex::encode(rand::random::<[u8; 16]>()));
+    let (password, wrong) = (password.as_str(), "not the fixture pass-word");
+    if !fixture.password_login(password)? {
+        eprintln!(
+            "SKIPPED ssh_password_is_used_for_the_connection: needs root, unshare and openssl to give the private sshd its own accounts file"
+        );
+        return Ok(());
+    }
+    fixture.start(false).await?;
+    let data = tempfile::tempdir()?;
+    let mut daemon = tokio::process::Command::new(env!("CARGO_BIN_EXE_viscosityd"))
+        .arg("--data-dir")
+        .arg(data.path())
+        .arg("--insecure-memory-secrets")
+        // The user's own known_hosts is not this test's business.
+        .env("HOME", &fixture.home)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut lines = BufReader::new(daemon.stdout.take().context("No stdout")?).lines();
+    let listening: Value = serde_json::from_str(
+        &tokio::time::timeout(Duration::from_secs(10), lines.next_line())
+            .await??
+            .context("The daemon stopped")?,
+    )?;
+    let token = fs::read_to_string(listening["tokenFile"].as_str().context("No token file")?)?;
+    let (mut socket, _) =
+        connect_async(format!("ws://127.0.0.1:{}/rpc", listening["port"])).await?;
+    socket
+        .send(Message::Text(
+            json!({"type":"auth","token":token}).to_string().into(),
+        ))
+        .await?;
+    assert_eq!(read(&mut socket).await?["type"], "ready");
+
+    let mut options = serde_json::to_value(fixture.profile("password").options)?;
+    options["authMethod"] = json!("password");
+    options["keyPath"] = Value::Null;
+    let profile = call(&mut socket, 1, "servers.create", options).await?;
+    let server = profile["id"].clone();
+    // The whole reply, so a refusal can be read as well.
+    let mut id = 10;
+    let mut connect = async |socket: &mut Socket, extra: Value| -> Result<Value> {
+        id += 1;
+        let mut params = json!({ "serverId": server });
+        for (key, value) in extra.as_object().context("Not an object")? {
+            params[key] = value.clone();
+        }
+        socket
+            .send(Message::Text(
+                json!({"id":id,"method":"servers.connect","params":params})
+                    .to_string()
+                    .into(),
+            ))
+            .await?;
+        loop {
+            let reply = read(socket).await?;
+            if reply["id"] == id {
+                return Ok(reply);
+            }
+        }
+    };
+    let unknown = connect(&mut socket, json!({ "password": wrong })).await?;
+    assert_eq!(
+        unknown["error"]["details"]["kind"], "host_key_unknown",
+        "{unknown}"
+    );
+    let trust = json!({
+        "fingerprintSha256": unknown["error"]["details"]["fingerprintSha256"],
+        "remember": true,
+    });
+    let refused = connect(
+        &mut socket,
+        json!({ "password": wrong, "acceptHostKey": trust }),
+    )
+    .await?;
+    assert_eq!(
+        refused["error"]["details"]["kind"], "auth_failed",
+        "{refused}"
+    );
+    assert_eq!(refused["error"]["code"], "permission_denied");
+    assert!(!refused.to_string().contains(wrong), "{refused}");
+    // No password at all is the same cause, said without trying one.
+    let missing = connect(&mut socket, json!({})).await?;
+    assert_eq!(
+        missing["error"]["details"]["kind"], "auth_failed",
+        "{missing}"
+    );
+    let connected = connect(&mut socket, json!({ "password": password })).await?;
+    assert_eq!(connected["ok"], true, "{connected}");
+    let connection = connected["result"]["connectionId"].clone();
+    assert_eq!(connected["result"]["facts"]["os"], "Linux");
+
+    // What the host keeps and gives back about this server.
+    let listed = call(&mut socket, 30, "servers.list", json!({})).await?;
+    let log = call(
+        &mut socket,
+        31,
+        "servers.log",
+        json!({ "serverId": server }),
+    )
+    .await?;
+    let states = call(&mut socket, 32, "servers.connections", json!({})).await?;
+    assert!(log.as_array().is_some_and(|entries| !entries.is_empty()));
+    for answer in [&profile, &listed, &log, &states, &connected] {
+        let text = answer.to_string();
+        assert!(!text.contains(password) && !text.contains(wrong), "{text}");
+    }
+    call(
+        &mut socket,
+        33,
+        "servers.disconnect",
+        json!({ "connectionId": connection }),
+    )
+    .await?;
+    socket.close(None).await?;
+    let _ = std::process::Command::new("kill")
+        .args(["-TERM", &daemon.id().context("No pid")?.to_string()])
+        .status()?;
+    tokio::time::timeout(Duration::from_secs(10), daemon.wait()).await??;
+
+    // Every file the host wrote: database, write-ahead log, daemon log, known hosts.
+    fn files(directory: &Path, found: &mut Vec<std::path::PathBuf>) -> Result<()> {
+        for entry in fs::read_dir(directory)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                files(&path, found)?;
+            } else {
+                found.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut written = Vec::new();
+    files(data.path(), &mut written)?;
+    assert!(
+        written.iter().any(|path| path.ends_with("daemon.log")),
+        "{written:?}"
+    );
+    let contains = |bytes: &[u8], secret: &str| {
+        bytes
+            .windows(secret.len())
+            .any(|window| window == secret.as_bytes())
+    };
+    let mut stored = false;
+    for path in &written {
+        let bytes = fs::read(path)?;
+        assert!(
+            !contains(&bytes, password) && !contains(&bytes, wrong),
+            "{} holds the password",
+            path.display()
+        );
+        // The check reads the files the profile and its connection log are really in.
+        stored |= contains(&bytes, "SSH authentication failed");
+    }
+    assert!(stored, "the connection log was not found in {written:?}");
+    Ok(())
+}
+
+/// The sshd settings docs/REMOTE_SETUP.md gives for a restricted service account: local
+/// forwarding to the server's own loopback only. The remote service is still reached, and a
+/// forward to any other destination is refused with the port-forwarding cause.
+#[tokio::test]
+async fn restricted_account_forwarding_rule_still_reaches_the_remote_service() -> Result<()> {
+    let mut fixture = Fixture::new().await?;
+    fixture.sshd_options = "AllowTcpForwarding local\nPermitOpen 127.0.0.1:*\n".into();
+    fixture.start(false).await?;
+    let _stray = Stray(fixture.home.join(".viscosity-code/daemon/daemon.json"));
+    let mut profile = fixture.profile("restricted");
+    profile.options.helper_mode = Some(HelperMode::Persistent);
+    let (manager, id, _events) = connected(&fixture, profile, env!("CARGO_PKG_VERSION")).await?;
+    let remote = manager
+        .attach(ServerAttach {
+            connection_id: id.clone(),
+            directory: None,
+        })
+        .await?;
+    assert!(remote.hello.instance_id.is_some());
+    assert!(manager.daemon_status(&id).await?.running);
+    let elsewhere = manager
+        .tunnel_add(TunnelAdd {
+            connection_id: id.clone(),
+            local_port: 0,
+            // A documentation address: sshd refuses by rule before anything is dialled.
+            remote_host: "192.0.2.1".into(),
+            remote_port: 80,
+            label: None,
+        })
+        .await?;
+    assert_eq!(
+        elsewhere.diagnostic.map(|cause| cause.kind).as_deref(),
+        Some("forwarding_prohibited")
+    );
+    assert!(!manager.daemon_stop(&id).await?.running);
+    manager.disconnect(&id).await?;
     Ok(())
 }
