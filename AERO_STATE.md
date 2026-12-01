@@ -23,9 +23,9 @@ Cursor (optional). No force-push, no merge into `main`, no pull request without 
 | Architecture §12 (audit, contracts, order) | Done | `62b13ee` |
 | 1a Persistent remote daemon, instance identity | Done, reviewed, repaired | `bf2b72d` |
 | 1b UI reconnection, `host.eventsLost`, cursor paging | Done, reviewed, repaired | `bf2b72d` |
-| 1c Server manager facts and diagnostics | Done and reviewed; repair of 2 major and 3 minor review findings in progress | `ca46df4` |
-| 1d Server packaging, setup script, password auth test | Not started | |
-| 2a OpenCode and Grok Build over ACP, capability manifest, lifecycle | Not started | |
+| 1c Server manager facts and diagnostics | Done, reviewed, repaired, confirmed | `ca46df4`, `a78e5c4` |
+| 1d Server packaging, setup script, password auth test | Done, reviewed, repaired, confirmed | `ea7ae61` |
+| 2a OpenCode and Grok Build over ACP, capability manifest, lifecycle | In progress | |
 | 2b Devin REST v3 cloud adapter | Not started | |
 | 2c Codex account and limit reads, usage corrections | Not started | |
 | 3a Handoff package v2, rate-limit classification, fallback offer | Not started | |
@@ -76,5 +76,7 @@ is made at every package boundary.
 
 ## Next executable check
 
-After the 1c repair: `cargo test -p vc-ssh -p viscosityd -p vc-host`, the `remote` Playwright
-specs, then commit and start 1d.
+When 2a finishes: read `tmp/packages/out/acp-providers-*.json` (stage reports), run clippy, the
+touched crates' tests and typecheck, commit, push, then start 2b (`devin-cloud`). Open minor items
+from each package's verification are kept in `tmp/packages/out/<package>-final.json` and are
+assigned to package 4d.
