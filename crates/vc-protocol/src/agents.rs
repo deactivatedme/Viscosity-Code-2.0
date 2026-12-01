@@ -38,6 +38,10 @@ pub enum AgentPlanStatus {
     Completed,
 }
 
+// Where a usage figure comes from, the owner's classes: `reported` is officially reported
+// by the vendor's tool or API, `observed` is locally measured by this app, `estimated` is
+// computed from a price list. "Unsupported" is not a figure: it is an integration whose
+// manifest has `usageReporting: unsupported`.
 labels!(Provenance {
     Reported,
     Observed,
@@ -558,6 +562,9 @@ dto!(HandoffPassport {
 });
 dto!(AgentHandoffParams {
     session_id:String, to_adapter_id:String, #[ts(optional)] model:Option<String>, #[ts(optional)] confirm_metered:Option<bool>,
+    /// The handoff was taken from the fallback offer after an error, not chosen by hand: the
+    /// routing policy's `fallback` settings apply to it.
+    #[serde(default)] #[ts(optional)] fallback:Option<bool>,
 });
 
 dto!(UsageAttribution {

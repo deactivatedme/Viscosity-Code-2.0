@@ -293,6 +293,8 @@
     "usage.activeSessions",
     "usage.limits",
     "usage.clear",
+    "usage.codexAccount",
+    "usage.availability",
     "routing.getPolicy",
     "routing.recommend",
     "agents.handoff",

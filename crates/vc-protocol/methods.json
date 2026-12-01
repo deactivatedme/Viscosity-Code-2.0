@@ -103,6 +103,8 @@
     "usage.activeSessions",
     "usage.limits",
     "usage.clear",
+    "usage.codexAccount",
+    "usage.availability",
     "routing.getPolicy",
     "routing.setPolicy",
     "routing.recommend",

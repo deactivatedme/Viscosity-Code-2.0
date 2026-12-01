@@ -424,7 +424,7 @@ fn usage_preserves_null_zero_provenance_and_prunes_local_days() {
     let daily = store.usage_daily(3).unwrap().days;
     assert!(daily[0].per_adapter.is_empty());
     assert_eq!(daily[2].date, chrono::Local::now().date_naive().to_string());
-    assert_eq!(daily[2].per_adapter[0].tokens, 18);
+    assert_eq!(daily[2].per_adapter[0].tokens, Some(18));
     assert_eq!(store.usage_limits().unwrap().limits.len(), 1);
     assert_eq!(
         store.usage_limits().unwrap().limits[0].utilization,
@@ -1033,4 +1033,296 @@ fn devin_migration_keeps_v15_accounts_and_tracks_cloud_sessions() {
     // Deleting the account removes what was tracked for it.
     reopened.delete_provider_account("devin").unwrap();
     assert!(reopened.devin_sessions().unwrap().is_empty());
+}
+
+#[test]
+fn usage_provenance_migration_corrects_v16_codex_tokens_and_claude_costs() {
+    use vc_protocol::*;
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("state.db");
+    let earlier = Connection::open(&file).unwrap();
+    earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    for (version, name, sql) in &MIGRATIONS[..16] {
+        earlier.execute_batch(sql).unwrap();
+        earlier
+            .execute(
+                "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                params![version, name],
+            )
+            .unwrap();
+    }
+    // What a v16 host stored: the captured Codex turn without the cache flag, and Claude
+    // Code's price-list cost labelled as reported.
+    earlier
+        .execute_batch(
+            "INSERT INTO usage_records(ts,session_id,adapter_id,provenance,input_tokens,output_tokens,cache_read_tokens)
+                VALUES('2026-11-30T10:00:00Z','c','codex','reported',17253,5,13952);
+            INSERT INTO usage_records(ts,session_id,adapter_id,provenance,input_tokens,output_tokens,cost_usd,cost_provenance)
+                VALUES('2026-11-30T10:00:00Z','a','claude-code','reported',0,2,0.25,'reported');",
+        )
+        .unwrap();
+    drop(earlier);
+    let store = Store::open(&file).unwrap();
+    let summary = store
+        .usage_summary(UsageSummaryParams {
+            range: UsageRange::All,
+            workspace_id: None,
+        })
+        .unwrap();
+    assert_eq!(summary.total_tokens, Some(17258 + 2));
+    let claude = summary
+        .rows
+        .iter()
+        .find(|row| row.adapter_id == "claude-code")
+        .unwrap();
+    assert_eq!(
+        (claude.cost_reported_usd, claude.cost_estimated_usd),
+        (None, Some(0.25))
+    );
+}
+
+#[test]
+fn usage_provenance_migration_keeps_v16_snapshots_and_expires_limits_after_reset() {
+    use vc_protocol::*;
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("state.db");
+    let earlier = Connection::open(&file).unwrap();
+    earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    for (version, name, sql) in &MIGRATIONS[..16] {
+        earlier.execute_batch(sql).unwrap();
+        earlier
+            .execute(
+                "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                params![version, name],
+            )
+            .unwrap();
+    }
+    // A snapshot a v16 host stored from Claude Code's stream, whose window has since reset.
+    earlier
+        .execute(
+            "INSERT INTO rate_limit_snapshots VALUES('claude-code','five_hour','allowed',1000,0.5,'2001-09-09T01:00:00Z')",
+            [],
+        )
+        .unwrap();
+    drop(earlier);
+    let mut store = Store::open(&file).unwrap();
+    assert_eq!(
+        check_version(&store.connection).unwrap(),
+        MIGRATIONS.last().unwrap().0
+    );
+    let old = &store.usage_limits().unwrap().limits[0];
+    assert_eq!(old.provenance, Some(Provenance::Reported));
+    assert!(!old.current, "a snapshot past its reset is not current");
+    assert_eq!(old.observed_at, "2001-09-09T01:00:00Z");
+
+    let future = (chrono::Utc::now().timestamp() + 3600) as f64;
+    store
+        .replace_limits(
+            "codex",
+            &[UsageLimit {
+                adapter_id: "codex".into(),
+                window: "primary (5h)".into(),
+                status: None,
+                resets_at: Some(future),
+                utilization: Some(0.4),
+                observed_at: "2026-12-01T10:00:00Z".into(),
+                provenance: Some(Provenance::Reported),
+                current: false,
+            }],
+        )
+        .unwrap();
+    let codex = store
+        .usage_limits()
+        .unwrap()
+        .limits
+        .into_iter()
+        .find(|limit| limit.adapter_id == "codex")
+        .unwrap();
+    assert!(codex.current);
+    assert_eq!(
+        (codex.resets_at, codex.utilization),
+        (Some(future), Some(0.4))
+    );
+    // A later complete report without that window removes it; other adapters keep theirs.
+    store.replace_limits("codex", &[]).unwrap();
+    let left = store.usage_limits().unwrap().limits;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].adapter_id, "claude-code");
+
+    // A turn without a usage report is counted as locally measured with unknown tokens; a
+    // turn with one is not counted twice.
+    let workspace = store.upsert_by_root(temp.path()).unwrap();
+    let mut session: AgentSession = serde_json::from_value(json!({
+        "id":"acp","workspaceId":workspace.id,"adapterId":"cursor-acp","title":"t",
+        "permissionMode":"default","cwd":"/","status":"idle","createdAt":"x","updatedAt":"x","lastSeq":0
+    }))
+    .unwrap();
+    store.agent_insert(&session).unwrap();
+    let user = AgentEvent::UserMessage {
+        text: "hi".into(),
+        context: vec![],
+        proposed_by: None,
+    };
+    let done = AgentEvent::TurnCompleted {
+        stop_reason: None,
+        duration_ms: None,
+        is_error: false,
+    };
+    let cancelled = AgentEvent::TurnCompleted {
+        stop_reason: Some("cancelled".into()),
+        duration_ms: None,
+        is_error: false,
+    };
+    // A cancelled turn is not counted: on a metered account it would read as unpriced.
+    for event in [&user, &done, &user, &done, &user, &cancelled] {
+        store.agent_append(&mut session, event).unwrap();
+    }
+    // A Codeshare guest's funded turn without a usage report stays the guest's.
+    let funded = AgentEvent::UserMessage {
+        text: "hi".into(),
+        context: vec![],
+        proposed_by: Some(ProposedBy {
+            share_id: "share".into(),
+            guest_id: "guest".into(),
+            guest_name: "g".into(),
+            host_name: "h".into(),
+            direct: true,
+        }),
+    };
+    session.id = "funded".into();
+    store.agent_insert(&session).unwrap();
+    for event in [&funded, &done] {
+        store.agent_append(&mut session, event).unwrap();
+    }
+    assert_eq!(store.share_usage("share", "guest").unwrap().0, 1);
+    session.id = "claude".into();
+    session.adapter_id = "claude-code".into();
+    store.agent_insert(&session).unwrap();
+    store.agent_append(&mut session, &user).unwrap();
+    store
+        .agent_append(
+            &mut session,
+            &AgentEvent::Usage {
+                provenance: Provenance::Reported,
+                input_tokens: Some(10),
+                input_tokens_include_cache: None,
+                output_tokens: Some(2),
+                cache_read_tokens: None,
+                cache_write_tokens: None,
+                cost_usd: Some(0.5),
+                cost_provenance: Some(Provenance::Estimated),
+                account_attribution: None,
+                context_window: None,
+                share: None,
+            },
+        )
+        .unwrap();
+    store.agent_append(&mut session, &done).unwrap();
+    store
+        .agent_append(
+            &mut session,
+            &AgentEvent::Error {
+                code: AgentErrorCode::RateLimit,
+                message: "limit".into(),
+                recoverable: true,
+            },
+        )
+        .unwrap();
+    let summary = store
+        .usage_summary(UsageSummaryParams {
+            range: UsageRange::All,
+            workspace_id: None,
+        })
+        .unwrap();
+    let acp = summary
+        .rows
+        .iter()
+        .find(|row| row.adapter_id == "cursor-acp")
+        .unwrap();
+    assert_eq!((acp.sessions, acp.turns), (2, 3));
+    assert_eq!(acp.turns_without_cost, 3);
+    assert_eq!(
+        (acp.input_tokens, acp.output_tokens, acp.cost_reported_usd),
+        (None, None, None)
+    );
+    assert!(acp.token_provenance.is_empty());
+    let claude = summary
+        .rows
+        .iter()
+        .find(|row| row.adapter_id == "claude-code")
+        .unwrap();
+    assert_eq!(claude.turns, 1);
+    // A price-list cost is never in the reported column.
+    assert_eq!(
+        (claude.cost_reported_usd, claude.cost_estimated_usd),
+        (None, Some(0.5))
+    );
+    let today = store.usage_daily(1).unwrap().days.remove(0).per_adapter;
+    let tokens = |id: &str| {
+        today
+            .iter()
+            .find(|row| row.adapter_id == id)
+            .map(|row| (row.tokens, row.turns))
+    };
+    assert_eq!(tokens("cursor-acp"), Some((None, 3)));
+    assert_eq!(tokens("claude-code"), Some((Some(12), 1)));
+    let facts = store.adapter_facts().unwrap();
+    assert!(facts["cursor-acp"].last_success_at.is_some());
+    assert!(facts["cursor-acp"].last_rate_limit_error_at.is_none());
+    assert!(facts["claude-code"].last_rate_limit_error_at.is_some());
+
+    // Devin accounts get a row of reported ACUs; an account with no figure has none.
+    let mut account: ProviderAccount = serde_json::from_value(json!({
+        "id":"devin","provider":"devin","alias":"Team Devin","authMethod":"api_key","envVar":null,
+        "baseUrl":"https://api.devin.ai","enabled":true,"metered":false,"priority":0,
+        "hasSecret":true,"status":null,"createdAt":"x","updatedAt":"x","allowPlainHttp":false
+    }))
+    .unwrap();
+    store.save_provider_account(&account).unwrap();
+    account.id = "devin-empty".into();
+    account.alias = "Unused Devin".into();
+    store.save_provider_account(&account).unwrap();
+    let mut seen: DevinSession = serde_json::from_value(json!({
+        "id":null,"accountId":"devin","sessionId":"devin-1","url":"https://app.devin.ai/sessions/devin-1",
+        "title":null,"prompt":null,"status":"running","statusDetail":null,"lifecycle":null,"environment":"",
+        "acusConsumed":2.5,"acusProvenance":"reported","createdAt":null,"updatedAt":null,
+        "pullRequests":[],"structuredOutput":null,"polledAt":null,"pollError":null
+    }))
+    .unwrap();
+    store.devin_track(&seen, false, &crate::now()).unwrap();
+    seen.session_id = "devin-2".into();
+    seen.acus_consumed = None;
+    store.devin_track(&seen, false, &crate::now()).unwrap();
+    let cloud = store
+        .usage_summary(UsageSummaryParams {
+            range: UsageRange::Days7,
+            workspace_id: None,
+        })
+        .unwrap()
+        .cloud;
+    assert_eq!(cloud.len(), 2);
+    assert_eq!(
+        (cloud[0].account_name.as_str(), cloud[0].sessions),
+        ("Team Devin", 2)
+    );
+    assert_eq!(
+        (cloud[0].acus_consumed, cloud[0].acus_provenance),
+        (Some(2.5), Some(Provenance::Reported))
+    );
+    assert_eq!(
+        (
+            cloud[1].sessions,
+            cloud[1].acus_consumed,
+            cloud[1].acus_provenance
+        ),
+        (0, None, None)
+    );
+
+    store
+        .spending_override(&session, "daily", 5.0, 6.25)
+        .unwrap();
+    assert_eq!(
+        store.spending_overrides("claude").unwrap(),
+        [("daily".to_owned(), 5.0, 6.25)]
+    );
 }

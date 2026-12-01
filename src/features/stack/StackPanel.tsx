@@ -13,6 +13,8 @@ import { useStackCommand } from "./commands";
 import { showError } from "../../shell/toasts";
 import { AccountForm } from "./AccountForm";
 import { authName, modelPrice, statusName, unavailable } from "./model";
+import { limitKey, limitText } from "./usageModel";
+import type { ProviderAvailability } from "../../protocol/generated/ProviderAvailability";
 import { stackStore } from "./StackUI";
 import type { StackUI } from "./StackUI";
 import styles from "./stack.module.css";
@@ -57,8 +59,18 @@ export function StackSidebar() {
     </section>
   );
 }
+const availabilityText: Record<ProviderAvailability["state"], string> = {
+  available: "Available",
+  not_installed: "Not installed",
+  signed_out: "Signed out",
+  rate_limited: "Rate limited",
+  unknown: unavailable,
+};
+const time = (value: string | null | undefined) =>
+  value ? new Date(value).toLocaleString() : unavailable;
+
 function Tools({ ui }: { ui: StackUI }) {
-  const { adapters, limits } = stackStore();
+  const { adapters, limits, codex, availability } = stackStore();
   const showCli = useSetting("agents.showCliIntegrations");
   const groups = new Map<string, typeof adapters>();
   for (const item of visibleAdapters(adapters, showCli).filter(
@@ -93,16 +105,30 @@ function Tools({ ui }: { ui: StackUI }) {
             <h3>{name}</h3>
             {items.map((item) => {
               const { descriptor, status } = item;
-              const auth =
-                status.auth.state === "authenticated"
+              const key = limitKey(descriptor.id);
+              // The vendor CLI's own status command speaks for its ACP variant too.
+              const source =
+                adapters.find(
+                  (a) => a.descriptor.id === key && a.status.installed,
+                ) ?? item;
+              const auth = { ...source.status.auth };
+              if (key === "codex" && codex?.signedIn != null) {
+                auth.state = codex.signedIn ? "authenticated" : "unauthenticated";
+                auth.method = codex.method ?? auth.method;
+                auth.plan = codex.plan ?? auth.plan;
+              }
+              const signIn =
+                auth.state === "authenticated"
                   ? "Signed in"
-                  : status.auth.state === "unauthenticated"
+                  : auth.state === "unauthenticated"
                     ? "Signed out"
                     : unavailable;
-              const rate =
-                descriptor.id === "claude-code"
-                  ? limits.find((item) => item.adapterId === descriptor.id)
-                  : undefined;
+              const reports = limits.filter(
+                (limit) => limitKey(limit.adapterId) === key,
+              );
+              const state = availability.find(
+                (a) => a.adapterId === descriptor.id,
+              );
               return (
                 <article key={descriptor.id}>
                   <h3>
@@ -117,19 +143,45 @@ function Tools({ ui }: { ui: StackUI }) {
                         ? unavailable
                         : descriptor.npmPackage
                           ? "Adapter not installed"
-                          : "Not installed")}{" "}
-                    · {auth}
-                    {status.auth.plan ? ` · ${status.auth.plan}` : ""}
+                          : "Not installed")}
+                  </p>
+                  <p aria-label={`${descriptor.name} account`}>
+                    Sign-in: {signIn} · Method: {auth.method ?? unavailable} ·
+                    Plan: {auth.plan ?? unavailable}
                   </p>
                   <p className={styles.muted}>
                     {descriptor.note ??
                       `Sign-in is handled by ${descriptor.name} itself.`}
                   </p>
-                  <p className={styles.muted}>
-                    {rate
-                      ? `Quota: ${rate.window ?? unavailable} · ${rate.status} · resets ${rate.resetsAt === null ? unavailable : new Date(rate.resetsAt * 1000).toLocaleString()} · ${rate.utilization === null ? unavailable : `${Math.round(rate.utilization * 100)}%`} · reported by Claude Code`
-                      : `Quota: ${unavailable}`}
+                  <p
+                    className={styles.muted}
+                    aria-label={`${descriptor.name} availability`}
+                  >
+                    Status:{" "}
+                    {state
+                      ? state.state === "rate_limited" &&
+                        state.limitedUntil !== null
+                        ? `Rate limited until ${new Date(state.limitedUntil * 1000).toLocaleString()}`
+                        : availabilityText[state.state]
+                      : unavailable}{" "}
+                    · Last successful turn: {time(state?.lastSuccessAt)} · Last
+                    rate limit: {time(state?.lastRateLimitAt)}
                   </p>
+                  {reports.length ? (
+                    reports.map((limit) => (
+                      <p
+                        key={limit.adapterId + limit.window}
+                        className={styles.muted}
+                      >
+                        Quota {limitText(limit, name)}
+                      </p>
+                    ))
+                  ) : (
+                    <p className={styles.muted}>Quota: {unavailable}</p>
+                  )}
+                  {key === "codex" && codex?.problem && (
+                    <p className={styles.muted}>{codex.problem}</p>
+                  )}
                   {!status.installed && descriptor.npmPackage && (
                     <>
                       {status.problems.map((problem) => (

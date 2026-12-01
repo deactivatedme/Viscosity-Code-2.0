@@ -281,6 +281,28 @@ impl SessionManager {
         let adapter = self
             .resolve_adapter(&store, &req.to_adapter_id)?
             .descriptor();
+        if req.fallback == Some(true) {
+            let policy = effective_policy(&store, &source.workspace_id)?;
+            if !policy.fallback.offer {
+                return Err(RpcError::permission_denied(
+                    "Fallback offers are turned off in the routing policy",
+                )
+                .with_details(serde_json::json!({"kind":"fallback_off"})));
+            }
+            let metered = match req.to_adapter_id.strip_prefix("api:") {
+                Some(id) => store
+                    .provider_account(id)
+                    .map_err(db)?
+                    .is_some_and(|account| account.metered),
+                None => false,
+            };
+            if metered && !policy.fallback.allow_metered {
+                return Err(RpcError::permission_denied(
+                    "The routing policy does not allow falling back to metered API accounts",
+                )
+                .with_details(serde_json::json!({"kind":"fallback_metered"})));
+            }
+        }
         self.check_metered(
             &store,
             &req.to_adapter_id,
@@ -804,13 +826,22 @@ impl SessionManager {
                 if account.metered {
                     let policy = effective_policy(&store, &session.workspace_id)?;
                     let (today, month) = store.metered_spend().map_err(db)?;
-                    vc_routing::enforce(
-                        &policy,
-                        true,
-                        today,
-                        month,
-                        req.override_spending_limit.unwrap_or(false),
-                    )?;
+                    if let Err(refusal) = vc_routing::enforce(&policy, true, today, month, false) {
+                        if req.override_spending_limit != Some(true) {
+                            return Err(refusal);
+                        }
+                        // The user chose to send past the limit: keep a record of it.
+                        let details = refusal.details.unwrap_or_default();
+                        store
+                            .spending_override(
+                                &session,
+                                details["limit"].as_str().unwrap_or_default(),
+                                details["limitUsd"].as_f64().unwrap_or_default(),
+                                details["spentUsd"].as_f64().unwrap_or_default(),
+                            )
+                            .map_err(db)?;
+                        tracing::info!(session = %session.id, "metered spending limit overridden by the user");
+                    }
                 }
 
                 let history = store

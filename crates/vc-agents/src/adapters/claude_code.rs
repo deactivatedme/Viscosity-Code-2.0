@@ -13,7 +13,7 @@ pub struct ClaudeParser {
     message_id: Option<String>,
 }
 
-fn auth(text: &str, _: bool) -> AgentAuth {
+pub(crate) fn auth(text: &str, _: bool) -> AgentAuth {
     let Ok(result) = serde_json::from_str::<Value>(text) else {
         return process::unknown_auth();
     };
@@ -343,7 +343,11 @@ impl process::Parser for ClaudeParser {
                 let usage = &row["usage"];
                 let event = AgentEvent::Usage {
                     provenance: Provenance::Reported,
-                    cost_provenance: None,
+                    // The CLI computes `total_cost_usd` from its own price list: an estimate,
+                    // and for a subscription sign-in not a charge.
+                    cost_provenance: row["total_cost_usd"]
+                        .as_f64()
+                        .map(|_| Provenance::Estimated),
                     account_attribution: None,
                     input_tokens_include_cache: None,
                     input_tokens: usage["input_tokens"].as_u64(),

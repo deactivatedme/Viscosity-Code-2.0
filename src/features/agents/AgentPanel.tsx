@@ -43,18 +43,23 @@ import {
 import styles from "./agents.module.css";
 import { SessionFacts } from "./SessionDetails";
 import { lifecycleText, usageNote } from "./sessionFacts";
+import { limitKey, limitText } from "../stack/usageModel";
 
 export function AgentStatusBar() {
   const { selected, adapters, events, recovering } = agentStore();
-  const limit = stackStore((state) =>
-    state.limits.find((item) => item.adapterId === selected?.adapterId),
-  );
+  const limit = stackStore((state) => {
+    if (!selected) return undefined;
+    const reports = state.limits.filter(
+      (item) => item.adapterId === limitKey(selected.adapterId),
+    );
+    return reports.find((item) => item.current) ?? reports[0];
+  });
   if (!selected) return null;
   const descriptor = adapters.find(
     ({ descriptor }) => descriptor.id === selected.adapterId,
   )?.descriptor;
   const label = descriptor?.name ?? selected.adapterId;
-  // ACP adapters report no limits; never show another adapter's numbers.
+  // Only the agent's own account's reports: an ACP variant shares its CLI's account.
   const acp = descriptor?.kind === "acp";
   return (
     <>
@@ -63,16 +68,13 @@ export function AgentStatusBar() {
       </span>
       <span>{lifecycleText(selected, recovering)}</span>
       <span>ctx {contextUsage(events)}</span>
-      {acp ? (
-        <span>{usageNote(descriptor?.capabilities.manifest)}</span>
+      {limit ? (
+        <span title={limitText(limit, label)}>
+          {limit.window}:{" "}
+          {limit.current ? (limit.status ?? "Unavailable") : "Unavailable"}
+        </span>
       ) : (
-        limit && (
-          <span
-            title={`Utilization: ${limit.utilization === null ? "Unavailable" : Math.round(limit.utilization * 100) + "%"} · Reset: ${limit.resetsAt === null ? "Unavailable" : new Date(limit.resetsAt * 1000).toLocaleString()} · reported by ${label}`}
-          >
-            {limit.window}: {limit.status ?? "Unavailable"}
-          </span>
-        )
+        acp && <span>{usageNote(descriptor?.capabilities.manifest)}</span>
       )}
     </>
   );

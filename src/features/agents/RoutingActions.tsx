@@ -146,7 +146,7 @@ export function SwitchAgent({
           if (!target) return;
           setBusy(true);
           try {
-            if (await ui.handoff(source.id, target)) close();
+            if (await ui.handoff(source.id, target, !offer.manual)) close();
           } catch (error) {
             showError(error);
           } finally {
@@ -154,7 +154,7 @@ export function SwitchAgent({
           }
         },
       }),
-    [target, busy, ui, source.id, close],
+    [target, busy, ui, source.id, close, offer.manual],
   );
   return (
     <ModalFrame

@@ -166,6 +166,8 @@ import type { UsageClear } from "./generated/UsageClear";
 import type { UsageDaily } from "./generated/UsageDaily";
 import type { UsageDailyParams } from "./generated/UsageDailyParams";
 import type { UsageLimits } from "./generated/UsageLimits";
+import type { CodexAccount } from "./generated/CodexAccount";
+import type { ProviderAvailabilities } from "./generated/ProviderAvailabilities";
 import type { UsageSummary } from "./generated/UsageSummary";
 import type { UsageSummaryParams } from "./generated/UsageSummaryParams";
 import type { AccountCreate } from "./generated/AccountCreate";
@@ -431,6 +433,8 @@ export interface Methods {
   "usage.daily": { params: UsageDailyParams; result: UsageDaily };
   "usage.activeSessions": { params: Empty; result: UsageActive };
   "usage.limits": { params: Empty; result: UsageLimits };
+  "usage.codexAccount": { params: Empty; result: CodexAccount };
+  "usage.availability": { params: Empty; result: ProviderAvailabilities };
   "usage.clear": { params: UsageClear; result: Empty };
   "routing.getPolicy": { params: RoutingScope; result: RoutingPolicy };
   "routing.setPolicy": { params: RoutingSet; result: RoutingPolicy };

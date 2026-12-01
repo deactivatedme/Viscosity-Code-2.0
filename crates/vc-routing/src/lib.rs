@@ -18,6 +18,8 @@ pub struct Candidate {
     pub spend_today: f64,
     pub spend_month: f64,
     pub is_default: bool,
+    /// Set while a current limit report says the provider refuses work: its reset time.
+    pub limited_until: Option<String>,
 }
 
 pub fn validate(policy: &RoutingPolicy) -> Result<(), RpcError> {
@@ -80,7 +82,7 @@ pub fn enforce(
             return Ok(());
         };
         return Err(RpcError::conflict(format!("{kind} spending limit reached"))
-            .with_details(serde_json::json!({"limit":kind,"limitUsd":limit,"spentUsd":spent})));
+            .with_details(serde_json::json!({"kind":"spending_limit","limit":kind,"limitUsd":limit,"spentUsd":spent})));
     }
     Ok(())
 }
@@ -92,6 +94,8 @@ fn reason(task: &RoutingTask, policy: &RoutingPolicy, c: &Candidate) -> Option<S
         Some("not signed in".into())
     } else if !c.enabled {
         Some("disabled".into())
+    } else if let Some(until) = &c.limited_until {
+        Some(format!("rate limited until {until}"))
     } else if task.needs_file_access && !c.can_edit_files {
         Some("cannot access files".into())
     } else {
@@ -233,7 +237,27 @@ mod tests {
             spend_today: 0.0,
             spend_month: 0.0,
             is_default: false,
+            limited_until: None,
         }
+    }
+    #[test]
+    fn a_provider_limited_by_a_current_report_is_excluded_until_its_reset() {
+        let mut limited = c("codex-acp");
+        limited.limited_until = Some("2026-12-01T12:00:00+00:00".into());
+        let result = recommend(
+            &RoutingTask {
+                kind: TaskKind::Edit,
+                needs_file_access: true,
+            },
+            &RoutingPolicy::default(),
+            &[limited, c("claude-acp")],
+        );
+        assert_eq!(result.ranked.len(), 1);
+        assert_eq!(result.ranked[0].adapter_id, "claude-acp");
+        assert_eq!(
+            result.excluded[0].reason,
+            "rate limited until 2026-12-01T12:00:00+00:00"
+        );
     }
     #[test]
     fn exclusions_are_ordered_and_every_mode_is_stable() {

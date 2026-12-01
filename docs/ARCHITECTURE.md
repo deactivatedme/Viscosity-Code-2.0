@@ -134,7 +134,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | Unordered (crews) | `crews.list`, `crews.save`, `crews.delete` |
 | Unordered (missions) | `missions.create`, `missions.list`, `missions.get`, `missions.passport` |
 | Unordered (accounts) | `accounts.providers`, `accounts.secretStore`, `accounts.list`, `accounts.create`, `accounts.update`, `accounts.delete`, `accounts.check`, `accounts.models`, `accounts.envVarPresent` |
-| Unordered (usage) | `usage.summary`, `usage.daily`, `usage.activeSessions`, `usage.limits`, `usage.clear` |
+| Unordered (usage) | `usage.summary`, `usage.daily`, `usage.activeSessions`, `usage.limits`, `usage.clear`, `usage.codexAccount`, `usage.availability` |
 | Unordered (routing) | `routing.getPolicy`, `routing.recommend` |
 | Unordered (servers) | `servers.list`, `servers.create`, `servers.connections`, `servers.probe`, `servers.forgetHostKey`, `servers.log`, `servers.terminal.spawn`, `servers.helperStatus`, `servers.daemonStatus`, `servers.latency`, `servers.tools`, `servers.processes`, `servers.daemonLog`, `servers.projects`, `servers.projectRemove`, `servers.terminal.list` |
 | Unordered (tunnels) | `tunnels.add`, `tunnels.list` |
@@ -235,7 +235,7 @@ Planned tables, by phase **(planned)**:
 | Phase | Tables |
 | --- | --- |
 | 2 | `agent_sessions`, `agent_messages`, `agent_events` (also the Agent Timeline source) |
-| 3 | `provider_accounts` (alias, provider, auth method, secret ref, priority, status), `provider_models`, `routing_policies`, `usage_records` (each row tagged `observed` / `reported` / `estimated`) |
+| 3 | `provider_accounts` (alias, provider, auth method, secret ref, priority, status), `provider_models`, `usage_records` (each row tagged `observed` / `reported` / `estimated`), `rate_limit_snapshots`, `spending_overrides` (0017); the routing policy is the settings key `routing.policy` and the keyring entry is keyed by account id |
 | 4 | `servers`, `tunnels`, `known_remote_workspaces`, `connection_log` |
 | 5 | `tasks`, `task_edges`, `task_runs`, `worktrees`, `handoffs`, `approvals` |
 | 6 | `checkpoints`, `project_memory`, `health_runs`, `environment_profiles`, `workflows`, `index_*` |
@@ -288,8 +288,27 @@ Accounts are profiles: provider, alias, auth method, secret reference, priority,
 and discovered models. The routing engine is a pure function `(task, policy, accounts, availability)
 → ranked candidates with reasons`; it recommends and never switches silently. Fallback after an
 explicit provider error is offered to the user, and moving to a metered API always requires
-confirmation. Usage rows carry their provenance (`observed`, `reported`, `estimated`); a metric a
-provider does not expose is shown as "Unavailable".
+confirmation. Usage rows carry their provenance (`reported`: officially reported, `observed`:
+locally measured, `estimated`: an estimate from a price list; an integration whose manifest has
+`usageReporting: unsupported` reads "Unsupported"); a metric a provider does not expose is shown as
+"Unavailable". The dashboard has a row for Claude Code, Codex, OpenCode, Grok Build, each Devin
+account (reported ACUs of followed sessions), each API account and any other agent with recorded
+turns. Limit reports keep their provenance and observed time (migration 0017) and are shown only
+while their reset time is in the future. `usage.codexAccount` reads Codex's sign-in, plan and
+limit windows through `codex app-server` (reads only; docs/INTEGRATIONS.md); a completed read
+replaces every earlier Codex report, so a window Codex no longer names (an API-key or signed-out
+read) is not kept as its last report. Migration 0017 also corrects rows stored before it: Codex
+input already includes cached input, and Claude Code's cost is an estimate. `usage.availability`
+derives a state per adapter and API account (not installed, signed out, rate limited until the
+reported reset, available, unknown) with the last rate-limit refusal and the last successful turn;
+`routing.recommend` excludes a provider while a current report says it is used up. The host
+refuses a send on a metered account past a spending limit (`conflict`, details `kind:
+spending_limit`) unless the request carries `overrideSpendingLimit`, and records the override in
+`spending_overrides` (migration 0017). A handoff taken from the fallback offer (`fallback: true`)
+is refused when the policy turns offers off or forbids metered fallback. The policy governs the
+offer, so it is advisory for a handoff the client did not take from the offer: a manual handoff
+(any agent, at any time) is the user's own choice, and a metered target still needs the
+per-workspace metered consent that every send and handoff to a metered account requires.
 
 ## 8. Remote Development Hub **(implemented)**
 

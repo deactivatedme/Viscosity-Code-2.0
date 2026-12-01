@@ -520,8 +520,9 @@ export class AgentUI {
     };
   }
 
-  async handoff(sessionId: string, toAdapterId: string) {
-    const params = { sessionId, toAdapterId };
+  /** `fallback`: taken from the offer after an error, so the policy's fallback rules apply. */
+  async handoff(sessionId: string, toAdapterId: string, fallback = false) {
+    const params = { sessionId, toAdapterId, fallback };
     let session;
     try {
       session = await this.host.call("agents.handoff", params);

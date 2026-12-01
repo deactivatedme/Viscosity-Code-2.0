@@ -235,3 +235,267 @@ async fn subprocess_cancellation_crash_and_resume_argv() {
         }
     }
 }
+
+/// The captured Codex turn reports `input_tokens` 17253 of which 13952 were cached; the
+/// stored total is input plus output (17258), not input plus cache again (31210).
+#[test]
+fn codex_cached_input_is_counted_once_in_the_stored_total() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = vc_store::Store::open(temp.path().join("state.db")).unwrap();
+    let workspace = store.upsert_by_root(temp.path()).unwrap();
+    let mut session: AgentSession = serde_json::from_value(serde_json::json!({
+        "id":"codex","workspaceId":workspace.id,"adapterId":"codex","title":"t",
+        "permissionMode":"workspace-write","cwd":"/","status":"idle","createdAt":"x","updatedAt":"x","lastSeq":0
+    }))
+    .unwrap();
+    store.agent_insert(&session).unwrap();
+    let events = read(
+        CodexParser {
+            mode: "workspace-write".into(),
+            model: None,
+        },
+        include_str!("../../../fixtures/agent-streams/codex-stream.ndjson"),
+    );
+    for event in &events {
+        store.agent_append(&mut session, event).unwrap();
+    }
+    let summary = store
+        .usage_summary(UsageSummaryParams {
+            range: UsageRange::All,
+            workspace_id: None,
+        })
+        .unwrap();
+    assert_eq!(summary.total_tokens, Some(17258));
+    let row = &summary.rows[0];
+    assert_eq!(
+        (row.turns, row.input_tokens, row.cache_read_tokens),
+        (1, Some(17253), Some(13952))
+    );
+    let today = store.usage_daily(1).unwrap().days.remove(0);
+    assert_eq!(today.per_adapter[0].tokens, Some(17258));
+}
+
+#[test]
+fn claude_rate_limit_snapshot_window_reset_and_utilisation() {
+    let events = read(
+        ClaudeParser::default(),
+        include_str!("../../../fixtures/agent-streams/claude-stream.ndjson"),
+    );
+    let AgentEvent::RateLimit {
+        provenance,
+        status,
+        window,
+        resets_at,
+        utilization,
+    } = &events[0]
+    else {
+        panic!("{:?}", events[0]);
+    };
+    assert_eq!(*provenance, Provenance::Reported);
+    assert_eq!(status, "allowed");
+    assert_eq!(window.as_deref(), Some("seven_day"));
+    assert_eq!(*resets_at, Some(1_800_000_000.0));
+    assert_eq!(*utilization, Some(0.25));
+    // The CLI's own cost figure is an estimate from its price list, never a charge.
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Usage {
+            cost_usd: Some(_),
+            cost_provenance: Some(Provenance::Estimated),
+            ..
+        }
+    )));
+}
+
+#[test]
+fn sign_in_status_parsers_report_state_method_and_plan() {
+    // Output shapes as the adapters read them; written for this test, not captured.
+    let claude = crate::adapters::claude_code::auth(
+        r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}"#,
+        true,
+    );
+    assert_eq!(claude.state, AuthState::Authenticated);
+    assert_eq!(claude.method.as_deref(), Some("claude.ai"));
+    assert_eq!(claude.plan.as_deref(), Some("max"));
+    let out = crate::adapters::claude_code::auth(r#"{"loggedIn":false}"#, false);
+    assert_eq!(
+        (out.state, out.method, out.plan),
+        (AuthState::Unauthenticated, None, None)
+    );
+    assert_eq!(
+        crate::adapters::claude_code::auth("not json", true).state,
+        AuthState::Unknown
+    );
+    let codex = crate::adapters::codex::auth("Logged in using ChatGPT\n", true);
+    assert_eq!(
+        (codex.state, codex.method.as_deref(), codex.plan),
+        (AuthState::Authenticated, Some("ChatGPT"), None)
+    );
+    let key = crate::adapters::codex::auth("Logged in using an API key - sk-proj-***\n", true);
+    assert_eq!(key.method.as_deref(), Some("API key"));
+    assert_eq!(
+        crate::adapters::codex::auth("Not logged in\n", false).state,
+        AuthState::Unauthenticated
+    );
+    assert_eq!(
+        crate::adapters::codex::auth("something else", true).state,
+        AuthState::Unknown
+    );
+}
+
+/// `codex app-server` against the scripted stand-in (no Codex binary was available).
+#[cfg(unix)]
+mod codex_app_server_standin {
+    use crate::adapters::codex_app_server::{SHAPE, read};
+    use std::{path::PathBuf, time::Duration};
+
+    struct Standin {
+        _dir: tempfile::TempDir,
+        path: PathBuf,
+        log: PathBuf,
+    }
+    fn standin(mode: &str) -> Standin {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("codex");
+        let log = dir.path().join("wire.jsonl");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/codex_app_server.py"
+        );
+        // A link, not a written script: executing a file just written races with forks in
+        // other test threads (ETXTBSY).
+        std::os::unix::fs::symlink(fixture, &path).unwrap();
+        std::fs::write(dir.path().join("mode"), mode).unwrap();
+        Standin {
+            _dir: dir,
+            path,
+            log,
+        }
+    }
+    fn wire(standin: &Standin) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(&standin.log)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn handshake_account_and_rate_limit_read() {
+        let codex = standin("chatgpt");
+        let result = read(&codex.path, Duration::from_secs(10), "2026-12-01T00:00:00Z").await;
+        assert_eq!(result.problem, None);
+        assert_eq!(result.signed_in, Some(true));
+        assert_eq!(result.method.as_deref(), Some("ChatGPT"));
+        assert_eq!(result.plan.as_deref(), Some("pro"));
+        let windows = result
+            .limits
+            .iter()
+            .map(|l| {
+                (
+                    l.window.as_str(),
+                    l.utilization,
+                    l.current,
+                    l.status.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            windows,
+            [
+                ("primary (5h)", Some(0.42), true, None),
+                ("secondary (7d)", Some(0.07), true, None)
+            ]
+        );
+        let sent = wire(&codex);
+        let methods = sent
+            .iter()
+            .map(|m| m["method"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            methods,
+            [
+                "initialize",
+                "initialized",
+                "account/read",
+                "account/rateLimits/read"
+            ]
+        );
+        assert!(sent.iter().all(|m| m.get("jsonrpc").is_none()));
+        assert_eq!(sent[0]["params"]["clientInfo"]["name"], "viscosity-code");
+        assert!(sent[1].get("id").is_none(), "initialized is a notification");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_server_request_is_refused_and_the_read_goes_on() {
+        let codex = standin("unknown-request");
+        let result = read(&codex.path, Duration::from_secs(10), "now").await;
+        assert_eq!(result.problem, None);
+        assert_eq!(result.limits.len(), 2);
+        let reply = wire(&codex)
+            .into_iter()
+            .find(|m| m["id"] == "srv-1")
+            .unwrap();
+        assert_eq!(reply["error"]["code"], -32601);
+        assert!(reply.get("result").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_malformed_limit_answer_is_reported_not_guessed() {
+        let codex = standin("malformed");
+        let result = read(&codex.path, Duration::from_secs(10), "now").await;
+        assert_eq!(result.problem.as_deref(), Some(SHAPE));
+        assert!(result.limits.is_empty());
+        assert!(
+            !result.complete,
+            "a malformed answer replaces no stored report"
+        );
+        assert_eq!(result.method.as_deref(), Some("ChatGPT"));
+    }
+
+    #[tokio::test]
+    async fn api_key_and_signed_out_accounts_are_reported_plainly() {
+        let codex = standin("apikey");
+        let result = read(&codex.path, Duration::from_secs(10), "now").await;
+        assert_eq!(result.method.as_deref(), Some("API key"));
+        assert!(result.problem.unwrap().contains("ChatGPT sign-in"));
+        assert!(result.limits.is_empty());
+        assert!(
+            !wire(&codex)
+                .iter()
+                .any(|m| m["method"] == "account/rateLimits/read")
+        );
+        let codex = standin("signedout");
+        let result = read(&codex.path, Duration::from_secs(10), "now").await;
+        assert_eq!(result.signed_in, Some(false));
+        assert!(result.limits.is_empty());
+        assert!(
+            result.complete,
+            "signed out is a complete report: no limits"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_answers_is_stopped_at_the_timeout() {
+        let codex = standin("hang");
+        let started = std::time::Instant::now();
+        let result = read(&codex.path, Duration::from_secs(1), "now").await;
+        assert_eq!(
+            result.problem.as_deref(),
+            Some("Codex app-server did not answer within 1 s")
+        );
+        assert!(started.elapsed() < Duration::from_secs(6));
+        assert_eq!(result.signed_in, None);
+        assert!(!result.complete, "a failed read replaces no stored report");
+    }
+
+    #[tokio::test]
+    async fn a_line_without_end_is_cut_at_the_cap_and_reported_as_a_shape_failure() {
+        let codex = standin("longline");
+        let started = std::time::Instant::now();
+        let result = read(&codex.path, Duration::from_secs(20), "now").await;
+        assert_eq!(result.problem.as_deref(), Some(SHAPE));
+        assert!(!result.complete);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+}

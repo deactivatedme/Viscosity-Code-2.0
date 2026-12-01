@@ -6,12 +6,21 @@ import type { UsageSummary } from "../../protocol/generated/UsageSummary";
 import type { UsageRange } from "../../protocol/generated/UsageRange";
 import type { UsageDay } from "../../protocol/generated/UsageDay";
 import type { UsageActive } from "../../protocol/generated/UsageActive";
-import type { UsageRow } from "../../protocol/generated/UsageRow";
 import { showError } from "../../shell/toasts";
 import { useStackCommand } from "./commands";
 import { stackStore } from "./StackUI";
 import type { StackUI } from "./StackUI";
-import { axis, compact, quantity, usd, unavailable } from "./usageModel";
+import {
+  axis,
+  compact,
+  limitText,
+  providerUsage,
+  provenanceText,
+  quantity,
+  usd,
+  unavailable,
+} from "./usageModel";
+import type { ProviderUsage } from "./usageModel";
 import styles from "./stack.module.css";
 
 const colors = ["--vc-fg-0", "--vc-fg-2", "--vc-info", "--vc-ok", "--vc-warn"];
@@ -39,7 +48,7 @@ function history({
     Math.max(
       0,
       ...days.map((day) =>
-        day.perAdapter.reduce((sum, a) => sum + a.tokens, 0),
+        day.perAdapter.reduce((sum, a) => sum + (a.tokens ?? 0), 0),
       ),
     ),
   );
@@ -92,7 +101,7 @@ function Chart({
                   <g
                     tabIndex={0}
                     role="img"
-                    aria-label={`${day.date}: ${day.perAdapter.map((a) => `${name(a.adapterId)} ${a.tokens} tokens, ${a.turns} turns`).join("; ")}`}
+                    aria-label={`${day.date}: ${day.perAdapter.map((a) => `${name(a.adapterId)} ${quantity(a.tokens)} tokens, ${a.turns} turns`).join("; ")}`}
                     onFocus={() => setSelected(day.date)}
                     onBlur={() => setSelected(undefined)}
                     onMouseEnter={() => setSelected(day.date)}
@@ -106,7 +115,7 @@ function Chart({
                       fill="transparent"
                     />
                     {day.perAdapter.map((a) => {
-                      const bar = (a.tokens / scale.max) * height;
+                      const bar = ((a.tokens ?? 0) / scale.max) * height;
                       offset += bar;
                       return (
                         <rect
@@ -153,10 +162,22 @@ function Chart({
     </section>
   );
 }
-function Row({ row }: { row: UsageRow }) {
+const columns = [
+  "Provider",
+  "Sessions",
+  "Turns",
+  "Input",
+  "Output",
+  "Cache read / write",
+  "Provenance",
+  "Cost (reported)",
+  "Cost (estimate)",
+  "ACUs",
+];
+function Row({ row }: { row: ProviderUsage }) {
   return (
     <tr>
-      <th scope="row">{row.adapterName}</th>
+      <th scope="row">{row.name}</th>
       <td>{quantity(row.sessions)}</td>
       <td>{quantity(row.turns)}</td>
       <td>{quantity(row.inputTokens)}</td>
@@ -165,17 +186,75 @@ function Row({ row }: { row: UsageRow }) {
         {quantity(row.cacheReadTokens)} / {quantity(row.cacheWriteTokens)}
       </td>
       <td>
-        {row.tokenProvenance.length
-          ? row.tokenProvenance.map((kind) => (
+        {row.provenance.length
+          ? row.provenance.map((kind) => (
               <small className={styles.tag} key={kind}>
                 {kind}
               </small>
             ))
-          : unavailable}
+          : row.unsupported
+            ? "Unsupported"
+            : unavailable}
       </td>
       <td>{usd(row.costReportedUsd)}</td>
       <td>{usd(row.costEstimatedUsd)}</td>
+      <td>{quantity(row.acus)}</td>
     </tr>
+  );
+}
+function totalRow(summary: UsageSummary): ProviderUsage {
+  const t = summary.totals;
+  const acus = summary.cloud.reduce<number | null>(
+    (sum, c) =>
+      c.acusConsumed === null ? sum : (sum ?? 0) + c.acusConsumed,
+    null,
+  );
+  return {
+    key: "total",
+    name: "Total",
+    sessions: t.sessions,
+    turns: t.turns,
+    inputTokens: t.inputTokens,
+    outputTokens: t.outputTokens,
+    cacheReadTokens: t.cacheReadTokens,
+    cacheWriteTokens: t.cacheWriteTokens,
+    provenance: t.tokenProvenance.map(provenanceText),
+    costReportedUsd: t.costReportedUsd,
+    costEstimatedUsd: t.costEstimatedUsd,
+    acus,
+    unsupported: false,
+  };
+}
+/** One row per provider; a metric nobody reported reads "Unavailable", never a number. */
+export function ProviderUsageTable({
+  rows,
+  total,
+}: {
+  rows: ProviderUsage[];
+  total?: ProviderUsage;
+}) {
+  return (
+    <div className={styles.tableScroll}>
+      <table aria-label="Usage summary">
+        <thead>
+          <tr>
+            {columns.map((s) => (
+              <th key={s}>{s}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <Row key={row.key} row={row} />
+          ))}
+        </tbody>
+        {total && (
+          <tfoot>
+            <Row row={total} />
+          </tfoot>
+        )}
+      </table>
+    </div>
   );
 }
 function ActiveSessionLink({
@@ -279,38 +358,17 @@ export function UsagePanel({ ui }: { ui: StackUI }) {
         choices={ranges.map(([value, label]) => ({ value, label }))}
         onChange={setRange}
       />
-      <div className={styles.tableScroll}>
-        <table aria-label="Usage summary">
-          <thead>
-            <tr>
-              {[
-                "Agent",
-                "Sessions",
-                "Turns",
-                "Input",
-                "Output",
-                "Cache read / write",
-                "Provenance",
-                "Reported",
-                "Estimated",
-              ].map((s) => (
-                <th key={s}>{s}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {summary?.rows.map((row) => (
-              <Row key={row.adapterId} row={row} />
-            ))}
-          </tbody>
-          {summary && (
-            <tfoot>
-              <Row row={summary.totals} />
-            </tfoot>
-          )}
-        </table>
-      </div>
-      {summary && (
+      <ProviderUsageTable
+        rows={providerUsage(summary, adapters, accounts)}
+        total={summary && totalRow(summary)}
+      />
+      <p className={styles.muted}>
+        Sessions and turns are counted by this app (locally measured). Token and
+        cost figures carry their provenance: officially reported by the
+        provider&rsquo;s tool or API, locally measured, or an estimate from a
+        price list. An estimate is not a charge. Unsupported: the integration
+        does not report usage. Devin ACUs cover the sessions this app follows.
+      </p>      {summary && (
         <p className={styles.muted}>
           {quantity(summary.totals.turnsWithoutCost)} turns without cost.
         </p>
@@ -336,16 +394,10 @@ export function UsagePanel({ ui }: { ui: StackUI }) {
               {limits.map((limit) => (
                 <li key={limit.adapterId + ":" + limit.window}>
                   {names.get(limit.adapterId) ?? limit.adapterId} ·{" "}
-                  {limit.window}: {limit.status ?? unavailable} ·{" "}
-                  {limit.utilization === null
-                    ? unavailable
-                    : `${Math.round(limit.utilization * 100)}%`}
-                  {" · resets "}
-                  {limit.resetsAt === null
-                    ? unavailable
-                    : new Date(limit.resetsAt * 1000).toLocaleString()}
-                  {" · observed "}
-                  {new Date(limit.observedAt).toLocaleString()}
+                  {limitText(
+                    limit,
+                    names.get(limit.adapterId) ?? limit.adapterId,
+                  )}
                 </li>
               ))}
             </ul>

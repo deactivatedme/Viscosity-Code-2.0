@@ -421,7 +421,7 @@ export const registry = {
   "agents.showCliIntegrations": setting(
     "agents.showCliIntegrations",
     "Show CLI integrations",
-    "Also list the direct CLI integrations for Claude Code and Codex (these report token usage and rate limits; ACP does not)",
+    "Also list the direct CLI integrations for Claude Code and Codex (these report token usage, and Claude Code its rate limits)",
     { type: "boolean", default: false },
   ),
   "agents.acp.custom": setting(

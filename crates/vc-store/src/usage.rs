@@ -47,10 +47,7 @@ pub(crate) fn record(
                 (None, false)
             };
             let cost = cost_usd.filter(|cost| cost.is_finite() && *cost >= 0.0);
-            let cost_kind = cost.map(|_| match cost_provenance.unwrap_or(*p) {
-                Provenance::Estimated => "estimated",
-                _ => "reported",
-            });
+            let cost_kind = cost.map(|_| provenance(cost_provenance.unwrap_or(*p)));
             let sql_token =
                 |token: Option<u64>| token.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
             db.execute("INSERT INTO usage_records(ts,workspace_id,session_id,adapter_id,account_id,model,provenance,
@@ -63,20 +60,115 @@ pub(crate) fn record(
                     share.as_ref().map(|share| share.share_id.as_str()),share.as_ref().map(|share| share.guest_id.as_str())])?;
         }
         AgentEvent::RateLimit {
+            provenance: p,
             window,
             status,
             resets_at,
             utilization,
-            ..
-        } => {
-            db.execute("INSERT INTO rate_limit_snapshots VALUES(?1,?2,?3,?4,?5,?6)
-                ON CONFLICT(adapter_id,window) DO UPDATE SET status=excluded.status,resets_at=excluded.resets_at,
-                utilization=excluded.utilization,observed_at=excluded.observed_at",
-                params![session.adapter_id,window.as_deref().unwrap_or("Unavailable"),status,resets_at.map(|value|value as i64),utilization,ts])?;
+        } => save_limit(
+            db,
+            &session.adapter_id,
+            &UsageLimit {
+                adapter_id: session.adapter_id.clone(),
+                window: window.clone().unwrap_or_else(|| "Unavailable".into()),
+                status: Some(status.clone()),
+                resets_at: *resets_at,
+                utilization: *utilization,
+                observed_at: ts.into(),
+                provenance: Some(*p),
+                current: false,
+            },
+        )?,
+        // A turn that ended without a usage report is still a turn: it is counted as locally
+        // measured, with every token and cost figure unknown. A cancelled turn did not finish,
+        // so it is not counted (it would read as an unpriced turn on a metered account).
+        AgentEvent::TurnCompleted { stop_reason, .. }
+            if stop_reason.as_deref() != Some("cancelled") =>
+        {
+            let reported: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_events WHERE session_id=?1 AND kind='usage' AND seq>
+                    coalesce((SELECT max(seq) FROM agent_events WHERE session_id=?1 AND kind='userMessage'),0))",
+                [&session.id],
+                |row| row.get(0),
+            )?;
+            if !reported {
+                // A Codeshare guest's funded send stays attributed to the guest.
+                let prompt: Option<String> = db
+                    .query_row(
+                        "SELECT payload_json FROM agent_events WHERE session_id=?1 AND kind='userMessage' ORDER BY seq DESC LIMIT 1",
+                        [&session.id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let share = match prompt.and_then(|text| serde_json::from_str(&text).ok()) {
+                    Some(AgentEvent::UserMessage {
+                        proposed_by: Some(author),
+                        ..
+                    }) if author.direct => Some(UsageShare {
+                        share_id: author.share_id,
+                        guest_id: author.guest_id,
+                    }),
+                    _ => None,
+                };
+                record(
+                    db,
+                    session,
+                    &AgentEvent::Usage {
+                        provenance: Provenance::Observed,
+                        input_tokens: None,
+                        input_tokens_include_cache: None,
+                        output_tokens: None,
+                        cache_read_tokens: None,
+                        cache_write_tokens: None,
+                        cost_usd: None,
+                        cost_provenance: None,
+                        account_attribution: None,
+                        context_window: None,
+                        share,
+                    },
+                    ts,
+                )?;
+            }
         }
         _ => {}
     }
     Ok(())
+}
+
+fn save_limit(db: &Connection, adapter_id: &str, limit: &UsageLimit) -> Result<()> {
+    db.execute(
+        "INSERT INTO rate_limit_snapshots(adapter_id,window,status,resets_at,utilization,observed_at,provenance)
+        VALUES(?1,?2,?3,?4,?5,?6,?7)
+        ON CONFLICT(adapter_id,window) DO UPDATE SET status=excluded.status,resets_at=excluded.resets_at,
+        utilization=excluded.utilization,observed_at=excluded.observed_at,provenance=excluded.provenance",
+        params![
+            adapter_id,
+            limit.window,
+            limit.status,
+            limit.resets_at.map(|value| value as i64),
+            limit.utilization,
+            limit.observed_at,
+            provenance(limit.provenance.unwrap_or(Provenance::Reported))
+        ],
+    )?;
+    Ok(())
+}
+fn parse_provenance(text: &str) -> Option<Provenance> {
+    match text {
+        "reported" => Some(Provenance::Reported),
+        "observed" => Some(Provenance::Observed),
+        "estimated" => Some(Provenance::Estimated),
+        _ => None,
+    }
+}
+
+/// What the store knows about an adapter's recent turns.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct AdapterFacts {
+    /// The newest turn that completed without an error and was not cancelled.
+    pub last_success_at: Option<String>,
+    /// The newest turn error the adapter classified as a rate limit.
+    pub last_rate_limit_error_at: Option<String>,
 }
 
 #[derive(Default)]
@@ -111,10 +203,11 @@ impl Totals {
             self.provenance.insert(row.kind.clone());
         }
         if let Some(cost) = row.cost {
-            let total = if row.cost_kind.as_deref() == Some("estimated") {
-                &mut self.estimated
-            } else {
+            // A cost this app measured itself is not a vendor report: it counts as an estimate.
+            let total = if row.cost_kind.as_deref() == Some("reported") {
                 &mut self.reported
+            } else {
+                &mut self.estimated
             };
             *total = Some(total.unwrap_or_default() + cost);
         } else {
@@ -228,7 +321,31 @@ impl Store {
             }
             totals.append(&record);
         }
+        let mut cloud = Vec::new();
+        if params.workspace_id.is_none() {
+            let mut statement = self.connection.prepare(
+                "SELECT a.id,a.alias,count(d.id),sum(d.acus_consumed),max(d.acus_provenance)
+                FROM provider_accounts a LEFT JOIN devin_sessions d ON d.account_id=a.id
+                    AND (?1 IS NULL OR julianday(coalesce(d.created_at,d.tracked_at))>=julianday(?1))
+                WHERE a.provider=?2 GROUP BY a.id ORDER BY a.alias,a.id",
+            )?;
+            let mut rows = statement.query(params![cutoff, DEVIN_PROVIDER])?;
+            while let Some(row) = rows.next()? {
+                let acus: Option<f64> = row.get(3)?;
+                cloud.push(UsageCloudRow {
+                    provider: DEVIN_PROVIDER.into(),
+                    account_id: row.get(0)?,
+                    account_name: row.get(1)?,
+                    sessions: row.get(2)?,
+                    acus_consumed: acus,
+                    acus_provenance: acus
+                        .and(row.get::<_, Option<String>>(4)?)
+                        .and_then(|text| parse_provenance(&text)),
+                });
+            }
+        }
         Ok(UsageSummary {
+            cloud,
             first_recorded_at,
             total_tokens,
             rows: groups
@@ -245,7 +362,8 @@ impl Store {
             .checked_sub_days(Days::new(days.saturating_sub(1) as u64))
             .unwrap_or(today);
         let mut statement=self.connection.prepare("SELECT date(ts,'localtime'),adapter_id,
-            total(coalesce(input_tokens,0)+coalesce(output_tokens,0)+CASE WHEN input_includes_cache THEN 0 ELSE coalesce(cache_read_tokens,0)+coalesce(cache_write_tokens,0) END),
+            CASE WHEN count(input_tokens)+count(output_tokens)+count(cache_read_tokens)+count(cache_write_tokens)=0 THEN NULL ELSE
+            total(coalesce(input_tokens,0)+coalesce(output_tokens,0)+CASE WHEN input_includes_cache THEN 0 ELSE coalesce(cache_read_tokens,0)+coalesce(cache_write_tokens,0) END) END,
             count(*) FROM usage_records WHERE date(ts,'localtime') BETWEEN ?1 AND ?2 GROUP BY 1,2 ORDER BY 1,2")?;
         let mut grouped = BTreeMap::<String, Vec<UsageDailyAdapter>>::new();
         let mut rows = statement.query(params![first.to_string(), today.to_string()])?;
@@ -255,7 +373,7 @@ impl Store {
                 .or_default()
                 .push(UsageDailyAdapter {
                     adapter_id: row.get(1)?,
-                    tokens: row.get::<_, f64>(2)? as u64,
+                    tokens: row.get::<_, Option<f64>>(2)?.map(|n| n as u64),
                     turns: row.get(3)?,
                 });
         }
@@ -301,20 +419,92 @@ impl Store {
     }
 
     pub fn usage_limits(&self) -> Result<UsageLimits> {
-        let mut statement=self.connection.prepare("SELECT adapter_id,window,status,resets_at,utilization,observed_at FROM rate_limit_snapshots ORDER BY observed_at DESC,adapter_id,window")?;
+        let now = Utc::now().timestamp() as f64;
+        let mut statement=self.connection.prepare("SELECT adapter_id,window,status,resets_at,utilization,observed_at,provenance FROM rate_limit_snapshots ORDER BY observed_at DESC,adapter_id,window")?;
         let limits = statement
             .query_map([], |r| {
+                let resets_at = r.get::<_, Option<i64>>(3)?.map(|n| n as f64);
                 Ok(UsageLimit {
                     adapter_id: r.get(0)?,
                     window: r.get(1)?,
                     status: r.get(2)?,
-                    resets_at: r.get::<_, Option<i64>>(3)?.map(|n| n as f64),
+                    resets_at,
                     utilization: r.get(4)?,
                     observed_at: r.get(5)?,
+                    provenance: parse_provenance(&r.get::<_, String>(6)?),
+                    // After the reset the provider has not said anything about the new window.
+                    current: resets_at.is_some_and(|reset| reset > now),
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(UsageLimits { limits })
+    }
+
+    /// A provider's complete limit report read outside an agent turn (Codex
+    /// `account/rateLimits/read`): it replaces every earlier report kept for `adapter_id`, so a
+    /// window the provider no longer reports is not shown as its last report.
+    pub fn replace_limits(&mut self, adapter_id: &str, limits: &[UsageLimit]) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        tx.execute(
+            "DELETE FROM rate_limit_snapshots WHERE adapter_id=?1",
+            [adapter_id],
+        )?;
+        for limit in limits {
+            save_limit(&tx, adapter_id, limit)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Per adapter id: the newest successful turn and the newest rate-limit error.
+    pub fn adapter_facts(&self) -> Result<BTreeMap<String, AdapterFacts>> {
+        let mut facts = BTreeMap::<String, AdapterFacts>::new();
+        let mut statement = self.connection.prepare(
+            "SELECT s.adapter_id,
+                max(CASE WHEN e.kind='turnCompleted' AND json_extract(e.payload_json,'$.isError')=0
+                    AND coalesce(json_extract(e.payload_json,'$.stopReason'),'')<>'cancelled' THEN e.ts END),
+                max(CASE WHEN e.kind='error' AND json_extract(e.payload_json,'$.code')='rate_limit' THEN e.ts END)
+            FROM agent_sessions s JOIN agent_events e ON e.session_id=s.id AND e.kind IN ('turnCompleted','error')
+            GROUP BY s.adapter_id",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            facts.insert(
+                row.get(0)?,
+                AdapterFacts {
+                    last_success_at: row.get(1)?,
+                    last_rate_limit_error_at: row.get(2)?,
+                },
+            );
+        }
+        Ok(facts)
+    }
+
+    /// Records that the user sent past a spending limit on a metered account.
+    pub fn spending_override(
+        &self,
+        session: &AgentSession,
+        kind: &str,
+        limit_usd: f64,
+        spent_usd: f64,
+    ) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO spending_overrides(ts,session_id,workspace_id,adapter_id,limit_kind,limit_usd,spent_usd)
+            VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![Utc::now().to_rfc3339(), session.id, session.workspace_id, session.adapter_id, kind, limit_usd, spent_usd],
+        )?;
+        Ok(())
+    }
+
+    /// The spending-limit overrides recorded for a session: (limit kind, limit, spent).
+    pub fn spending_overrides(&self, session_id: &str) -> Result<Vec<(String, f64, f64)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT limit_kind,limit_usd,spent_usd FROM spending_overrides WHERE session_id=?1 ORDER BY id",
+        )?;
+        let rows = statement
+            .query_map([session_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
     }
 
     pub fn clear_usage(&mut self) -> Result<()> {

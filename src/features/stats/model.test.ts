@@ -4,6 +4,7 @@ import { activityLevels, statsMetrics } from "./model";
 
 const usage: UsageSummary = {
   rows: [],
+  cloud: [],
   firstRecordedAt: null,
   totalTokens: null,
   totals: {

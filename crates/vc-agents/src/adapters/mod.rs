@@ -1,5 +1,6 @@
 pub mod claude_code;
 pub mod codex;
+pub mod codex_app_server;
 pub mod http_api;
 use crate::process::{cap, scrub};
 use serde_json::Value;

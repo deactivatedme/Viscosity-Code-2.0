@@ -47,7 +47,7 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | 1d | Server packaging, setup script, password auth test | Done, reviewed, repaired (not yet committed) |
 | 2a | OpenCode and Grok Build over ACP, capability manifest, lifecycle | Implemented, not yet reviewed (not yet committed). OpenCode and Grok Build are verified against scripted stand-ins only: no vendor binary or account exists here |
 | 2b | Devin REST v3 cloud adapter | Implemented, not yet reviewed (not yet committed). Verified only against a local conformance server written from the research; the live Devin API was not contacted and field names rest on the vendor's beta SDK |
-| 2c | Codex account and limit reads, usage corrections | Not started |
+| 2c | Codex account and limit reads, usage corrections | Implemented, not yet reviewed (not yet committed). Codex app-server reads verified only against a scripted stand-in: no Codex binary or account exists here |
 | 3a | Handoff package v2, rate-limit classification, fallback offer | Not started |
 | 3b | Orchestrator: cancelled turn, timeouts, reassignment, retry in place | Not started |
 | 3c | Agents dashboard | Not started |
@@ -67,7 +67,7 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | D Connection failure: desktop stays responsive, local sessions available, remote sessions recover known state | Implemented | Remote daemon outlives the connection; the UI follows the host's SSH reconnect with backoff, shows the last diagnostic, offers Work Locally; same `instanceId` continues the turn, a new one shows it interrupted | Text streamed during the gap is not replayed until the final message; `host.eventsLost` is not handled by every view. Unverified on: desktop webview, `systemd --user`, a separate machine | Playwright `e2e/remote.spec.ts` (SSH cut twice, remote service ended once), `e2e/reconnect.spec.ts`; `cargo test -p viscosityd`; Vitest `reconnect.test.ts`, `eventLog.test.ts`, `AgentUI.test.ts` |
 | E Devin: delegate a GitHub issue, inspect real cloud-session status and artifacts | Partial | Devin API account (key in the credential store, organisation id), issue URL validated, prompt shown and spend confirmed against the named account, cloud session created, polled, listed with status as reported, pull requests, structured output, ACUs, messages, send, terminate | Live verification is Blocked without a Devin `cog_` key; GitHub issue references through `gh` (4b); audit record (4a) | `e2e/devin.spec.ts` and `crates/vc-host/src/devin_tests.rs` against a local conformance server only |
 | F Security: sensitive action is displayed, user approves or rejects, decision is recorded | Partial | Permission requests are shown and answered for Claude Code (MCP bridge) and ACP agents; request and decision are stored as session events and appear in the Timeline | No durable audit log; a cancelled turn records a denial indistinguishable from the user's; chosen option and actor are not stored; native Codex never asks; destructive Git methods take no host-side confirmation (4a) | `crates/viscosityd/tests/agents.rs:166`, `:519-614`; Playwright `e2e/agents.spec.ts:206` |
-| G Honest usage: no remaining usage exposed, dashboard shows unavailable | Partial | Unknown values render "Unavailable"; "Quota: Unavailable" for tools without a snapshot; reported and estimated cost are separate | Codex totals double-count cached input; limit snapshots never expire; the quota card is wired to one adapter id; ACP sessions are absent from the ledger; no "unsupported" class (2c) | `src/features/stack/usageModel.ts`; Playwright `e2e/routing.spec.ts` (usage row). No test for an adapter with unsupported usage |
+| G Honest usage: no remaining usage exposed, dashboard shows unavailable | Implemented | Every named provider, each Devin account and each API account has a dashboard row; a metric nobody reported reads "Unavailable", an integration without usage reporting reads "Unsupported"; limit reports read "Unavailable" after their reset; Codex totals count cached input once | Live provider data for Codex limits (stand-in only), OpenCode and Grok Build | `usage.test.tsx` ("every named provider gets a row…"); `usage_provenance_migration_keeps_v16_snapshots_and_expires_limits_after_reset`; `codex_cached_input_is_counted_once_in_the_stored_total`; Playwright `e2e/routing.spec.ts` (usage row) |
 | H Restart recovery: projects, task history, provider configs, resumable sessions | Partial | Workspaces, settings, accounts, servers, sessions and missions persist; turns left running are marked interrupted and resume where the vendor supports it; unsaved editor buffers are restored | A mission interrupted while planning cannot be re-planned; retrying an interrupted task discards its worktree; a permission request pending at a crash is never closed (3b, 4a) | `restarting_an_agent_host_interrupts_running_sessions` (`crates/vc-host/src/tests.rs:427`); `mission_tests.rs:454`; Playwright `e2e/editor.spec.ts` |
 
 ## §2 Providers
@@ -398,27 +398,27 @@ Standalone handoff today is `HandoffPassport` (`crates/vc-protocol/src/agents.rs
 | Requirement | Status | Evidence | Package | Notes |
 | --- | --- | --- | --- | --- |
 | Unified dashboard: Claude | Implemented | `src/features/stack/UsagePanel.tsx`; `e2e/routing.spec.ts` | — | |
-| Unified dashboard: Codex | Partial | `crates/vc-store/src/usage.rs` | 2c | Tokens only, and totals are inflated (see defects) |
+| Unified dashboard: Codex | Implemented | `codex_cached_input_is_counted_once_in_the_stored_total` (`vc-agents/src/tests.rs`); `usage_tests.rs` | 2c | Reported tokens per turn; plan and limit windows through `codex app-server` (scripted stand-in only) |
 | Unified dashboard: OpenCode | Partial | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Reported tokens per turn; no cost, plan or allowance over ACP. Scripted stand-in only (no vendor binary here) |
 | Unified dashboard: Grok Build | Partial | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Reported tokens and cost per turn; no plan or allowance. Scripted stand-in only (no vendor binary here) |
-| Unified dashboard: Devin | Partial | Devin view (`src/features/devin/DevinPanel.tsx`) | 2b | Reported ACUs per session and for followed sessions; not in the usage ledger (`usage_records` is per agent turn); remaining quota Unavailable |
-| Unified dashboard: future providers | Partial | `src/features/stack/StackPanel.tsx:63-70` | 2c | The tool list follows registered adapters; the quota card is tied to one adapter id |
-| Authenticated account | Partial | `claude_code.rs:30-38` | 2c | Sign-in method only; identity is not shown; ACP variants report unknown |
-| Plan or entitlement | Partial | `claude auth status` | 2c | Claude only |
+| Unified dashboard: Devin | Implemented | `UsageSummary.cloud`; `usage_provenance_migration_keeps_v16_snapshots_and_expires_limits_after_reset` (`vc-store`); `usage.test.tsx` | 2b, 2c | One row per Devin account with reported ACUs of followed sessions; remaining quota Unavailable |
+| Unified dashboard: future providers | Implemented | `providerUsage` (`src/features/stack/usageModel.ts`); `usage.test.tsx` | 2c | Any agent with recorded turns gets a row; the quota card reads stored reports for any adapter |
+| Authenticated account | Partial | `sign_in_status_parsers_report_state_method_and_plan`; Tools card "Sign-in · Method · Plan" | 2c | Sign-in state and method from each documented status command, shown for the ACP variant too; account identity (e-mail) is deliberately not read. OpenCode reads Unavailable: `opencode auth list --format json` is documented but its output schema is not, and no binary was available to capture it |
+| Plan or entitlement | Partial | `claude auth status`; Codex `account/read` | 2c | Claude and Codex (ChatGPT sign-in); others Unavailable |
 | Model availability | Partial | ACP model selector; API model discovery | 2c | Native CLI lists are hard-coded |
-| Remaining usage | Partial | Claude `rate_limit_event` | 2c | Claude only |
-| Reset information | Partial | same | 2c | Never expired after the reset passes |
-| Rate-limit status | Partial | same | 2c, 3a | No rate-limited provider state; routing ignores it |
-| API costs | Partial | `crates/vc-providers/src/tests.rs` | 2c | Estimated only where the provider lists prices; Claude's reported figure is shown beside billed cost |
+| Remaining usage | Partial | Claude `rate_limit_event`; Codex `account/rateLimits/read` | 2c | Claude and Codex only; Codex against a stand-in |
+| Reset information | Implemented | `UsageLimit.current`; `usage.test.tsx` | 2c | A report past its reset reads Unavailable with the time it was last reported |
+| Rate-limit status | Implemented | `usage.availability`; `an_exhausted_codex_report_is_stored_shown_and_keeps_codex_out_of_routing` | 2c | CLI and ACP limit errors are still not classified as rate limits (3a) |
+| API costs | Partial | `crates/vc-providers/src/tests.rs`; `claude_rate_limit_snapshot_window_reset_and_utilisation` | 2c | Estimated only where the provider lists prices; Claude Code's `total_cost_usd` is an estimate column, never reported |
 | Session usage | Partial | per-turn usage in the conversation | 2c | No per-session summary |
-| Provider availability | Partial | `AdapterStatus`; `AccountStatus` | 2c | Install and sign-in probe; last manual API check |
-| Distinguish reported / measured / estimated / unsupported | Partial | `crates/vc-store/src/tests.rs:295` | 2c | Only `reported` and `estimated` are produced; no `unsupported` |
-| Never fabricate remaining percentages or reset times | Partial | `claude_code.rs:323-357` (taken from the stream only) | 2c | A stale snapshot is still shown as current |
+| Provider availability | Implemented | `usage.availability` (`crates/vc-host/src/usage.rs`) | 2c | Installed, signed in, rate limited until the reported reset, last rate-limit refusal, last successful turn |
+| Distinguish reported / measured / estimated / unsupported | Implemented | `docs/INTEGRATIONS.md` ("Quota and usage data"); `usage_provenance_migration_keeps_v16_snapshots_and_expires_limits_after_reset`; `usage.test.tsx` | 2c | Turns without a report are `observed`; "Unsupported" from the manifest |
+| Never fabricate remaining percentages or reset times | Implemented | `claude_rate_limit_snapshot_window_reset_and_utilisation`; `windows_resets_and_utilisation_are_read_as_reported`; `usage.test.tsx` | 2c | |
 | Multiple account profiles only where permitted | Implemented | `crates/vc-providers/src/accounts.rs` | — | API-key profiles only; subscription profiles are not implemented |
 | No pooling or bypassing limits | Implemented | `crates/vc-store/src/accounts.rs:52` | — | Priority only orders the list |
 | Automatic failover to another authorized provider | Partial | `e2e/routing.spec.ts` | 3a | An explicit offer, by design; no automatic switch |
 | Paid API fallback opt-in | Implemented | `sessions.rs:302-329`; `e2e/routing.spec.ts` | — | |
-| Configurable spending limits | Partial | `crates/vc-routing/src/lib.rs:361` | None | A limit never triggers for models without a provider price |
+| Configurable spending limits | Partial | `a_metered_send_over_its_limit_is_refused_unless_overridden_and_the_override_is_kept` | 2c | Enforced by the host; overrides recorded (`spending_overrides`). A limit never triggers for models without a provider price |
 
 ## §11 UI and design system
 
@@ -651,16 +651,16 @@ State is "Fixed in" a package, or "Open" with the package that will address it.
 | Passport `constraints` and `next_action` are static strings | `actor.rs:501`, `:472-476` | Open (3a) |
 | `docs/ROADMAP.md` P3b says "Context Passport handoff"; the standalone handoff is a thinner structure | `docs/ROADMAP.md` | Open (3a) |
 | Fallback offer never appears for subscription agents (no rate-limit code from CLI or ACP) | `claude_code.rs:373-377`, `codex.rs:176-182`, `acp/transport.rs:523-535` | Open (3a) |
-| `RoutingFallback.offer` and `allow_metered` have no backend consumer | `crates/vc-protocol/src/routing.rs:35-40` | Open (3a) |
-| Codex totals double-count cached input | `codex.rs:156`, `crates/vc-store/src/usage.rs:219-226` | Open (2c) |
-| Quota display wired to adapter id `claude-code` | `src/features/stack/StackPanel.tsx:106-109` | Open (2c) |
-| Limit snapshots never expire; stale figures shown as current | `usage.rs:318-324` | Open (2c) |
-| `Provenance::Observed` is never produced; a non-estimated cost is always labelled "reported" | `usage.rs:9`, `:50-53` | Open (2c) |
-| `docs/INTEGRATIONS.md` says stream token counts are "observed"; the code tags them "reported" | `docs/INTEGRATIONS.md` ("Quota and usage data") | Open (2c) |
-| `docs/INTEGRATIONS.md` describes multiple subscription logins per CLI; nothing implements it | `docs/INTEGRATIONS.md` ("Multiple accounts") | Open (no package) |
+| `RoutingFallback.offer` and `allow_metered` have no backend consumer | `crates/vc-protocol/src/routing.rs:35-40` | Fixed in 2c: `agents.handoff` with `fallback: true` applies both. A handoff without the flag is a manual handoff and is not governed by the offer policy; a metered target still needs metered consent (ARCHITECTURE §7) |
+| Codex totals double-count cached input | `codex.rs:156`, `crates/vc-store/src/usage.rs:219-226` | Fixed in 2c, including rows stored earlier (migration 0017; `usage_provenance_migration_corrects_v16_codex_tokens_and_claude_costs`) |
+| Quota display wired to adapter id `claude-code` | `src/features/stack/StackPanel.tsx:106-109` | Fixed in 2c |
+| Limit snapshots never expire; stale figures shown as current | `usage.rs:318-324` | Fixed in 2c (shown as Unavailable after the reset; rows are kept as the last report; a completed Codex read replaces every earlier Codex report) |
+| `Provenance::Observed` is never produced; a non-estimated cost is always labelled "reported" | `usage.rs:9`, `:50-53` | Fixed in 2c; Claude Code costs stored earlier become estimates (migration 0017); a cancelled turn records no observed row |
+| `docs/INTEGRATIONS.md` says stream token counts are "observed"; the code tags them "reported" | `docs/INTEGRATIONS.md` ("Quota and usage data") | Fixed in 2c |
+| `docs/INTEGRATIONS.md` describes multiple subscription logins per CLI; nothing implements it | `docs/INTEGRATIONS.md` ("Multiple accounts") | Fixed in 2c (the text now says it is not implemented) |
 | `docs/INTEGRATIONS.md` Claude row lists `--input-format stream-json`; the adapter does not pass it | `claude_code.rs:105-114` | Open (4c) |
-| `AgentAuth.method` is captured and never displayed | `claude_code.rs:36` | Open (no package) |
-| Sign-in parsers have no test on captured output; the rate-limit fixture test asserts kinds only | `crates/vc-agents/src/tests.rs:19-36` | Open (4c) |
+| `AgentAuth.method` is captured and never displayed | `claude_code.rs:36` | Fixed in 2c |
+| Sign-in parsers have no test on captured output; the rate-limit fixture test asserts kinds only | `crates/vc-agents/src/tests.rs:19-36` | Partly fixed in 2c: window, reset and utilisation asserted on the captured stream; sign-in parsers tested on written examples, not captures |
 | OS keyring path never exercised | `crates/vc-secrets/src/lib.rs:170-185` | Open (Blocked: needs a desktop session on each OS) |
 | `docs/ARCHITECTURE.md` describes an adapter trait, a `terminal` kind and a `sessions.*` namespace that do not exist | `docs/ARCHITECTURE.md:256-279`, `:169` | Open (4c) |
 | `docs/ARCHITECTURE.md` lists tables that do not exist (`known_remote_workspaces`, `routing_policies`, `tasks`, `handoffs`, `approvals`) | `docs/ARCHITECTURE.md:235-237`, `:171` | Open (4c) |

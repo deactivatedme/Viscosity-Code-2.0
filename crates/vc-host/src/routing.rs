@@ -36,6 +36,7 @@ impl Host {
             .adapters;
         let mut accounts = self.accounts.list()?;
         accounts.retain(|account| chat_provider(&account.provider));
+        let availability = self.availability(&adapters, &accounts)?;
         let store = lock(&self.store)?;
         let (today, month) = store.metered_spend().map_err(store_error)?;
         let settings = store.get_all("user").map_err(store_error)?;
@@ -47,6 +48,16 @@ impl Host {
             .or_else(|| settings.get("agents.defaultAdapter"))
             .and_then(|value| value.as_str())
             .unwrap_or("claude-code");
+        // A provider whose current limit report says it refuses work is not recommended
+        // until the reported reset.
+        let limited = |id: &str| {
+            availability
+                .iter()
+                .find(|a| a.adapter_id == id)
+                .and_then(|a| a.limited_until)
+                .and_then(|until| chrono::DateTime::from_timestamp(until as i64, 0))
+                .map(|until| until.to_rfc3339())
+        };
         let mut candidates = adapters
             .into_iter()
             .filter(|a| a.descriptor.kind != "http-api")
@@ -54,6 +65,7 @@ impl Host {
                 let id = a.descriptor.id;
                 Candidate {
                     is_default: id == preferred,
+                    limited_until: limited(&id),
                     adapter_id: id,
                     name: a.descriptor.name,
                     kind: a.descriptor.kind,
@@ -70,23 +82,8 @@ impl Host {
             })
             .collect::<Vec<_>>();
         for account in accounts {
+            let found = super::usage::account_auth(&account);
             let alias = account.alias;
-            let last_check = account
-                .status
-                .as_ref()
-                .filter(|status| status.checked_at >= account.updated_at);
-            let found = if last_check
-                .is_some_and(|status| status.state == AccountStatusKind::AuthFailed)
-                || account.auth_method != AccountAuth::None && !account.has_secret
-            {
-                AuthState::Unauthenticated
-            } else if account.auth_method == AccountAuth::None
-                || last_check.is_some_and(|status| status.state == AccountStatusKind::Ok)
-            {
-                AuthState::Authenticated
-            } else {
-                AuthState::Unknown
-            };
             let price = store
                 .provider_models(&account.id)
                 .map_err(store_error)?
@@ -99,6 +96,7 @@ impl Host {
             let id = format!("api:{}", account.id);
             candidates.push(Candidate {
                 is_default: id == preferred,
+                limited_until: limited(&id),
                 adapter_id: id,
                 name: alias,
                 kind: "http-api".into(),

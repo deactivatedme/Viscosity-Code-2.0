@@ -205,6 +205,8 @@ handlers! {
     "usage.activeSessions" => usage_active,
     "usage.limits" => usage_limits,
     "usage.clear" => usage_clear,
+    "usage.codexAccount" => usage_codex,
+    "usage.availability" => usage_availability,
     "routing.getPolicy" => routing_policy,
     "routing.setPolicy" => routing_set,
     "routing.recommend" => routing_recommend,
@@ -1267,6 +1269,8 @@ mod adapter_contract_tests;
 
 #[cfg(test)]
 mod arena_tests;
+#[cfg(test)]
+mod usage_tests;
 
 #[cfg(test)]
 mod share_tests;

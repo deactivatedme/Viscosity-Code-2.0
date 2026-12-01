@@ -12,6 +12,7 @@ mod missions;
 mod servers;
 mod timeline;
 mod usage;
+pub use usage::AdapterFacts;
 
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
@@ -100,6 +101,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         16,
         "0016_devin.sql",
         include_str!("../migrations/0016_devin.sql"),
+    ),
+    (
+        17,
+        "0017_usage_provenance.sql",
+        include_str!("../migrations/0017_usage_provenance.sql"),
     ),
 ];
 

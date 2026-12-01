@@ -106,6 +106,8 @@ const methods = {
   "usage.activeSessions": true,
   "usage.limits": true,
   "usage.clear": true,
+  "usage.codexAccount": true,
+  "usage.availability": true,
   "routing.getPolicy": true,
   "routing.setPolicy": true,
   "routing.recommend": true,

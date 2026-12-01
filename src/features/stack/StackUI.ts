@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import type { AgentAdapterInfo } from "../../protocol/generated/AgentAdapterInfo";
 import type { UsageLimit } from "../../protocol/generated/UsageLimit";
+import type { CodexAccount } from "../../protocol/generated/CodexAccount";
+import type { ProviderAvailability } from "../../protocol/generated/ProviderAvailability";
 import type { AccountCreate } from "../../protocol/generated/AccountCreate";
 import type { AccountUpdate } from "../../protocol/generated/AccountUpdate";
 import type { AccountModel } from "../../protocol/generated/AccountModel";
@@ -24,6 +26,9 @@ type State = {
   limits: UsageLimit[];
   unpriced: string[];
   usageRevision: number;
+  /** The last Codex account and limit read through `codex app-server`. */
+  codex?: CodexAccount;
+  availability: ProviderAvailability[];
 };
 const initial: State = {
   accounts: [],
@@ -35,6 +40,8 @@ const initial: State = {
   limits: [],
   unpriced: [],
   usageRevision: 0,
+  codex: undefined,
+  availability: [],
 };
 export const stackStore = create<State>(() => initial);
 export class StackUI {
@@ -112,6 +119,23 @@ export class StackUI {
       this.usageChanged(),
     ]);
     if (this.alive) stackStore.setState({ adapters });
+    const codex = adapters.some(
+      ({ descriptor, status }) =>
+        (descriptor.id === "codex" || descriptor.id === "codex-acp") &&
+        status.installed,
+    );
+    await Promise.all([this.availability(), codex && this.codexAccount()]);
+  }
+  async availability() {
+    const { providers } = await this.host.call("usage.availability", {});
+    if (this.alive) stackStore.setState({ availability: providers });
+  }
+  /** Starts `codex app-server` for one read of the account and its plan limits. */
+  async codexAccount() {
+    const codex = await this.host.call("usage.codexAccount", {});
+    if (!this.alive) return;
+    stackStore.setState({ codex });
+    await Promise.all([this.limits(), this.availability()]);
   }
   signIn(adapter: AgentAdapterInfo) {
     return this.agents()?.signIn(adapter);

@@ -444,6 +444,12 @@
     "usage.clear": {
       "access": "denied"
     },
+    "usage.codexAccount": {
+      "access": "denied"
+    },
+    "usage.availability": {
+      "access": "denied"
+    },
     "routing.getPolicy": {
       "access": "denied"
     },

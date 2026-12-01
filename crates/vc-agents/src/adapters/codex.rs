@@ -12,7 +12,7 @@ pub struct CodexParser {
     pub model: Option<String>,
 }
 
-fn auth(text: &str, success: bool) -> AgentAuth {
+pub(crate) fn auth(text: &str, success: bool) -> AgentAuth {
     let s = text.to_ascii_lowercase();
     if s.contains("not logged in") {
         return AgentAuth {
@@ -154,7 +154,8 @@ impl process::Parser for CodexParser {
                         provenance: Provenance::Reported,
                         cost_provenance: None,
                         account_attribution: None,
-                        input_tokens_include_cache: None,
+                        // `input_tokens` already contains `cached_input_tokens` (OpenAI semantics).
+                        input_tokens_include_cache: Some(true),
                         input_tokens: usage["input_tokens"].as_u64(),
                         output_tokens: usage["output_tokens"].as_u64(),
                         cache_read_tokens: usage["cached_input_tokens"].as_u64(),

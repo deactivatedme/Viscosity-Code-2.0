@@ -22,7 +22,7 @@ is implemented; implementation status is tracked in `docs/ROADMAP.md`.
 | Provider | Surface we will use | Kind | Auth owner | Verified |
 | --- | --- | --- | --- | --- |
 | Claude Code | `claude -p --output-format stream-json --input-format stream-json --verbose --include-partial-messages`; sessions via `--session-id` / `--resume`; permissions via `--permission-mode` and `--permission-prompt-tool` | native-cli | the `claude` binary (subscription sign-in or the user's API key) | Local: v2.1.332 help and `claude auth status`. Docs: `code.claude.com/docs/en/headless`, `.../legal-and-compliance` |
-| OpenAI Codex | `codex exec --json` (JSONL events), `codex exec resume`, `-s` sandbox modes, `-C` working dir. `codex app-server` exists but is marked experimental, so it is not the default | native-cli | the `codex` binary (`codex login`: ChatGPT sign-in or API key) | Local: codex-cli 0.172.0 help and `codex login status` |
+| OpenAI Codex | `codex exec --json` (JSONL events), `codex exec resume`, `-s` sandbox modes, `-C` working dir. `codex app-server` exists but is marked experimental, so it is not used for turns; it is used only to read account and plan limits (`usage.codexAccount`) | native-cli | the `codex` binary (`codex login`: ChatGPT sign-in or API key) | Local: codex-cli 0.172.0 help and `codex login status` |
 | Devin (ACP) | `devin acp --process-model in-process` | acp | Devin CLI | 3000.15.14 negotiated v1 and opened a session. The first prompt required sign-in. File edits and resume were unverified. |
 | Claude Code (ACP) | [`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/README.md) | acp | Adapter and Claude Code | 0.113.0 negotiated v1. Text, an exact two-byte file write, and `session/load` passed. No API-key or OAuth-token environment variables were supplied. The result is consistent with the existing Claude Code sign-in. The adapter did not identify the credential it used. |
 | Codex (ACP) | [`codex-acp`](https://github.com/agentclientprotocol/codex-acp/blob/main/README.md) | acp | Adapter and Codex | 2.12.1 negotiated v1. Text, an exact two-byte file write, and `session/load` passed in the advertised default `agent` mode. The adapter included Codex and used its existing authentication without a key supplied by this app. |
@@ -84,16 +84,29 @@ its adapter is implemented, and the result recorded here.
 
 ### Quota and usage data
 
-Only data a tool or API reports through a documented interface is shown as "reported". Token counts
-taken from a stream's usage events are "observed". Cost computed from a price list is an "estimate"
-and is labelled as such. Subscription quota that a vendor shows only inside its own interactive UI is
-"Unavailable"; we do not scrape it.
+Every usage figure carries one of the owner's four classes. The wire value (`Provenance`) and the
+dashboard label:
+
+| Class | Wire | Meaning | Produced by |
+| --- | --- | --- | --- |
+| Officially reported | `reported` | The vendor's tool or API sent the number through a documented interface | Token counts from Claude Code's `result`, `codex exec`'s `turn.completed`, OpenCode's `usage`, Grok Build's `_meta.usage`, an API account's stream; Grok Build's cost in ticks; Devin's `acus_consumed`; limit reports from Claude Code's `rate_limit_event` and Codex `account/rateLimits/read` |
+| Locally measured | `observed` | This app counted it | Sessions and turns; a turn that ended without a usage report is recorded as `observed` with every token and cost figure unknown |
+| Estimate | `estimated` | Computed from a price list | An API account's cost from the provider's model prices; Claude Code's `total_cost_usd`, which the CLI computes from its own price list (for a subscription sign-in it is not a charge) |
+| Unsupported | (none) | The integration does not report usage at all | An adapter whose manifest has `usageReporting: unsupported`; its row reads "Unsupported" where a class would be |
+
+A cost is shown as reported only when the vendor reported the amount; nothing computed from a price
+list is labelled as billed. A value nobody reported reads "Unavailable", never zero. A limit report
+is shown only while it is the provider's last report for the current window (its reset time is
+known and in the future); afterwards it reads "Unavailable" with the time it was last reported.
+Subscription quota that a vendor shows only inside its own interactive UI is "Unavailable"; we do
+not scrape it.
 
 ### Multiple accounts
 
 Several API keys for the same provider are supported as separate profiles. Several subscription
-logins for the same vendor CLI are supported only through that CLI's documented profile or
-config-directory mechanism, each profile isolated, and switching is always an explicit user action.
+logins for the same vendor CLI are not implemented. If they are added, it will be only through that
+CLI's documented profile or config-directory mechanism, each profile isolated, with switching always
+an explicit user action.
 
 ### Phase 2a CLI verification
 
@@ -163,7 +176,7 @@ Evidence marks used below:
 
 | Provider | Surface this project uses | Kind | Launch vector or base URL | Sign-in owner |
 | --- | --- | --- | --- | --- |
-| Codex | `codex-acp` for turns; native `codex app-server` only to read account, plan and rate limits | acp (+ app-server reads) | `["codex-acp"]` or `["npx","-y","@agentclientprotocol/codex-acp"]`; `["codex","app-server","--listen","stdio://"]` | Codex (`codex login`) |
+| Codex | `codex-acp` for turns; native `codex app-server` only to read account, plan and rate limits | acp (+ app-server reads) | `["codex-acp"]` or `["npx","-y","@agentclientprotocol/codex-acp"]`; `["codex","app-server"]` (stdio is its default transport) | Codex (`codex login`) |
 | OpenCode | `opencode acp` (OpenCode 2) | acp | `["opencode","acp"]` | OpenCode (`opencode auth login`) |
 | Grok Build | `grok agent stdio` | acp | `["grok","agent","--no-leader","stdio"]`, env `GROK_DISABLE_AUTOUPDATER=1` | Grok Build (`grok login`) |
 | Devin (cloud) | REST API v3 | cloud-api | `https://api.devin.ai`, paths `/v3/organizations/{org_id}/...` | a `cog_` key the user creates and supplies |
@@ -274,6 +287,28 @@ restricting a third-party app driving Codex under a user's ChatGPT sign-in. From
 `openai/codex`, both SDKs and codex-acp are Apache-2.0. Constraints this project keeps: sign-in stays
 inside Codex, the app never holds ChatGPT credentials, plan limits are read-only data. The owner
 should read OpenAI's current terms and the Codex auth and pricing pages before distribution.
+
+**App-server reads as implemented (2026-12-01).** `usage.codexAccount` starts the Codex
+executable the native adapter would run (`agents.codex.executable`, else `codex` on PATH) as
+`codex app-server`, whose default transport is stdio; `--listen` is not passed, so a release
+without that flag behaves the same. It writes newline-delimited JSON without a `jsonrpc` member and
+accepts inbound messages with or without one; sends `initialize` (`clientInfo` name
+`viscosity-code`, no experimental capabilities), the `initialized` notification, `account/read`,
+and, for a ChatGPT sign-in only, `account/rateLimits/read`; then closes stdin and stops the process
+(killed with its group after 2 s). The whole read is bounded to 20 s. Server notifications are
+ignored and every server request is answered with JSON-RPC error `-32601`. From `account/read` it
+keeps the sign-in (`account` null means signed out), the method (`apiKey` is "API key", `chatgpt`
+is "ChatGPT") and `planType`; the e-mail address is never read. An API-key sign-in is reported as
+"Codex plan limits are read only for a ChatGPT sign-in" and no limit read is sent. From the
+snapshot it keeps `primary` and `secondary` (`usedPercent` / 100, `resetsAt`, the window length in
+the label) and `rateLimitReachedType` as the status of the used-up window (of every window when
+none is at 100 %). `rateLimitsByLimitId`, credits and `account/usage/read` are not read. Any answer
+of another shape is reported as "Codex did not return limits in the expected form" and nothing is
+stored. Limits are stored under the adapter id `codex`; `codex-acp` uses the same account and
+shows them too. Agent turns stay on `codex-acp` and `codex exec`. **No Codex binary or account was
+available**: this was exercised only against a scripted stand-in
+(`crates/vc-agents/tests/fixtures/codex_app_server.py`) that reproduces the wire format above, not
+against Codex.
 
 **As implemented (2026-12-01).** Both agents are rows of `AcpAdapter::builtins()` and use the
 generic ACP v1 client. The client never sends `authenticate` to them: an agent that answers
