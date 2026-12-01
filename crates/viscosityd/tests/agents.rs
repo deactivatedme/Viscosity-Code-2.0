@@ -4,7 +4,7 @@ mod wire;
 use anyhow::{Context, Result, anyhow, ensure};
 use futures_util::SinkExt;
 use serde_json::{Value, json};
-use std::{collections::VecDeque, process::Stdio, time::Duration};
+use std::{collections::VecDeque, path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::TcpStream,
@@ -1223,5 +1223,184 @@ async fn verify_live_shadow_review() -> Result<()> {
                 .await?;
         }
     }
+    Ok(())
+}
+
+/// A stand-in for the vendor CLI: it records each start and then waits, so the turn stays
+/// running until the host stops it.
+#[cfg(unix)]
+#[tokio::test]
+async fn owned_agent_turn_is_listed_restarted_and_stopped() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut fixture = Fixture::start().await?;
+    let executable = fixture.root.path().join("agent-fixture");
+    std::fs::write(
+        &executable,
+        r#"#!/bin/sh
+input=$(cat)
+printf '%s\n' "$input" >> starts
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-session"}'
+exec sleep 60
+"#,
+    )?;
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755))?;
+    fixture
+        .wire
+        .call(
+            "settings.set",
+            json!({"scope":"user","key":"agents.claude.executable","value":executable}),
+        )
+        .await?;
+    let id = fixture.session("claude-code", "plan", None).await?;
+    fixture
+        .wire
+        .call(
+            "agents.send",
+            json!({"sessionId":id,"text":"keep going, then write to dev@example.com"}),
+        )
+        .await?;
+    let starts = fixture.root.path().join("starts");
+    // The listed agent process, once the stand-in has been started `count` times.
+    async fn agent(fixture: &mut Fixture, starts: &Path, count: usize) -> Result<Value> {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let owned = fixture.wire.call("host.processes", json!({})).await?;
+                let started = std::fs::read_to_string(starts).unwrap_or_default();
+                if started.lines().count() == count
+                    && let Some(process) = owned
+                        .as_array()
+                        .and_then(|list| list.iter().find(|process| process["kind"] == "agent"))
+                {
+                    return anyhow::Ok(process.clone());
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await?
+    }
+    let first = agent(&mut fixture, &starts, 1).await?;
+    assert_eq!(first["owner"], id.as_str());
+    assert_eq!(first["label"], "claude-code");
+    assert!(first["startedAt"].is_string());
+    let pid = first["pid"].as_u64().context("agent pid")?;
+    assert!(Path::new(&format!("/proc/{pid}")).exists());
+    if cfg!(target_os = "linux") {
+        assert!(
+            first["rssKib"].as_u64().is_some_and(|rss| rss > 0),
+            "{first}"
+        );
+    }
+
+    // Restart: the turn is cancelled and the same prompt starts a new process.
+    fixture
+        .wire
+        .call("host.processRestart", json!({ "pid": pid }))
+        .await?;
+    let second = agent(&mut fixture, &starts, 2).await?;
+    assert_ne!(second["pid"], first["pid"]);
+    assert_eq!(second["owner"], id.as_str());
+    // The address was redacted before the first turn was started: the restarted turn gets
+    // the very prompt the first one got.
+    assert_eq!(
+        std::fs::read_to_string(&starts)?,
+        "keep going, then write to [redacted]\nkeep going, then write to [redacted]\n"
+    );
+    // The first process is gone, and its pid is no longer the host's to stop.
+    let refused = fixture
+        .wire
+        .call("host.processStop", json!({ "pid": pid }))
+        .await
+        .err()
+        .context("stopped a process the host no longer owns")?;
+    assert!(
+        refused.to_string().contains("permission_denied"),
+        "{refused}"
+    );
+
+    fixture
+        .wire
+        .call("host.processStop", json!({ "pid": second["pid"] }))
+        .await?;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let owned = fixture.wire.call("host.processes", json!({})).await?;
+            let stored = fixture
+                .wire
+                .call("agents.getSession", json!({"sessionId":id}))
+                .await?;
+            if owned == json!([]) && stored["session"]["status"] == "idle" {
+                return anyhow::Ok(stored);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await??;
+    let stored = fixture
+        .wire
+        .call("agents.getSession", json!({"sessionId":id}))
+        .await?;
+    let prompts = stored["events"]
+        .as_array()
+        .context("events")?
+        .iter()
+        .filter(|entry| entry["event"]["type"] == "userMessage")
+        .count();
+    assert_eq!(prompts, 2, "the restart sent the prompt once more");
+
+    // A restart that cannot send the prompt again is refused while the turn is still
+    // running: the attached file now leads outside the workspace.
+    let notes = fixture.root.path().join("notes.txt");
+    std::fs::write(&notes, "a note")?;
+    fixture
+        .wire
+        .call(
+            "agents.send",
+            json!({"sessionId":id,"text":"read the note","context":[{"kind":"file","path":"notes.txt"}]}),
+        )
+        .await?;
+    let listed = |owned: &Value| {
+        owned
+            .as_array()
+            .and_then(|list| list.iter().find(|process| process["kind"] == "agent"))
+            .cloned()
+    };
+    let third = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let owned = fixture.wire.call("host.processes", json!({})).await?;
+            // Listed, and the stand-in has recorded this start.
+            if let Some(process) = listed(&owned)
+                && std::fs::read_to_string(&starts)?.contains("read the note")
+            {
+                return anyhow::Ok(process);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await??;
+    std::fs::remove_file(&notes)?;
+    std::os::unix::fs::symlink("/", &notes)?;
+    let started = std::fs::read_to_string(&starts)?;
+    let refused = fixture
+        .wire
+        .call("host.processRestart", json!({ "pid": third["pid"] }))
+        .await
+        .err()
+        .context("restarted with context outside the workspace")?;
+    assert!(
+        refused.to_string().contains("path_outside_workspace"),
+        "{refused}"
+    );
+    let owned = fixture.wire.call("host.processes", json!({})).await?;
+    assert_eq!(
+        listed(&owned).map(|process| process["pid"].clone()),
+        Some(third["pid"].clone()),
+        "the refused restart ended the turn"
+    );
+    assert_eq!(std::fs::read_to_string(&starts)?, started);
+    fixture
+        .wire
+        .call("host.processStop", json!({ "pid": third["pid"] }))
+        .await?;
     Ok(())
 }

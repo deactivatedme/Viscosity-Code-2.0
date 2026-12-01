@@ -10,7 +10,7 @@ import { Timeline } from "../timeline/Timeline";
 import type { AgentUI } from "../agents/AgentUI";
 import { CheckpointDiffPane } from "../checkpoints/CheckpointDiffPane";
 import { ServerView } from "../remote/RemoteView";
-import { remoteStore } from "../remote/RemoteUI";
+import { LOCAL_HOST, remoteStore } from "../remote/RemoteUI";
 import type { RemoteNavigation } from "../remote/RemoteUI";
 import type { ServerProfile } from "../../protocol/generated/ServerProfile";
 import { ThemeStudio } from "../themeStudio/ThemeStudio";
@@ -92,7 +92,9 @@ function Tab({
   const label =
     toolLabel[tabInfo.kind] ??
     (tabInfo.kind === "server"
-      ? (serverName ?? "Remote Server")
+      ? tabInfo.path === LOCAL_HOST
+        ? "This Computer"
+        : (serverName ?? "Remote Server")
       : tabInfo.kind === "theme-studio"
         ? "Theme Studio"
         : tabInfo.kind === "stats-card"

@@ -29,6 +29,7 @@ pub struct Tunnel {
 struct Runtime {
     state: String,
     reason: Option<String>,
+    diagnostic: Option<vc_protocol::SshDiagnostic>,
     task: Option<AbortHandle>,
 }
 impl Drop for Runtime {
@@ -48,6 +49,7 @@ impl Tunnel {
             runtime: Mutex::new(Runtime {
                 state: "unreachable".into(),
                 reason: None,
+                diagnostic: None,
                 task: None,
             }),
             connections: AtomicU64::new(0),
@@ -70,6 +72,7 @@ impl Tunnel {
             connections: self.connections.load(Ordering::Relaxed),
             bytes_sent: self.sent.load(Ordering::Relaxed),
             bytes_received: self.received.load(Ordering::Relaxed),
+            diagnostic: runtime.diagnostic.clone(),
         }
     }
 
@@ -80,6 +83,7 @@ impl Tunnel {
         }
         runtime.state = "unreachable".into();
         runtime.reason = Some(reason.into());
+        runtime.diagnostic = None;
     }
 
     pub async fn check(self: &Arc<Self>, transport: Arc<Transport>) -> Result<()> {
@@ -95,6 +99,7 @@ impl Tunnel {
                     let error: crate::Failure = error.into();
                     runtime.state = error.0.kind.clone();
                     runtime.reason = Some(error.to_string());
+                    runtime.diagnostic = Some((*error.0).clone());
                     return Err(error);
                 }
             }
@@ -114,6 +119,7 @@ impl Tunnel {
                 }
                 runtime.state = "unreachable".into();
                 runtime.reason = Some(error.to_string());
+                runtime.diagnostic = Some((*error.0).clone());
                 return Err(error);
             }
         }
@@ -146,6 +152,7 @@ impl Tunnel {
         }
         runtime.state = "active".into();
         runtime.reason = None;
+        runtime.diagnostic = None;
         Ok(())
     }
 }

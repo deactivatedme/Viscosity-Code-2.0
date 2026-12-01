@@ -247,7 +247,7 @@ pub(crate) async fn run(server: Server, mut inbox: mpsc::UnboundedReceiver<Comma
     let mut docs = Documents::new();
     let mut attempts = 0;
     loop {
-        let abort = match server.start().await {
+        let crash = match server.start().await {
             Ok(mut child) => {
                 for (uri, doc) in &mut docs {
                     let _ = opened(&child.peer, uri, doc).await;
@@ -260,21 +260,39 @@ pub(crate) async fn run(server: Server, mut inbox: mpsc::UnboundedReceiver<Comma
                         attempts = 0;
                         continue;
                     }
-                    Exit::Crash(message) => message,
+                    Exit::Halted => None,
+                    Exit::Crash(message) => Some(message),
                 }
             }
-            Err(error) => error.message,
+            Err(error) => Some(error.message),
         };
-        server.message(1, abort);
-        server.state(LspState::Crashed);
+        let halted = crash.is_none();
+        let retry_at = match crash {
+            Some(message) => {
+                server.message(1, message);
+                server.state(LspState::Crashed);
+                let at = RETRY.get(attempts).map(|delay| Instant::now() + *delay);
+                attempts += 1;
+                at
+            }
+            // Stopped on request: it waits for a document to need it, not for a retry.
+            None => {
+                server.message(
+                    3,
+                    "Stopped on request. It starts again when an open document is edited or saved."
+                        .into(),
+                );
+                server.state(LspState::Starting);
+                attempts = 0;
+                None
+            }
+        };
         for uri in docs.keys() {
             server.notification(
                 "textDocument/publishDiagnostics",
                 json!({"uri":uri,"diagnostics":[]}),
             );
         }
-        let retry_at = RETRY.get(attempts).map(|delay| Instant::now() + *delay);
-        attempts += 1;
         loop {
             tokio::select! {
                 _ = until(retry_at) => break,
@@ -284,7 +302,13 @@ pub(crate) async fn run(server: Server, mut inbox: mpsc::UnboundedReceiver<Comma
                         attempts = 0;
                         break;
                     }
-                    Some(Command::SyncAction(action, uri, doc)) => { stage(&server, &mut docs, action, uri, doc); }
+                    Some(Command::Halt) => {}
+                    Some(Command::SyncAction(action, uri, doc)) => {
+                        stage(&server, &mut docs, action, uri, doc);
+                        if halted && !matches!(action, SyncAction::Close) {
+                            break;
+                        }
+                    }
                     Some(Command::Request(_, _, _, reply)) => { let _ = reply.send(Err(RpcError::unavailable("Language server disconnected"))); }
                 }
             }
@@ -295,6 +319,8 @@ pub(crate) async fn run(server: Server, mut inbox: mpsc::UnboundedReceiver<Comma
 enum Exit {
     Stopped,
     Restart,
+    /// Stopped on request, with its documents kept.
+    Halted,
     Crash(String),
 }
 
@@ -436,6 +462,10 @@ async fn cycle(
             Some(Command::Restart) => {
                 child.close().await;
                 return Exit::Restart;
+            }
+            Some(Command::Halt) => {
+                child.close().await;
+                return Exit::Halted;
             }
             None | Some(Command::Stop) => {
                 child.close().await;

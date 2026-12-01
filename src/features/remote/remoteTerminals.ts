@@ -40,6 +40,39 @@ export class RemoteTerminals {
           if (!state.queue && !this.exits.has(id)) this.replay(id, state);
       }),
     ];
+    void this.rediscover().catch(showError);
+  }
+  /**
+   * Finds the SSH terminals still running in the host and shows a tab for each that has
+   * none, so they survive a reload of this page.
+   */
+  async rediscover() {
+    const [profiles, states] = await Promise.all([
+      this.host.call("servers.list", {}),
+      this.host.call("servers.connections", {}),
+    ]);
+    for (const { connectionId, serverId, state } of states) {
+      if (state !== "connected") continue;
+      const name = profiles.find(({ id }) => id === serverId)?.options.name;
+      const running = await this.host.call("servers.terminal.list", {
+        connectionId,
+      });
+      remoteTerminalStore.setState(({ tabs, active }) => {
+        const found = running
+          .filter(
+            (item) => !tabs.some((tab) => tab.terminalId === item.terminalId),
+          )
+          .map(({ terminalId }) => ({
+            connectionId,
+            terminalId,
+            label: `${name ?? "Server"}: shell`,
+          }));
+        return {
+          tabs: [...tabs, ...found],
+          active: active ?? found[0]?.terminalId,
+        };
+      });
+    }
   }
   dispose() {
     this.stops.forEach((stop) => stop());

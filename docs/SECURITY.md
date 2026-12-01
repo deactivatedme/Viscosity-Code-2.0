@@ -247,3 +247,10 @@ explicit stop or an uninstall ends it. A lock on the data directory refuses a se
 the one exception is a session helper replacing an older session helper, whose pid it takes
 from the lock file that only the lock holder writes. Stop and uninstall signal the persistent
 daemon only after its recorded port answered `host.hello` with the recorded instance id.
+The persistent daemon's log (`daemon.log` in its data directory, mode 0600, at most 1 MiB plus
+one previous file) passes through the same pattern redaction as agent output before it is
+written. `host.processStop` and `host.processRestart` act only on a pid the host itself started
+and still owns, through the subsystem that owns it; any other pid is refused with
+`permission_denied` and nothing is signalled. `<data_dir>/daemon.path` (written by the helper
+before a unit start, mode 0600 in the 0700 data directory) only ever adds absolute directories
+to the end of the daemon's PATH; it is trusted like the token file beside it.

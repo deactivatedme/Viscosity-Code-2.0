@@ -267,6 +267,30 @@ async fn arena_cancel_interrupts_contestants_and_preserves_workspace() {
     })
     .await
     .expect("Both contestants should reach their cancellation gate");
+    // A contestant's turn is listed like any owned process, but the arena waits for its
+    // result: it is not restarted behind the arena's back, and the refusal leaves it running.
+    let turns = fixture.call("host.processes", json!({})).await;
+    let turns = turns.as_array().unwrap();
+    assert_eq!(turns.len(), 2, "{turns:?}");
+    assert!(turns.iter().all(|turn| turn["kind"] == "agent"));
+    let refused = fixture
+        .host
+        .dispatch("host.processRestart", json!({"pid":turns[0]["pid"]}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, vc_protocol::ErrorCode::Unsupported);
+    assert!(
+        refused.message.contains("an arena run"),
+        "{}",
+        refused.message
+    );
+    let pids = |list: &[Value]| {
+        list.iter()
+            .map(|turn| turn["pid"].clone())
+            .collect::<Vec<_>>()
+    };
+    let still = fixture.call("host.processes", json!({})).await;
+    assert_eq!(pids(still.as_array().unwrap()), pids(turns));
     fixture
         .call("arena.cancel", json!({"arenaId":created.arena.id}))
         .await;

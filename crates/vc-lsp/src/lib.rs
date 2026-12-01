@@ -50,6 +50,8 @@ enum Command {
         oneshot::Sender<Result<Value, RpcError>>,
     ),
     Restart,
+    /// Ends the process and keeps the open documents until one of them is needed again.
+    Halt,
     Stop,
 }
 
@@ -160,6 +162,26 @@ impl Manager {
         if let Some(server) = lock(&self.running).get(&(workspace_id.into(), spec.clone())) {
             let _ = server.mail.send(Command::Restart);
         }
+    }
+
+    /// The running server processes, as `(workspace id, command, pid)`.
+    pub fn processes(&self) -> Vec<(String, String, u32)> {
+        lock(&self.running)
+            .iter()
+            .filter_map(|((workspace, spec), server)| {
+                let pid = lock(&server.status).pid?;
+                Some((workspace.clone(), spec.command.clone(), pid))
+            })
+            .collect()
+    }
+
+    /// Stops the server whose process is `pid`. Its open documents are kept, so it starts
+    /// again when one of them is edited, saved or opened again, or on `restart`.
+    pub fn stop_process(&self, pid: u32) -> bool {
+        lock(&self.running)
+            .values()
+            .find(|server| lock(&server.status).pid == Some(pid))
+            .is_some_and(|server| server.mail.send(Command::Halt).is_ok())
     }
 
     pub fn stop(&self, workspace_id: &str) {

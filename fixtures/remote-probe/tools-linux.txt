@@ -1,0 +1,17 @@
+path=/nix/var/nix/profiles/default/bin:/root/.local/bin:/root/.cargo/bin:/usr/local/go/bin:/opt/node22/bin:/opt/maven/bin:/opt/gradle/bin:/opt/rbenv/bin:/root/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/ruby-3.3.6/bin:/opt/rbenv/shims:/usr/lib/jvm/java-21-openjdk-amd64/bin:/root/.npm-global/bin:/root/.volta/bin:/root/.local/share/fnm/aliases/default/bin:/root/.fnm/aliases/default/bin
+tool	claude	/opt/node22/bin/claude	2.1.332 (Claude Code)
+tool	codex		
+tool	opencode		
+tool	grok		
+tool	devin		
+tool	cursor-agent		
+tool	claude-agent-acp		
+tool	codex-acp		
+tool	git	/usr/bin/git	git version 2.43.0
+tool	node	/opt/node22/bin/node	v22.23.5
+tool	npm	/opt/node22/bin/npm	10.9.9
+tool	bun	/root/.bun/bin/bun	1.4.4
+tool	gh	/usr/local/bin/gh	gh version 2.89.0 (2026-03-26)
+tool	systemctl	/usr/bin/systemctl	systemd 255 (255.4-1ubuntu8.18)
+tool	sshd	/usr/sbin/sshd	OpenSSH_9.6p1
+user_session=no

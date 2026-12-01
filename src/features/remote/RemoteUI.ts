@@ -5,6 +5,7 @@ import type { ServerProfile } from "../../protocol/generated/ServerProfile";
 import type { ServerOptions } from "../../protocol/generated/ServerOptions";
 import type { ServerState } from "../../protocol/generated/ServerState";
 import type { ServerFacts } from "../../protocol/generated/ServerFacts";
+import type { ServerLatency } from "../../protocol/generated/ServerLatency";
 import type { SshDiagnostic } from "../../protocol/generated/SshDiagnostic";
 import type { ServerConnect } from "../../protocol/generated/ServerConnect";
 import type { ServerAttached } from "../../protocol/generated/ServerAttached";
@@ -19,6 +20,8 @@ export const remoteStore = create<{
   profiles: ServerProfile[];
   states: Record<string, ServerState>;
   facts: Record<string, ServerFacts>;
+  /** The latest measured round trips per server. */
+  latency: Record<string, ServerLatency>;
   diagnostics: Record<string, SshDiagnostic>;
   tunnels: TunnelStatus[];
   prompt?: Prompt;
@@ -26,9 +29,13 @@ export const remoteStore = create<{
   profiles: [],
   states: {},
   facts: {},
+  latency: {},
   diagnostics: {},
   tunnels: [],
 }));
+
+/** Stands in for a server profile id where the view is about this window's own backend. */
+export const LOCAL_HOST = "local-host";
 
 export type RemoteTarget = {
   profile: ServerProfile;
@@ -73,6 +80,7 @@ export class RemoteUI {
           ],
         })),
       ),
+      host.on("servers.latency", (latency) => this.measured(latency)),
       // Connection states have no cursor: after a loss the stored ones may be stale.
       host.on("host.eventsLost", () => void this.refresh().catch(showError)),
     ];
@@ -119,15 +127,40 @@ export class RemoteUI {
     });
   }
 
+  measured(latency: ServerLatency) {
+    remoteStore.setState(({ latency: all }) => ({
+      latency: { ...all, [latency.serverId]: latency },
+    }));
+  }
+
+  /** Shows a failure's cause, detail and suggested fix in the server view, or clears it. */
+  diagnose(serverId: string, value?: SshDiagnostic) {
+    remoteStore.setState(({ diagnostics }) => {
+      const next = { ...diagnostics };
+      if (value) next[serverId] = value;
+      else delete next[serverId];
+      return { diagnostics: next };
+    });
+  }
+
+  /**
+   * Runs a remote action for a server. A failure that carries a diagnostic is shown in
+   * full in the server view; the error is still thrown for the caller's own handling.
+   */
+  async guard<T>(serverId: string, work: () => Promise<T>) {
+    this.diagnose(serverId);
+    try {
+      return await work();
+    } catch (error) {
+      const diagnostic = asDiagnostic(error);
+      if (diagnostic) this.diagnose(serverId, diagnostic);
+      throw error;
+    }
+  }
+
   async connect(profile: ServerProfile) {
     const request: ServerConnect = { serverId: profile.id };
-    const update = (value?: SshDiagnostic) =>
-      remoteStore.setState(({ diagnostics }) => {
-        const next = { ...diagnostics };
-        if (value) next[profile.id] = value;
-        else delete next[profile.id];
-        return { diagnostics: next };
-      });
+    const update = (value?: SshDiagnostic) => this.diagnose(profile.id, value);
     update();
     const jump = remoteStore
       .getState()
@@ -201,11 +234,16 @@ export class RemoteUI {
     await this.refresh();
   }
 
+  /** Reads the server's facts and both round trips again. */
   async probe(profile: ServerProfile, connectionId: string) {
-    const facts = await this.host.call("servers.probe", { connectionId });
+    const [facts, latency] = await Promise.all([
+      this.host.call("servers.probe", { connectionId }),
+      this.host.call("servers.latency", { connectionId }),
+    ]);
     remoteStore.setState((state) => ({
       facts: { ...state.facts, [profile.id]: facts },
     }));
+    this.measured(latency);
   }
 
   async forget(profile: ServerProfile, diagnostic: SshDiagnostic) {

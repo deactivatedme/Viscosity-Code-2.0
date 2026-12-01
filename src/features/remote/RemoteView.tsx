@@ -1,21 +1,30 @@
 import { Select } from "../../design/primitives/settingsControls";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button, TextInput } from "../../design/primitives/controls";
 import { Switch } from "../../design/primitives/settingsControls";
 import { confirm, ModalFrame } from "../../design/primitives/Dialog";
-import { showToast } from "../../shell/toasts";
+import { showError, showToast } from "../../shell/toasts";
 import { useAction } from "../../shell/useAction";
 import type { DaemonStatus } from "../../protocol/generated/DaemonStatus";
 import type { HelperMode } from "../../protocol/generated/HelperMode";
 import type { HelperStatus } from "../../protocol/generated/HelperStatus";
 import type { ServerFacts } from "../../protocol/generated/ServerFacts";
+import type { ServerLatency } from "../../protocol/generated/ServerLatency";
 import type { ServerOptions } from "../../protocol/generated/ServerOptions";
 import type { ServerProfile } from "../../protocol/generated/ServerProfile";
 import type { SshAuth } from "../../protocol/generated/SshAuth";
 import type { TunnelStatus } from "../../protocol/generated/TunnelStatus";
-import { address, remoteStore } from "./RemoteUI";
+import { address, asDiagnostic, LOCAL_HOST, remoteStore } from "./RemoteUI";
 import type { RemoteNavigation, RemoteUI } from "./RemoteUI";
+import {
+  duration,
+  LocalHost,
+  Processes,
+  Projects,
+  ServiceLog,
+  Tools,
+} from "./ServerDetails";
 import styles from "./remote.module.css";
 
 const initial: ServerOptions = {
@@ -45,10 +54,16 @@ export function RemoteSidebar({
   ui: RemoteUI;
   open(id: string): void;
 }) {
-  const { profiles, states } = remoteStore();
+  const { profiles, states, latency } = remoteStore();
   const [editing, setEditing] = useState(false);
   const add = useAction("remote.add", "Add Server", "Remote", () =>
     setEditing(true),
+  );
+  const local = useAction(
+    "remote.show:local",
+    "Show This Computer’s Processes",
+    "Remote",
+    () => open(LOCAL_HOST),
   );
   return (
     <section className={styles.sidebar} aria-label="Remote Servers">
@@ -58,11 +73,26 @@ export function RemoteSidebar({
           Add
         </Button>
       </header>
+      <button type="button" className={styles.profile} onClick={local}>
+        <span className={styles.dot} data-state="connected" aria-hidden />
+        <span>
+          <strong>This Computer</strong>
+          <small>Local backend</small>
+        </span>
+      </button>
       {profiles.map((profile) => (
         <ProfileRow
           key={profile.id}
           profile={profile}
           state={states[profile.id]?.state}
+          sshMs={
+            // Only a measurement of the connection that is up now.
+            states[profile.id]?.state === "connected" &&
+            latency[profile.id]?.connectionId ===
+              states[profile.id]?.connectionId
+              ? latency[profile.id]?.sshMs
+              : undefined
+          }
           open={open}
         />
       ))}
@@ -83,10 +113,13 @@ export function RemoteSidebar({
 function ProfileRow({
   profile,
   state,
+  sshMs,
   open,
 }: {
   profile: ServerProfile;
   state?: string;
+  /** The measured SSH round trip, when there is one. */
+  sshMs?: number | null;
   open(id: string): void;
 }) {
   const select = useAction(
@@ -104,7 +137,10 @@ function ProfileRow({
       />
       <span>
         <strong>{profile.options.name}</strong>
-        <small>{address(profile.options)}</small>
+        <small>
+          {address(profile.options)}
+          {typeof sshMs === "number" && ` · ${sshMs} ms`}
+        </small>
       </span>
     </button>
   );
@@ -346,12 +382,8 @@ function ServerForm({
   );
 }
 
-export function ServerView({
-  id,
-  navigation,
-  attach,
-  close,
-}: {
+type ServerViewProps = {
+  /** A server profile, or `LOCAL_HOST` for this window's own backend. */
   id: string;
   navigation: RemoteNavigation;
   attach: (
@@ -360,15 +392,30 @@ export function ServerView({
     directory: string,
   ) => Promise<void>;
   close(): void;
-}) {
+};
+
+export function ServerView(props: ServerViewProps) {
+  return props.id === LOCAL_HOST ? (
+    <LocalHost ui={props.navigation.local} />
+  ) : (
+    <ProfileView {...props} />
+  );
+}
+
+function ProfileView({ id, navigation, attach, close }: ServerViewProps) {
   const ui = navigation.local;
-  const { profiles, states, facts, diagnostics } = remoteStore();
+  const { profiles, states, facts, latency, diagnostics } = remoteStore();
   const profile = profiles.find((profile) => profile.id === id);
   const state = states[id];
   const [editing, setEditing] = useState(false);
   const [log, setLog] = useState<Awaited<ReturnType<typeof getLog>>>([]);
   const [busy, setBusy] = useState(false);
   const diagnostic = diagnostics[id] ?? state?.diagnostic;
+  // A failure further down the view is explained here: bring it into sight.
+  const explained = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (diagnostic) explained.current?.scrollIntoView?.({ block: "nearest" });
+  }, [diagnostic]);
   const getLog = () => ui.host.call("servers.log", { serverId: id });
   const refreshLog = useAction(
     `remote.log:${id}`,
@@ -407,7 +454,8 @@ export function ServerView({
     "Refresh Server Facts",
     "Remote",
     async () => {
-      if (state && profile) await ui.probe(profile, state.connectionId);
+      if (state && profile)
+        await ui.guard(id, () => ui.probe(profile, state.connectionId));
     },
   );
   const forget = useAction(
@@ -472,7 +520,7 @@ export function ServerView({
         />
       )}
       {diagnostic && (
-        <section className={styles.diagnostic} role="alert">
+        <section className={styles.diagnostic} role="alert" ref={explained}>
           <h2>{diagnostic.summary}</h2>
           {diagnostic.kind === "host_key_mismatch" ? (
             <>
@@ -507,6 +555,7 @@ export function ServerView({
           profile={profile}
           connectionId={state.connectionId}
           facts={facts[id]}
+          latency={latency[id]}
           refresh={refresh}
           attach={attach}
           release={
@@ -531,6 +580,16 @@ export function ServerView({
           ))}
         </ol>
       </details>
+      {state?.state === "connected" && (
+        <ServiceLog
+          // Not the key of Connected above: siblings with one key are remounted on every
+          // render, and each mount reads from the server.
+          key={`log:${state.connectionId}`}
+          ui={ui}
+          profile={profile}
+          connectionId={state.connectionId}
+        />
+      )}
     </div>
   );
 }
@@ -540,6 +599,7 @@ function Connected({
   profile,
   connectionId,
   facts,
+  latency,
   refresh,
   attach,
   release,
@@ -548,6 +608,7 @@ function Connected({
   profile: ServerProfile;
   connectionId: string;
   facts?: ServerFacts;
+  latency?: ServerLatency;
   refresh(): void;
   /** Closes this server's remote workspace when one is open in the background. */
   release?(): Promise<void>;
@@ -567,8 +628,12 @@ function Connected({
   useEffect(() => {
     let mounted = true;
     const failed = (err: unknown) => {
-      if (mounted)
-        setHelperError(err instanceof Error ? err.message : String(err));
+      if (!mounted) return;
+      const diagnostic = asDiagnostic(err);
+      // A specific cause is shown in full above. It is also named here, where it stays
+      // when a later action replaces what is shown above.
+      if (diagnostic) ui.diagnose(profile.id, diagnostic);
+      setHelperError(err instanceof Error ? err.message : String(err));
     };
     void ui.host
       .call("servers.helperStatus", { connectionId })
@@ -589,7 +654,31 @@ function Connected({
     return () => {
       mounted = false;
     };
-  }, [ui, connectionId, persistent]);
+  }, [ui, connectionId, persistent, profile.id]);
+  // Latency and resource usage are kept current while this view is open. A run of
+  // failures is shown once, with its cause above when it has one.
+  useEffect(() => {
+    let open = true;
+    let failing = false;
+    const failed = (error: unknown) => {
+      // The connection ended and this view with it: the state change already says so.
+      if (!open || failing) return;
+      failing = true;
+      const diagnostic = asDiagnostic(error);
+      if (diagnostic) ui.diagnose(profile.id, diagnostic);
+      showError(error);
+    };
+    const read = () =>
+      void ui.probe(profile, connectionId).then(() => {
+        failing = false;
+      }, failed);
+    const timer = window.setInterval(read, 15_000);
+    read();
+    return () => {
+      open = false;
+      window.clearInterval(timer);
+    };
+  }, [ui, profile, connectionId]);
   const stopDaemon = useAction(
     `remote.stopDaemon:${profile.id}`,
     "Stop Remote Service",
@@ -609,10 +698,9 @@ function Connected({
         return;
       // Otherwise the open workspace would re-attach and start the service again.
       await release?.();
-      const stopped = await ui.host.call("servers.daemonStop", {
-        connectionId,
-        confirm: true,
-      });
+      const stopped = await ui.guard(profile.id, () =>
+        ui.host.call("servers.daemonStop", { connectionId, confirm: true }),
+      );
       setDaemon(stopped);
       setStatus(await get());
       showToast(
@@ -628,10 +716,12 @@ function Connected({
     "Open Remote Terminal",
     "Remote",
     () =>
-      ui.terminals.open(
-        connectionId,
-        `${profile.options.name}: shell`,
-        profile.options.defaultDir ?? undefined,
+      ui.guard(profile.id, () =>
+        ui.terminals.open(
+          connectionId,
+          `${profile.options.name}: shell`,
+          profile.options.defaultDir ?? undefined,
+        ),
       ),
   );
   const install = useAction(
@@ -651,9 +741,9 @@ function Connected({
         })) !== "install"
       )
         return;
-      const result = await ui.host.call("servers.helperInstall", {
-        connectionId,
-      });
+      const result = await ui.guard(profile.id, () =>
+        ui.host.call("servers.helperInstall", { connectionId }),
+      );
       setStatus(result.status);
       showToast(
         result.hashVerified
@@ -681,10 +771,12 @@ function Connected({
       )
         return;
       await release?.();
-      const { removed } = await ui.host.call("servers.helperUninstall", {
-        connectionId,
-        confirm: true,
-      });
+      const { removed } = await ui.guard(profile.id, () =>
+        ui.host.call("servers.helperUninstall", {
+          connectionId,
+          confirm: true,
+        }),
+      );
       setStatus(await get());
       setDaemon(await ui.host.call("servers.daemonStatus", { connectionId }));
       showToast(
@@ -699,12 +791,12 @@ function Connected({
     `remote.attach:${profile.id}`,
     "Open Remote Workspace",
     "Remote",
-    () => attach(profile, connectionId, directory),
+    () => ui.guard(profile.id, () => attach(profile, connectionId, directory)),
     !status?.installed,
   );
   return (
     <>
-      <section>
+      <section aria-label="Server overview">
         <header>
           <h2>Overview</h2>
           <Button onClick={refresh}>Refresh</Button>
@@ -712,7 +804,7 @@ function Connected({
         {facts ? (
           <>
             <p>Read {new Date(facts.readAt).toLocaleString()}</p>
-            <Facts facts={facts} />
+            <Facts facts={facts} latency={latency} />
           </>
         ) : (
           <p>Unavailable</p>
@@ -722,7 +814,18 @@ function Connected({
         <h2>Terminal</h2>
         <Button onClick={openTerminal}>Open Remote Terminal</Button>
       </section>
-      <Forwarding connectionId={connectionId} ui={ui} />
+      <Tools ui={ui} profile={profile} connectionId={connectionId} />
+      <Forwarding connectionId={connectionId} serverId={profile.id} ui={ui} />
+      <Projects
+        ui={ui}
+        profile={profile}
+        connectionId={connectionId}
+        canOpen={!!status?.installed}
+        open={(path) =>
+          ui.guard(profile.id, () => attach(profile, connectionId, path))
+        }
+      />
+      <Processes ui={ui} profile={profile} connectionId={connectionId} />
       <section>
         <h2>Remote workspace</h2>
         {helperError && <p role="alert">{helperError}</p>}
@@ -807,8 +910,19 @@ function Connected({
   );
 }
 
-function Facts({ facts }: { facts: ServerFacts }) {
+function Facts({
+  facts,
+  latency,
+}: {
+  facts: ServerFacts;
+  latency?: ServerLatency;
+}) {
+  const ms = (value: number | null | undefined) =>
+    value === null || value === undefined ? null : `${value} ms`;
   const values = [
+    ["SSH round trip", ms(latency ? latency.sshMs : facts.latencyMs)],
+    ["Remote service round trip (host.hello)", ms(latency?.helloMs)],
+    ["Uptime", facts.uptimeSecs === null ? null : duration(facts.uptimeSecs)],
     ["OS", facts.os],
     ["Architecture", facts.arch],
     ["Distribution", facts.distribution],
@@ -817,12 +931,10 @@ function Facts({ facts }: { facts: ServerFacts }) {
     ["Load", facts.load],
     ["Memory total (KiB)", facts.memoryTotalKib],
     ["Memory available (KiB)", facts.memoryAvailableKib],
-    ["Disk total (KiB)", facts.diskTotalKib],
-    ["Disk available (KiB)", facts.diskAvailableKib],
-    ...(["git", "rg", "claude", "codex"] as const).map((tool) => [
-      tool,
-      facts[tool] === null ? null : facts[tool] ? "Available" : "Not found",
-    ]),
+    ["Project directory disk total (KiB)", facts.diskTotalKib],
+    ["Project directory disk available (KiB)", facts.diskAvailableKib],
+    ["Data directory disk total (KiB)", facts.dataDiskTotalKib],
+    ["Data directory disk available (KiB)", facts.dataDiskAvailableKib],
   ];
   return (
     <dl className={styles.facts}>
@@ -839,9 +951,11 @@ function Facts({ facts }: { facts: ServerFacts }) {
 function Forwarding({
   ui,
   connectionId,
+  serverId,
 }: {
   ui: RemoteUI;
   connectionId: string;
+  serverId: string;
 }) {
   const tunnels = remoteStore((state) => state.tunnels);
   const [remoteHost, setRemoteHost] = useState("127.0.0.1");
@@ -853,13 +967,15 @@ function Forwarding({
     "Add Forward",
     "Remote",
     async () => {
-      await ui.host.call("tunnels.add", {
-        connectionId,
-        remoteHost,
-        remotePort: Number(remotePort),
-        localPort: Number(localPort),
-        label: label.trim() || undefined,
-      });
+      await ui.guard(serverId, () =>
+        ui.host.call("tunnels.add", {
+          connectionId,
+          remoteHost,
+          remotePort: Number(remotePort),
+          localPort: Number(localPort),
+          label: label.trim() || undefined,
+        }),
+      );
     },
   );
   return (
@@ -920,7 +1036,12 @@ function Forwarding({
           {tunnels
             .filter((value) => value.connectionId === connectionId)
             .map((tunnel) => (
-              <Forward key={tunnel.tunnelId} tunnel={tunnel} ui={ui} />
+              <Forward
+                key={tunnel.tunnelId}
+                tunnel={tunnel}
+                serverId={serverId}
+                ui={ui}
+              />
             ))}
         </tbody>
       </table>
@@ -928,13 +1049,23 @@ function Forwarding({
   );
 }
 
-function Forward({ ui, tunnel }: { ui: RemoteUI; tunnel: TunnelStatus }) {
+function Forward({
+  ui,
+  tunnel,
+  serverId,
+}: {
+  ui: RemoteUI;
+  tunnel: TunnelStatus;
+  serverId: string;
+}) {
   const check = useAction(
     `remote.check:${tunnel.tunnelId}`,
     "Check Forward",
     "Remote",
     async () => {
-      await ui.host.call("tunnels.check", { tunnelId: tunnel.tunnelId });
+      await ui.guard(serverId, () =>
+        ui.host.call("tunnels.check", { tunnelId: tunnel.tunnelId }),
+      );
     },
   );
   const remove = useAction(
@@ -970,7 +1101,14 @@ function Forward({ ui, tunnel }: { ui: RemoteUI; tunnel: TunnelStatus }) {
           : tunnel.state === "port_in_use"
             ? "Port in use"
             : "Unreachable"}
-        {tunnel.reason && <small>{tunnel.reason}</small>}
+        {tunnel.diagnostic ? (
+          <small>
+            {tunnel.diagnostic.summary}. {tunnel.diagnostic.detail}{" "}
+            {tunnel.diagnostic.suggestion}
+          </small>
+        ) : (
+          tunnel.reason && <small>{tunnel.reason}</small>
+        )}
       </td>
       <td>{tunnel.connections}</td>
       <td>

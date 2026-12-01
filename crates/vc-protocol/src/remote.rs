@@ -117,6 +117,98 @@ dto!(ServerFacts {
     #[ts(type = "number | null")] disk_total_kib: Option<u64>,
     #[ts(type = "number | null")] disk_available_kib: Option<u64>,
     git: Option<bool>, rg: Option<bool>, claude: Option<bool>, codex: Option<bool>,
+    /// Seconds since the server booted. Linux only.
+    #[serde(default)] #[ts(type = "number | null")] uptime_secs: Option<u64>,
+    /// The filesystem that holds the remote data directory (`~/.viscosity-code`).
+    #[serde(default)] #[ts(type = "number | null")] data_disk_total_kib: Option<u64>,
+    #[serde(default)] #[ts(type = "number | null")] data_disk_available_kib: Option<u64>,
+    /// Measured round trip of one SSH request and its reply when these facts were read.
+    #[serde(default)] latency_ms: Option<u32>,
+});
+dto!(
+    /// Measured round trips for one connection. `None` means not measured.
+    ServerLatency {
+    connection_id: String, server_id: String, measured_at: String,
+    /// One SSH request and its reply.
+    ssh_ms: Option<u32>,
+    /// `host.hello` through the tunnel, connection setup included. `None` when no remote
+    /// workspace is attached.
+    hello_ms: Option<u32>,
+});
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ToolKind {
+    Agent,
+    Runtime,
+}
+dto!(
+    /// One agent CLI or runtime dependency looked for on the server. `path` is `None` when it
+    /// was not found.
+    ServerTool {
+    name: String, kind: ToolKind, path: Option<String>, version: Option<String>,
+    /// Why this tool cannot be used as it is: not installed, or signed out.
+    diagnostic: Option<SshDiagnostic>,
+});
+dto!(ServerTools {
+    read_at: String,
+    /// The directories searched: the login shell's PATH and the usual user install directories.
+    search_path: Vec<String>,
+    /// Whether `systemctl --user` reaches a user session. `None` when systemctl was not found.
+    user_session: Option<bool>,
+    tools: Vec<ServerTool>,
+});
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ProcessKind {
+    Agent,
+    Terminal,
+    Task,
+    LanguageServer,
+}
+dto!(
+    /// A child process a host started and still owns.
+    OwnedProcess {
+    pid: u32, kind: ProcessKind,
+    /// What it belongs to: the session id, terminal id, task run id or workspace id.
+    owner: String,
+    /// The program, as the host started it.
+    label: String,
+    started_at: Option<String>,
+    /// Resident memory and CPU time from `/proc`. Linux only.
+    #[ts(type = "number | null")] rss_kib: Option<u64>,
+    #[ts(type = "number | null")] cpu_ms: Option<u64>,
+});
+dto!(ProcessId { pid: u32 });
+dto!(RemoteProcessId {
+    connection_id: String,
+    pid: u32
+});
+dto!(
+    /// The end of the persistent daemon's log file. `text` is empty when there is no file.
+    DaemonLog {
+        path: String,
+        text: String
+    }
+);
+dto!(ServerProject {
+    path: String,
+    last_opened_at: String
+});
+dto!(ServerProjectAdd {
+    connection_id: String,
+    directory: String
+});
+dto!(ServerProjectRemove {
+    server_id: String,
+    path: String
+});
+dto!(RemoteTerminalInfo {
+    connection_id: String,
+    terminal_id: String,
+    directory: Option<String>,
+    created_at: String
 });
 dto!(ServerConnected {
     connection_id: String,
@@ -165,6 +257,8 @@ dto!(TunnelStatus {
     #[ts(type = "number")] connections: u64,
     #[ts(type = "number")] bytes_sent: u64,
     #[ts(type = "number")] bytes_received: u64,
+    /// Why the forward is not active, with the suggested fix.
+    #[serde(default)] diagnostic: Option<SshDiagnostic>,
 });
 dto!(HelperStatus {
     installed: bool, installed_version: Option<String>, path: String, running: bool,

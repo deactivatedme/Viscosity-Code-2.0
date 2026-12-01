@@ -195,6 +195,66 @@ async fn fake_sync_requests_timeout_cancel_and_restart() {
     assert_eq!(reopened["text"], "💡reloaded");
 }
 
+/// Stopping a listed server keeps its open documents: editing one of them starts the server
+/// again with that document, and so does a restart.
+#[tokio::test]
+async fn stopped_server_starts_again_for_a_document_that_is_still_open() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_server.py");
+    let command = if cfg!(windows) { "python" } else { "python3" };
+    let Some(mut server) = Harness::new(command, vec![script.to_str().unwrap().into()]) else {
+        return;
+    };
+    let path = server.write("file.demo", "one");
+    server.document(SyncAction::Open, &path, "demo", 1, "one");
+    let pid = server.ready().await;
+    assert_eq!(
+        server.manager.processes(),
+        vec![("test".to_owned(), command.to_owned(), pid)]
+    );
+    // Only a pid of a running server is this manager's to stop.
+    assert!(!server.manager.stop_process(u32::MAX));
+    async fn stopped(server: &mut Harness, pid: u32) {
+        assert!(server.manager.stop_process(pid));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !server.manager.processes().is_empty() {
+                server.events.recv().await.unwrap();
+            }
+        })
+        .await
+        .expect("the stopped server is still listed");
+        if cfg!(target_os = "linux") {
+            assert!(!Path::new(&format!("/proc/{pid}")).exists());
+        }
+        let status = server.manager.status("test", &server.spec).unwrap();
+        assert_eq!(status.pid, None);
+        assert_ne!(status.state, LspState::Ready);
+    }
+    stopped(&mut server, pid).await;
+    let refused = server
+        .manager
+        .request("test", "fake/document", &path, json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Unavailable);
+    // Closing another document does not start it; editing the one still open does.
+    server.document(SyncAction::Change, &path, "demo", 2, "two");
+    let second = server.ready().await;
+    assert_ne!(second, pid);
+    let known = server.ask("fake/document", &path, json!({})).await;
+    assert_eq!(
+        (&known["version"], &known["text"]),
+        (&json!(2), &json!("two"))
+    );
+    assert_eq!(server.diagnostics("two", 5).await.range.start.character, 2);
+
+    stopped(&mut server, second).await;
+    server.manager.restart("test", &server.spec);
+    let third = server.ready().await;
+    assert_ne!(third, second);
+    let known = server.ask("fake/document", &path, json!({})).await;
+    assert_eq!(known["text"], "two");
+}
+
 #[tokio::test]
 async fn real_typescript_language_features() {
     let Some(mut server) = Harness::new("typescript-language-server", vec!["--stdio".into()])

@@ -127,10 +127,14 @@ pub async fn probe(
 
 struct ChildHandle {
     cancel: watch::Sender<bool>,
+    pid: Option<u32>,
 }
 impl TurnHandle for ChildHandle {
     fn cancel(&self) {
         self.cancel.send_replace(true);
+    }
+    fn pid(&self) -> Option<u32> {
+        self.pid
     }
 }
 impl Drop for ChildHandle {
@@ -170,6 +174,7 @@ pub fn start(
             path.display()
         )))
     })?;
+    let pid = child.id();
     let mut stdin = child
         .stdin
         .take()
@@ -297,5 +302,5 @@ pub fn start(
         };
         sink.close(outcome);
     });
-    Ok(Box::new(ChildHandle { cancel }))
+    Ok(Box::new(ChildHandle { cancel, pid }))
 }

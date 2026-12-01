@@ -1,0 +1,7 @@
+os=Darwin
+arch=arm64
+hostname=mac-mini.local
+git=yes
+rg=yes
+claude=no
+codex=no

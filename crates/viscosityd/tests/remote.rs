@@ -7,7 +7,7 @@ mod fixture;
 mod wire;
 
 use anyhow::{Context, Result, ensure};
-use fixture::{Fixture, high_port};
+use fixture::{Background, Fixture, high_port};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
@@ -582,8 +582,10 @@ printf '%s\n' '{"type":"assistant","message":{"id":"fixture-message","content":[
         .args(["-KILL", &status.pid.context("No daemon pid")?.to_string()])
         .status()?;
     ensure!(killed.success(), "Could not kill the daemon");
+    // A dying process gives up its executable before its sockets: wait for the port too.
+    let port = status.port.context("No daemon port")?;
     tokio::time::timeout(Duration::from_secs(10), async {
-        while running(&installed_path) {
+        while running(&installed_path) || TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
@@ -639,9 +641,26 @@ printf '%s\n' '{"type":"assistant","message":{"id":"fixture-message","content":[
     assert_ne!(recovered, next);
     let held = manager.attach(request.clone()).await?;
     assert_eq!(held.hello.instance_id.as_deref(), Some(recovered.as_str()));
+    // The periodic tick also measures both round trips and publishes them. Nothing in this
+    // test asks for a measurement, so one that arrives was made by the timer.
+    let periodic = tokio::time::timeout(Duration::from_secs(45), async {
+        loop {
+            let event = events.recv().await.context("The event channel closed")?;
+            if let Event::Latency(latency) = event
+                && latency.hello_ms.is_some()
+            {
+                break anyhow::Ok(latency);
+            }
+        }
+    })
+    .await
+    .context("Waiting for the periodic latency measurement")??;
+    assert_eq!(periodic.connection_id, id);
+    assert!(periodic.ssh_ms.is_some_and(|ms| ms < 5_000), "{periodic:?}");
 
-    // A recorded process that cannot be confirmed to be the daemon (here: its token no longer
-    // authenticates) is never reported stopped, signalled or uninstalled over.
+    // A recorded process that cannot be confirmed to be the daemon (here: it rejects the token
+    // stored beside it, which is reported as invalid pairing) is never reported stopped,
+    // signalled or uninstalled over.
     let token_file = fixture.home.join(".viscosity-code/daemon/daemon.token");
     let token = fs::read(&token_file)?;
     fs::write(&token_file, "0".repeat(64))?;
@@ -667,7 +686,7 @@ printf '%s\n' '{"type":"assistant","message":{"id":"fixture-message","content":[
             .err()
             .map(|error| error.0.kind),
     ] {
-        assert_eq!(kind.as_deref(), Some("helper_unresponsive"));
+        assert_eq!(kind.as_deref(), Some("pairing_invalid"));
     }
     assert!(running(&installed_path) && record.exists());
     assert!(Path::new(&installed_path).exists());
@@ -721,6 +740,11 @@ esac
 "#,
     )?;
     fs::set_permissions(bin.join("systemctl"), fs::Permissions::from_mode(0o755))?;
+    // What a login shell adds to the PATH is not in the environment a unit is started with.
+    fs::write(
+        fixture.home.join(".profile"),
+        "PATH=\"$HOME/tools/bin:$PATH\"\nexport PATH\n",
+    )?;
     let known = KnownKeys::new(&fixture.data, Some(&fixture.home));
     let mut profile = fixture.profile("unit");
     profile.options.helper_mode = Some(HelperMode::Persistent);
@@ -761,12 +785,36 @@ esac
         })
         .await?;
     let status = manager.daemon_status(&id).await?;
+    // Still the unit's main process: adopting the recorded PATH kept its PID.
     assert_eq!(status.managed_by, Some(DaemonManager::Systemd));
     assert_eq!(status.instance_id, remote.hello.instance_id);
+    let home = fixture.home.to_string_lossy().into_owned();
+    let pid = status.pid.context("No pid")?;
+    let environment = fs::read(format!("/proc/{pid}/environ"))?;
+    let path = environment
+        .split(|byte| *byte == 0)
+        .find_map(|variable| variable.strip_prefix(b"PATH="))
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .context("The daemon has no PATH")?;
+    let searched = path.split(':').collect::<Vec<_>>();
+    assert!(
+        searched.contains(&format!("{home}/tools/bin").as_str()),
+        "{path}"
+    );
+    assert!(
+        searched.contains(&format!("{home}/.local/bin").as_str()),
+        "{path}"
+    );
+    assert_eq!(
+        manager.tools(&id).await?.search_path,
+        searched,
+        "the probe and the unit's daemon search the same directories"
+    );
+    // The unit started it, not the detached start, which leaves its own start log.
     assert!(
         !fixture
             .home
-            .join(".viscosity-code/daemon/daemon.log")
+            .join(".viscosity-code/daemon/daemon.start.log")
             .exists()
     );
     assert!(!manager.daemon_stop(&id).await?.running);
@@ -1056,5 +1104,296 @@ async fn daemon_started_by_another_version_is_reported_and_replaced_only_after_a
     );
     new.helper_uninstall(&id).await?;
     new.disconnect(&id).await?;
+    Ok(())
+}
+
+/// The daemon is started with the PATH the tool probe searches, keeps its own log, answers for
+/// its processes through the tunnel, and a record that no longer matches it is reported as
+/// invalid pairing instead of being signalled or replaced.
+#[tokio::test]
+async fn persistent_daemon_path_log_processes_and_pairing_causes() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let data = fixture.home.join(".viscosity-code/daemon");
+    let _stray = Stray(data.join("daemon.json"));
+    let home = fixture.home.to_string_lossy().into_owned();
+    fs::create_dir_all(fixture.home.join("tools/bin"))?;
+    fs::write(
+        fixture.home.join(".profile"),
+        "PATH=\"$HOME/tools/bin:$PATH\"\nexport PATH\n",
+    )?;
+    // A stand-in for a vendor CLI that is installed but signed out, first on the PATH so a
+    // real one on this machine is not asked instead.
+    let codex = fixture.dir.path().join("bin/codex");
+    fs::create_dir_all(fixture.dir.path().join("bin"))?;
+    fs::write(
+        &codex,
+        "#!/bin/sh\ncase \"$1\" in --version) echo 'codex-cli 9.9.9-standin' ;; login) echo 'Not logged in'; exit 1 ;; esac\n",
+    )?;
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o755))?;
+    let mut profile = fixture.profile("facts");
+    profile.options.helper_mode = Some(HelperMode::Persistent);
+    let (manager, id, _events) = connected(&fixture, profile, env!("CARGO_PKG_VERSION")).await?;
+    // Without a remote service there is nobody to ask about sign-in: found, nothing more.
+    let before = manager.tools(&id).await?;
+    let found = before
+        .tools
+        .iter()
+        .find(|tool| tool.name == "codex")
+        .context("codex was not probed")?;
+    assert_eq!(found.path.as_deref(), codex.to_str());
+    assert_eq!(found.version.as_deref(), Some("codex-cli 9.9.9-standin"));
+    assert!(found.diagnostic.is_none(), "{found:?}");
+    let attach = |directory: Option<String>| ServerAttach {
+        connection_id: id.clone(),
+        directory,
+    };
+    let kind = |result: vc_ssh::Result<ServerAttached>| {
+        result
+            .err()
+            .map(|error| (error.0.kind.clone(), error.0.detail.clone()))
+            .context("attach succeeded")
+    };
+
+    let (cause, detail) = kind(
+        manager
+            .attach(attach(Some(format!("{home}/missing"))))
+            .await,
+    )?;
+    assert_eq!(cause, "workdir_invalid");
+    assert!(detail.ends_with("/missing does not exist"), "{detail}");
+    // Refused before anything was started.
+    assert!(!manager.daemon_status(&id).await?.running);
+
+    let remote = manager.attach(attach(None)).await?;
+    let pid = manager.daemon_status(&id).await?.pid.context("No pid")?;
+    let environment = fs::read(format!("/proc/{pid}/environ"))?;
+    let path = environment
+        .split(|byte| *byte == 0)
+        .find_map(|variable| variable.strip_prefix(b"PATH="))
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .context("The daemon has no PATH")?;
+    let searched = path.split(':').collect::<Vec<_>>();
+    // From the login shell's profile, and a per-user install directory no profile names.
+    assert!(
+        searched.contains(&format!("{home}/tools/bin").as_str()),
+        "{path}"
+    );
+    assert!(
+        searched.contains(&format!("{home}/.local/bin").as_str()),
+        "{path}"
+    );
+    let tools = manager.tools(&id).await?;
+    assert_eq!(
+        tools.search_path, searched,
+        "the probe and the daemon search the same directories"
+    );
+    // The attached service found the same program and says it is signed out.
+    let signed_out = tools
+        .tools
+        .iter()
+        .find(|tool| tool.name == "codex")
+        .and_then(|tool| tool.diagnostic.as_ref())
+        .context("the signed-out CLI has no diagnostic")?;
+    assert_eq!(signed_out.kind, "agent_signed_out");
+    assert_eq!(signed_out.summary, "Agent CLI is signed out");
+    assert!(!signed_out.suggestion.is_empty());
+
+    let log = manager.daemon_log(&id).await?;
+    assert_eq!(log.path, data.join("daemon.log").to_string_lossy());
+    assert!(
+        log.text.contains("viscosityd listening on loopback"),
+        "{}",
+        log.text
+    );
+    assert_eq!(
+        fs::metadata(data.join("daemon.log"))?.permissions().mode() & 0o777,
+        0o600
+    );
+    let latency = manager.latency(&id).await?;
+    assert!(
+        latency.ssh_ms.is_some() && latency.hello_ms.is_some(),
+        "{latency:?}"
+    );
+
+    manager
+        .daemon_call(&id, "workspace.open", json!({ "path": remote.directory }))
+        .await
+        .map_err(|error| anyhow::anyhow!(error.message))?;
+    let spawned = manager
+        .daemon_call(
+            &id,
+            "pty.spawn",
+            json!({"cwd":remote.directory,"program":"/bin/sh","cols":80,"rows":24}),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!(error.message))?;
+    let processes = || async {
+        manager
+            .daemon_call(&id, "host.processes", json!({}))
+            .await
+            .map_err(|error| anyhow::anyhow!(error.message))
+    };
+    let owned = processes().await?;
+    assert_eq!(owned.as_array().map(Vec::len), Some(1), "{owned}");
+    assert_eq!(owned[0]["kind"], "terminal");
+    assert_eq!(owned[0]["pid"], spawned["pid"]);
+    assert_eq!(owned[0]["owner"], spawned["ptyId"]);
+    assert!(owned[0]["rssKib"].as_u64().is_some_and(|rss| rss > 0));
+    // The daemon's refusal arrives with its code: this test process is not the daemon's child.
+    let refused = manager
+        .daemon_call(
+            &id,
+            "host.processStop",
+            json!({ "pid": std::process::id() }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    manager
+        .daemon_call(&id, "host.processStop", json!({ "pid": spawned["pid"] }))
+        .await
+        .map_err(|error| anyhow::anyhow!(error.message))?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while processes().await? != json!([]) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await??;
+
+    // The token beside the record is no longer the daemon's.
+    manager.detach(&id).await?;
+    let token = fs::read(data.join("daemon.token"))?;
+    fs::write(data.join("daemon.token"), "0".repeat(64))?;
+    let (cause, detail) = kind(manager.attach(attach(None)).await)?;
+    assert_eq!(cause, "pairing_invalid");
+    assert!(detail.contains("rejected the token"), "{detail}");
+    let status = manager.daemon_status(&id).await.err().context("status")?;
+    assert_eq!(status.0.kind, "pairing_invalid");
+    fs::write(data.join("daemon.token"), &token)?;
+    // The record names another instance than the daemon that answers.
+    let record = fs::read(data.join("daemon.json"))?;
+    let mut other: Value = serde_json::from_slice(&record)?;
+    other["instanceId"] = json!("another-instance");
+    fs::write(data.join("daemon.json"), other.to_string())?;
+    let (cause, detail) = kind(manager.attach(attach(None)).await)?;
+    assert_eq!(cause, "pairing_invalid");
+    assert!(detail.contains("another-instance"), "{detail}");
+    // Reported only: the daemon was neither signalled nor replaced.
+    assert!(Path::new(&format!("/proc/{pid}")).exists());
+    fs::write(data.join("daemon.json"), &record)?;
+    assert_eq!(manager.daemon_status(&id).await?.pid, Some(pid));
+
+    manager.helper_uninstall(&id).await?;
+    let (cause, _) = kind(manager.attach(attach(None)).await)?;
+    assert_eq!(cause, "helper_not_installed");
+    manager.disconnect(&id).await?;
+    Ok(())
+}
+
+/// Opening a remote workspace needs a forwarded connection to the daemon's loopback port. A
+/// server that forbids forwarding is named as the cause in both helper modes, before a daemon
+/// is started that nothing could then reach, stop or uninstall.
+#[tokio::test]
+async fn attach_to_a_server_that_forbids_forwarding_names_port_forwarding() -> Result<()> {
+    for mode in [HelperMode::Session, HelperMode::Persistent] {
+        let mut fixture = Fixture::new().await?;
+        fixture.sshd_options = "AllowTcpForwarding no\n".into();
+        fixture.start(false).await?;
+        let data = fixture.home.join(".viscosity-code/daemon");
+        // Only reached when a daemon was started after all, which the assertions below report.
+        let _stray = Stray(data.join("daemon.json"));
+        let mut profile = fixture.profile("no-forwarding");
+        profile.options.helper_mode = Some(mode);
+        let (manager, id, _events) =
+            connected(&fixture, profile, env!("CARGO_PKG_VERSION")).await?;
+        let installed = manager.helper_status(&id).await?.path;
+        let refused = manager
+            .attach(ServerAttach {
+                connection_id: id.clone(),
+                directory: None,
+            })
+            .await
+            .err()
+            .with_context(|| format!("{mode:?} attach succeeded without forwarding"))?;
+        assert_eq!(
+            refused.0.kind, "forwarding_prohibited",
+            "{mode:?}: {refused}"
+        );
+        assert!(refused.0.suggestion.contains("AllowTcpForwarding"));
+        assert!(
+            refused.0.detail.contains("was not started"),
+            "{}",
+            refused.0.detail
+        );
+        // Nothing was started: no record, no lock holder, no process of the installed helper.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!data.join("daemon.json").exists(), "{mode:?}");
+        assert!(!data.join("daemon.lock").exists(), "{mode:?}");
+        assert!(!running(&installed), "{mode:?}: a daemon was started");
+        // So the server can still be managed: status answers and the helper can be removed.
+        assert!(!manager.daemon_status(&id).await?.running);
+        assert!(!manager.daemon_stop(&id).await?.running);
+        let removed = manager.helper_uninstall(&id).await?.removed;
+        assert!(
+            removed.iter().any(|path| path.ends_with("/bin")),
+            "{removed:?}"
+        );
+        manager.disconnect(&id).await?;
+    }
+    Ok(())
+}
+
+/// A login profile that leaves a job running (a service started with `&`) does not hold up or
+/// fail the daemon start in either mode, and the daemon still gets the profile's PATH.
+#[tokio::test]
+async fn attach_is_not_held_by_what_the_login_profile_leaves_running() -> Result<()> {
+    for mode in [HelperMode::Session, HelperMode::Persistent] {
+        let fixture = Fixture::new().await?;
+        let data = fixture.home.join(".viscosity-code/daemon");
+        let _stray = Stray(data.join("daemon.json"));
+        let home = fixture.home.to_string_lossy().into_owned();
+        fs::create_dir_all(fixture.home.join("tools/bin"))?;
+        let background = Background::profile(&fixture.home, false)?;
+        let mut profile = fixture.profile("background");
+        profile.options.helper_mode = Some(mode);
+        let (manager, id, _events) =
+            connected(&fixture, profile, env!("CARGO_PKG_VERSION")).await?;
+        let start = std::time::Instant::now();
+        let remote = manager
+            .attach(ServerAttach {
+                connection_id: id.clone(),
+                directory: None,
+            })
+            .await
+            .with_context(|| format!("{mode:?} attach with a job left running by the profile"))?;
+        eprintln!("{mode:?} attach took {:?}", start.elapsed());
+        assert!(remote.hello.instance_id.is_some());
+        // The login shell ran the profile and its job is still running.
+        assert_eq!(background.running().len(), 1, "{mode:?}");
+        let holder: Value = serde_json::from_slice(&fs::read(data.join("daemon.lock"))?)?;
+        let pid = holder["pid"]
+            .as_u64()
+            .context("No pid in the lock record")?;
+        assert_eq!(holder["session"], mode == HelperMode::Session);
+        let environment = fs::read(format!("/proc/{pid}/environ"))?;
+        let path = environment
+            .split(|byte| *byte == 0)
+            .find_map(|variable| variable.strip_prefix(b"PATH="))
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .context("The daemon has no PATH")?;
+        assert!(
+            path.split(':')
+                .any(|dir| dir == format!("{home}/tools/bin")),
+            "{mode:?}: {path}"
+        );
+        // The tool probe goes through the same script.
+        let tools = manager.tools(&id).await?;
+        assert_eq!(tools.search_path, path.split(':').collect::<Vec<_>>());
+        if mode == HelperMode::Persistent {
+            assert!(!manager.daemon_stop(&id).await?.running);
+        }
+        manager.disconnect(&id).await?;
+    }
     Ok(())
 }

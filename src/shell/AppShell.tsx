@@ -503,10 +503,12 @@ export function AppShell({
               ? state.connectionId
               : await remote.local.connect(profile);
           if (id)
-            await remote.local.terminals.open(
-              id,
-              `${profile.options.name}: shell`,
-              profile.options.defaultDir ?? undefined,
+            await remote.local.guard(profile.id, () =>
+              remote.local.terminals.open(
+                id,
+                `${profile.options.name}: shell`,
+                profile.options.defaultDir ?? undefined,
+              ),
             );
         },
       }),

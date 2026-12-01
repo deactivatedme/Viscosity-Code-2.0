@@ -158,3 +158,11 @@
   border: 0;
   padding: var(--vc-space-2) var(--vc-space-4);
 }
+.view pre {
+  max-height: 20rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--vc-fg-1);
+  font-size: var(--vc-text-sm);
+}

@@ -663,3 +663,376 @@ test("session mode: keeps the remote workspace across a redial of the window's h
     await fixture.stop();
   }
 });
+
+test("server view shows measured facts, tools, owned processes and the cause of each failure", async ({
+  page,
+  workspace,
+}) => {
+  test.setTimeout(180_000);
+  const fixture = await PrivateSshd.create(join(dirname(workspace), "manager"));
+  try {
+    const directory = join(fixture.home, "project");
+    await mkdir(directory);
+    await writeFile(join(fixture.home, "not-a-directory"), "");
+    // A stand-in, not the vendor's CLI, installed where a per-user installer puts one: a
+    // directory the SSH session's own PATH does not include.
+    const tool = join(fixture.home, ".local/bin/opencode");
+    await mkdir(dirname(tool), { recursive: true });
+    await writeFile(tool, "#!/bin/sh\necho 'opencode 9.9.9-standin'\n");
+    await chmod(tool, 0o755);
+
+    await createProfile(page, fixture, "Managed Host", directory);
+    await trust(page, await fixture.fingerprint());
+    const fact = (label: string) =>
+      page
+        .getByRole("region", { name: "Server overview" })
+        .locator("div")
+        .filter({ has: page.getByText(label, { exact: true }) })
+        .locator("dd");
+    // Measured values, and "Unavailable" where nothing was measured: no remote workspace
+    // is attached yet, so there is no host.hello to time.
+    await expect(fact("SSH round trip")).toHaveText(/^\d+ ms$/, {
+      timeout: 15_000,
+    });
+    await expect(fact("Remote service round trip (host.hello)")).toHaveText(
+      "Unavailable",
+    );
+    await expect(fact("Uptime")).toHaveText(/^(\d+d )?\d+h \d+m$/);
+    await expect(fact("CPU count")).toHaveText(/^[1-9]\d*$/);
+    await expect(fact("Load")).toHaveText(/^\d+\.\d+ \d+\.\d+ \d+\.\d+$/);
+    await expect(fact("Memory available (KiB)")).toHaveText(/^[1-9]\d*$/);
+    await expect(fact("Data directory disk available (KiB)")).toHaveText(
+      /^\d+$/,
+    );
+    await expect(fact("Project directory disk available (KiB)")).toHaveText(
+      /^\d+$/,
+    );
+
+    const tools = page.getByRole("region", { name: "Server tools" });
+    const row = (name: string) =>
+      tools.getByRole("row").filter({
+        has: page.getByRole("cell", { name, exact: true }),
+      });
+    await expect(row("opencode")).toContainText(tool, { timeout: 60_000 });
+    await expect(row("opencode")).toContainText("opencode 9.9.9-standin");
+    await expect(row("git").getByRole("cell").nth(2)).toHaveText(/\/git$/);
+    await expect(row("git").getByRole("cell").nth(3)).toHaveText(
+      /^git version \d/,
+    );
+    await expect(row("sshd")).toContainText(/OpenSSH_\d/);
+    // Every agent CLI is either found at a path or reported missing with its cause.
+    await expect(row("grok")).toContainText(
+      /Agent CLI(\/\S*grok|Not foundAgent CLI is not installed on the server\. grok was not found in )/,
+    );
+    await page.screenshot({ path: "tmp/shots/server-manager-facts.png" });
+
+    // A direct SSH terminal keeps running in the host and is found again after a reload.
+    await page
+      .getByRole("button", { name: "Open Remote Terminal", exact: true })
+      .click();
+    const remoteTerminal = page.getByRole("region", {
+      name: "Remote terminal panel",
+    });
+    await remoteTerminal
+      .getByRole("textbox", { name: "Terminal input" })
+      .focus();
+    await page.keyboard.type("echo rediscovered-$((40+2))");
+    await page.keyboard.press("Enter");
+    await expect(remoteTerminal.locator(".xterm-rows")).toContainText(
+      "rediscovered-42",
+    );
+    await page.reload();
+    await expect(remoteTerminal.locator(".xterm-rows")).toContainText(
+      "rediscovered-42",
+      { timeout: 30_000 },
+    );
+    await remoteTerminal
+      .getByRole("button", { name: "Close Managed Host: shell" })
+      .click();
+    await expect(remoteTerminal).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Remote Servers", exact: true })
+      .click();
+    await page
+      .getByRole("region", { name: "Remote Servers" })
+      .getByRole("button", { name: /Managed Host/ })
+      .click();
+    await expect(fact("SSH round trip")).toHaveText(/^\d+ ms$/, {
+      timeout: 15_000,
+    });
+
+    // Each failure names its cause, the detail and what to do about it.
+    const alert = page.getByRole("alert");
+    const projects = page.getByRole("region", { name: "Project directories" });
+    const addProject = async (path: string) => {
+      await projects.getByLabel("Project directory").fill(path);
+      await projects
+        .getByRole("button", { name: "Add Project Directory" })
+        .click();
+    };
+    await addProject(join(fixture.home, "absent"));
+    await expect(
+      alert.filter({ hasText: "Remote directory is not usable" }),
+    ).toContainText(`${join(fixture.home, "absent")} does not exist`);
+    await expect(
+      alert.filter({ hasText: "Remote directory is not usable" }),
+    ).toContainText("Enter the path of a directory that exists on the server.");
+    await addProject(join(fixture.home, "not-a-directory"));
+    await expect(
+      alert.filter({ hasText: "Remote directory is not usable" }),
+    ).toContainText("is not a directory");
+    await expect(projects.getByRole("row")).toHaveCount(0);
+    const closed = await forward(page, "Closed port", await highPort());
+    await expect(closed).toContainText(
+      "Nothing accepts connections at the forwarded destination",
+    );
+    await expect(closed).toContainText(
+      "Check the destination host and port, and that the service is listening there.",
+    );
+    // No remote workspace is attached: the process list says why it has nothing to show.
+    const processes = page.getByRole("region", { name: "Remote processes" });
+    await expect(processes).toContainText(
+      "Unavailable. No remote workspace is attached",
+    );
+    await expect(processes).toContainText(
+      "Open a remote workspace on this server first.",
+    );
+    await page.screenshot({ path: "tmp/shots/server-manager-causes.png" });
+
+    await addProject(directory);
+    await expect(
+      projects.getByRole("row").filter({ hasText: directory }),
+    ).toBeVisible();
+    // The failure shown above is cleared by the action that succeeded.
+    await expect(
+      alert.filter({ hasText: "Remote directory is not usable" }),
+    ).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Install Helper…", exact: true })
+      .click();
+    await page
+      .getByRole("dialog", { name: "Install Helper?" })
+      .getByRole("button", { name: "Install Helper", exact: true })
+      .click();
+    const openProject = projects
+      .getByRole("row")
+      .filter({ hasText: directory })
+      .getByRole("button", { name: "Open", exact: true });
+    await expect(openProject).toBeEnabled({ timeout: 35_000 });
+    await openProject.click();
+    const indicator = page.getByRole("button", { name: "⇄ Managed Host" });
+    await expect(indicator).toBeVisible({ timeout: 30_000 });
+    // A terminal in the remote workspace is a process the remote service owns.
+    await page.keyboard.press("Control+`");
+    const helperTerminal = page.getByRole("region", { name: "Terminal panel" });
+    await helperTerminal
+      .getByRole("textbox", { name: "Terminal input" })
+      .focus();
+    await page.keyboard.type("echo owned-$((40+2))");
+    await page.keyboard.press("Enter");
+    await expect(helperTerminal.locator(".xterm-rows")).toContainText(
+      "owned-42",
+    );
+    await indicator.click();
+    await page
+      .getByRole("menuitem", { name: "Work Locally (Keep Remote Workspace)" })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "⇄ Managed Host · in background" }),
+    ).toBeVisible({ timeout: 20_000 });
+    await page.keyboard.press("Control+Shift+P");
+    const palette = page.getByRole("combobox", { name: "Type a command" });
+    await palette.fill("Show Remote Servers");
+    await palette.press("Enter");
+    await page
+      .getByRole("region", { name: "Remote Servers" })
+      .getByRole("button", { name: /Managed Host/ })
+      .click();
+    // With the workspace attached, host.hello through the tunnel is measured too.
+    await expect(fact("Remote service round trip (host.hello)")).toHaveText(
+      /^\d+ ms$/,
+      { timeout: 30_000 },
+    );
+    const owned = processes.getByRole("row").filter({ hasText: "Terminal" });
+    await expect(owned).toHaveCount(1, { timeout: 30_000 });
+    const daemon = JSON.parse(
+      await readFile(
+        join(fixture.home, ".viscosity-code/daemon/daemon.json"),
+        "utf8",
+      ),
+    ) as { pid: number };
+    const pid = Number(await owned.getByRole("cell").first().innerText());
+    // The listed process really is a child of the remote service on the server.
+    const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+    const parent = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1];
+    expect(Number(parent)).toBe(daemon.pid);
+    // Memory and CPU time are read from /proc on the server.
+    await expect(owned.getByRole("cell").nth(5)).toHaveText(/^[\d.,\s]*\d$/);
+    await expect(owned.getByRole("cell").nth(6)).toHaveText(/^\d+\.\d s$/);
+    await page.screenshot({ path: "tmp/shots/server-manager-processes.png" });
+    await owned.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect(processes).toContainText(
+      "No agent turn, terminal, task or language server is running.",
+      { timeout: 30_000 },
+    );
+    await expect
+      .poll(() =>
+        readFile(`/proc/${pid}/stat`, "utf8").then(
+          () => true,
+          () => false,
+        ),
+      )
+      .toBe(false);
+
+    // An agent turn of the remote service, started the way a second client would start
+    // it. The stand-in is not the vendor's CLI: it records each start and then waits.
+    const starts = join(fixture.home, "agent-starts");
+    const agent = join(fixture.home, "agent-fixture");
+    await writeFile(
+      agent,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then printf '2.1.332 (fixture)\\n'; exit 0; fi
+if [ "$1" = "auth" ]; then printf '{"loggedIn":true,"authMethod":"fixture","subscriptionType":"test"}\\n'; exit 0; fi
+input=$(cat)
+printf '%s\\n' "$input" >> '${starts}'
+printf '%s\\n' '{"type":"system","subtype":"init","session_id":"fixture-session"}'
+exec sleep 600
+`,
+    );
+    await chmod(agent, 0o755);
+    const service = wsConnection(
+      `ws://127.0.0.1:${(JSON.parse(await readFile(join(fixture.home, ".viscosity-code/daemon/daemon.json"), "utf8")) as { port: number }).port}/rpc`,
+      (
+        await readFile(
+          join(fixture.home, ".viscosity-code/daemon/daemon.token"),
+          "utf8",
+        )
+      ).trim(),
+    );
+    try {
+      await service.call("settings.set", {
+        scope: "user",
+        key: "agents.claude.executable",
+        value: agent,
+      });
+      const { id: workspaceId } = await service.call("workspace.open", {
+        path: directory,
+      });
+      const session = await service.call("agents.createSession", {
+        workspaceId,
+        adapterId: "claude-code",
+        permissionMode: "plan",
+      });
+      await service.call("agents.send", {
+        sessionId: session.id,
+        text: "keep going",
+      });
+      await processes.getByRole("button", { name: "Refresh" }).click();
+      const turn = processes.getByRole("row").filter({ hasText: "Agent turn" });
+      await expect(turn).toHaveCount(1, { timeout: 30_000 });
+      await expect(turn).toContainText(session.id);
+      await expect(turn).toContainText("claude-code");
+      const turnPid = () => turn.getByRole("cell").first().innerText();
+      const first = await turnPid();
+      await expect
+        .poll(() => readFile(starts, "utf8").catch(() => ""))
+        .toBe("keep going\n");
+      // Restart from the server view: the remote service cancels the turn and sends the
+      // same prompt again, so another process takes its place in the list.
+      await turn.getByRole("button", { name: "Restart", exact: true }).click();
+      await expect.poll(turnPid, { timeout: 30_000 }).not.toBe(first);
+      await expect
+        .poll(() => readFile(starts, "utf8"))
+        .toBe("keep going\nkeep going\n");
+      await expect
+        .poll(() =>
+          readFile(`/proc/${first}/stat`, "utf8").then(
+            () => true,
+            () => false,
+          ),
+        )
+        .toBe(false);
+      const second = await turnPid();
+      await page.screenshot({ path: "tmp/shots/server-manager-restart.png" });
+      await turn.getByRole("button", { name: "Stop", exact: true }).click();
+      await expect(processes).toContainText(
+        "No agent turn, terminal, task or language server is running.",
+        { timeout: 30_000 },
+      );
+      await expect
+        .poll(async () => {
+          const stored = await service.call("agents.getSession", {
+            sessionId: session.id,
+          });
+          return stored.session.status;
+        })
+        .toBe("idle");
+      await expect
+        .poll(() =>
+          readFile(`/proc/${second}/stat`, "utf8").then(
+            () => true,
+            () => false,
+          ),
+        )
+        .toBe(false);
+    } finally {
+      service.close();
+    }
+
+    // The remote service's own log, next to the connection log.
+    await page.getByText("Remote service log", { exact: true }).click();
+    await expect(page.getByLabel("Remote service log")).toContainText(
+      "viscosityd listening on loopback",
+      { timeout: 30_000 },
+    );
+  } finally {
+    await fixture.stopDaemon();
+    await fixture.stop();
+  }
+});
+
+test("this computer lists the processes its own backend owns and stops one", async ({
+  page,
+}) => {
+  // A terminal of the local workspace is a process the local backend owns.
+  await page.keyboard.press("Control+`");
+  const terminal = page.getByRole("region", { name: "Terminal panel" });
+  await terminal.getByRole("textbox", { name: "Terminal input" }).focus();
+  await page.keyboard.type("echo local-owned-$((40+2))");
+  await page.keyboard.press("Enter");
+  await expect(terminal.locator(".xterm-rows")).toContainText("local-owned-42");
+  await page
+    .getByRole("button", { name: "Remote Servers", exact: true })
+    .click();
+  await page
+    .getByRole("region", { name: "Remote Servers" })
+    .getByRole("button", { name: /This Computer/ })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "This Computer", exact: true }),
+  ).toBeVisible();
+  const processes = page.getByRole("region", { name: "Local processes" });
+  const owned = processes.getByRole("row").filter({ hasText: "Terminal" });
+  await expect(owned).toHaveCount(1, { timeout: 15_000 });
+  const pid = Number(await owned.getByRole("cell").first().innerText());
+  // A real process on this machine, measured from /proc.
+  await readFile(`/proc/${pid}/stat`, "utf8");
+  await expect(owned.getByRole("cell").nth(5)).toHaveText(/^[\d.,\s]*\d$/);
+  await expect(owned.getByRole("cell").nth(6)).toHaveText(/^\d+\.\d s$/);
+  // Only an agent turn can be restarted.
+  await expect(owned.getByRole("button", { name: "Restart" })).toHaveCount(0);
+  await page.screenshot({ path: "tmp/shots/local-processes.png" });
+  await owned.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(processes).toContainText(
+    "No agent turn, terminal, task or language server is running.",
+    { timeout: 15_000 },
+  );
+  await expect
+    .poll(() =>
+      readFile(`/proc/${pid}/stat`, "utf8").then(
+        () => true,
+        () => false,
+      ),
+    )
+    .toBe(false);
+});

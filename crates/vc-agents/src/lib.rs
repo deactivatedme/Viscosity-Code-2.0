@@ -4,6 +4,8 @@ pub mod adapters;
 mod handoff;
 pub mod permission_mcp;
 mod process;
+/// Pattern-based secret redaction, shared with the daemon's log.
+pub use process::scrub;
 pub mod sessions;
 
 use async_trait::async_trait;
@@ -73,6 +75,10 @@ pub trait AgentAdapter: Send + Sync {
 }
 pub trait TurnHandle: Send + Sync {
     fn cancel(&self);
+    /// The process running the turn, when the adapter runs one on this machine.
+    fn pid(&self) -> Option<u32> {
+        None
+    }
     fn respond(&self, _: vc_protocol::AgentPermissionParams) -> Result<(), RpcError> {
         Err(RpcError::not_found("No permission prompt is pending"))
     }

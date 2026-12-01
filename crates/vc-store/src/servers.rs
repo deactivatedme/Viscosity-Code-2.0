@@ -1,6 +1,6 @@
 use super::{Result, Store, timestamp};
 use rusqlite::{OptionalExtension, Row, params};
-use vc_protocol::{HelperMode, ServerLog, ServerOptions, ServerProfile, SshAuth};
+use vc_protocol::{HelperMode, ServerLog, ServerOptions, ServerProfile, ServerProject, SshAuth};
 
 const FIELDS: &str = "id,name,host,port,username,auth_method,key_path,jump_server_id,default_dir,connect_timeout_secs,keepalive_secs,auto_reconnect,created_at,updated_at,helper_mode";
 
@@ -85,6 +85,50 @@ impl Store {
         tx.execute("DELETE FROM connection_log WHERE server_id=?1", [id])?;
         tx.execute("DELETE FROM servers WHERE id=?1", [id])?;
         tx.commit()?;
+        Ok(())
+    }
+
+    /// The project directories of a server, most recently opened first.
+    pub fn server_projects(&self, id: &str) -> Result<Vec<ServerProject>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT path,last_opened_at FROM server_projects WHERE server_id=?1
+             ORDER BY last_opened_at DESC, path",
+        )?;
+        Ok(stmt
+            .query_map([id], |row| {
+                Ok(ServerProject {
+                    path: row.get(0)?,
+                    last_opened_at: row.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Records that a project directory was opened or added now. Each server keeps its 50
+    /// most recent ones.
+    pub fn server_project_save(&self, id: &str, path: &str) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO server_projects(server_id,path,last_opened_at)
+             SELECT ?1,?2,?3 WHERE EXISTS(SELECT 1 FROM servers WHERE id=?1)
+             ON CONFLICT(server_id,path) DO UPDATE SET last_opened_at=excluded.last_opened_at",
+            params![id, path, timestamp()],
+        )?;
+        tx.execute(
+            "DELETE FROM server_projects WHERE server_id=?1 AND path NOT IN
+             (SELECT path FROM server_projects WHERE server_id=?1
+              ORDER BY last_opened_at DESC, path LIMIT 50)",
+            [id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn server_project_remove(&self, id: &str, path: &str) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM server_projects WHERE server_id=?1 AND path=?2",
+            params![id, path],
+        )?;
         Ok(())
     }
 

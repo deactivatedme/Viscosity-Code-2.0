@@ -117,10 +117,10 @@ key and pauses new invocations at capacity, preserving its intended order before
 | `arena:{arenaId}` | `arena.cancel`, `arena.pick`, `arena.merge`, `arena.cleanup` |
 | `routing-policy:{scope}` | `routing.setPolicy` |
 | `server:{serverId}` | `servers.connect`, `servers.update`, `servers.delete` |
-| `ssh-connection:{connectionId}` | `servers.disconnect`, `servers.helperInstall`, `servers.helperUninstall`, `servers.daemonStop`, `servers.attach`, `servers.detach` |
+| `ssh-connection:{connectionId}` | `servers.disconnect`, `servers.helperInstall`, `servers.helperUninstall`, `servers.daemonStop`, `servers.attach`, `servers.detach`, `servers.processStop`, `servers.processRestart`, `servers.projectAdd` |
 | `tunnel:{tunnelId}` | `tunnels.check`, `tunnels.remove` |
 | `collab:{path}` | `collab.open`, `collab.update`, `collab.awareness`, `collab.save`, `collab.close` |
-| Unordered (host) | `host.hello` |
+| Unordered (host) | `host.hello`, `host.processes`, `host.processStop`, `host.processRestart` |
 | Unordered (workspace) | `workspace.open`, `workspace.recent`, `workspace.forgetAll` |
 | Unordered (settings) | `settings.getAll` |
 | Unordered (fs) | `fs.readDir`, `fs.stat`, `fs.readFile`, `fs.readBinary`, `fs.rename`, `fs.copy`, `fs.watch`, `fs.unwatch` |
@@ -135,7 +135,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | Unordered (accounts) | `accounts.providers`, `accounts.secretStore`, `accounts.list`, `accounts.create`, `accounts.update`, `accounts.delete`, `accounts.check`, `accounts.models`, `accounts.envVarPresent` |
 | Unordered (usage) | `usage.summary`, `usage.daily`, `usage.activeSessions`, `usage.limits`, `usage.clear` |
 | Unordered (routing) | `routing.getPolicy`, `routing.recommend` |
-| Unordered (servers) | `servers.list`, `servers.create`, `servers.connections`, `servers.probe`, `servers.forgetHostKey`, `servers.log`, `servers.terminal.spawn`, `servers.helperStatus`, `servers.daemonStatus` |
+| Unordered (servers) | `servers.list`, `servers.create`, `servers.connections`, `servers.probe`, `servers.forgetHostKey`, `servers.log`, `servers.terminal.spawn`, `servers.helperStatus`, `servers.daemonStatus`, `servers.latency`, `servers.tools`, `servers.processes`, `servers.daemonLog`, `servers.projects`, `servers.projectRemove`, `servers.terminal.list` |
 | Unordered (tunnels) | `tunnels.add`, `tunnels.list` |
 | Unordered (checkpoints) | `checkpoints.create`, `checkpoints.list`, `checkpoints.rename`, `checkpoints.pin`, `checkpoints.delete`, `checkpoints.diff`, `checkpoints.fileContent`, `checkpoints.restore`, `checkpoints.turns` |
 | Unordered (health) | `health.run`, `health.history`, `health.latest` |
@@ -156,7 +156,7 @@ Implemented methods are listed in `crates/vc-protocol/methods.json`. Namespaces:
 
 | Namespace | Purpose | Phase |
 | --- | --- | --- |
-| `host.*` | hello, version, capabilities | 1 |
+| `host.*` | hello, version, capabilities, owned child processes (list, stop, restart an agent turn) | 1 |
 | `workspace.*` | open/close/recent, per-workspace UI state | 1 |
 | `settings.*` | scoped key/value settings | 1 |
 | `fs.*` | list, read, write (atomic, conflict-checked), create, rename, delete (to trash), watch | 1 |
@@ -475,6 +475,65 @@ them except the connection they call through. No second protocol is introduced.
   The holder of the lock records `{pid, session}` in `daemon.lock`.
 
 The daemon never listens on a non-loopback address and the token never leaves the SSH channel.
+
+**Server manager.** Everything the server view shows is read from the server or measured, and a
+value that was not is `null` on the wire and "Unavailable" on screen.
+
+- *Latency.* `servers.latency` times one SSH request and its reply (a keepalive ping) and, when
+  a remote workspace is attached, `host.hello` through the tunnel. The host measures both every
+  30 seconds while connected and publishes `servers.latency`; `servers.probe` carries the SSH
+  value too.
+- *Resources.* `servers.probe` (Linux only) reads CPU count, load, memory, uptime and the free
+  space of the data directory and of the profile's default directory. A profile without a
+  default directory has no project directory to measure: those two values stay `null`. The
+  view reads the probe again every 15 seconds while it is open.
+- *Tools.* `servers.tools` is one probe for each agent CLI and ACP adapter and each runtime
+  dependency (path and version, or not found). It searches the PATH of the SSH session, what
+  the user's login shell adds to it, and the usual per-user install directories. The login
+  shell and each `--version` call run for at most five seconds with their output in a
+  temporary file, never through a pipe: a profile that leaves a job running, or never returns,
+  cannot hold up the probe or a daemon start, and no `timeout` program is needed. The remote
+  daemon is started through the same script, so it finds what the probe found. Before
+  `systemctl --user start` the helper records that PATH in `<data_dir>/daemon.path`; a daemon
+  started without `--token-stdin` appends the recorded directories its own PATH lacks by
+  starting itself again in place (same PID), because a unit runs with systemd's environment.
+- *Owned processes.* `host.processes` lists the children a host started and still owns (agent
+  turns, terminals, tasks, language servers) with, on Linux, memory and CPU time from `/proc`.
+  `host.processStop` and `host.processRestart` act through the owning subsystem and refuse any
+  other pid with `permission_denied`. A restart sends the turn's stored prompt again, which is
+  the text the agent was given (redaction happens before the first send). Its context is
+  checked before the turn is cancelled, so a refused restart leaves the turn running; a turn
+  of a mission or an arena run is refused (`unsupported`), because its driver waits for the
+  result. A stopped language server keeps its open documents and starts again when one of
+  them is edited, saved or opened, or on `lsp.restart`. These are ordinary host methods: the
+  "This Computer" view lists and stops the local backend's processes, and for an attached
+  server the local host forwards `servers.processes`, `servers.processStop` and
+  `servers.processRestart` through the tunnel.
+- *Diagnostics.* A failure carries a kind, a summary, the detail and a suggested fix. The
+  server view shows all of them for every remote action, and an error toast carries the same
+  three. The owner's causes map to kinds:
+  authentication (`auth_failed`, `passphrase_required`, `agent_unavailable`, `key_file`),
+  unreachable (`dns`, `timeout`, `network_unreachable`), service not running
+  (`helper_not_installed`, `helper_not_running`, `helper_unresponsive`, `helper_not_attached`),
+  refused (`connection_refused`), port forwarding (`forwarding_prohibited`,
+  `forward_target_closed`, `port_in_use`), pairing (`pairing_invalid`: the service on the
+  recorded port rejects the stored token or is another instance; it is reported, never
+  signalled), expired authentication (`auth_expired`: a reconnect rejected with credentials
+  that opened this connection; `agent_signed_out`), missing agent CLI (`agent_cli_missing`),
+  working directory (`workdir_invalid`), permissions (`permission_denied`). `servers.attach`
+  checks that sshd permits forwarding before it starts a daemon in either mode, so
+  `forwarding_prohibited` never leaves a daemon behind that could not be reached or stopped.
+  A forward that cannot be opened is not an RPC error: `tunnels.add` and `tunnels.check`
+  return the forward with its diagnostic, which the forward's row shows.
+- *Logs.* A daemon that outlives its starter writes `<data_dir>/daemon.log`: owner-only,
+  redacted, rotated at 1 MiB with one previous file kept. `servers.daemonLog` returns its end.
+  What a detached start prints before that goes to `daemon.start.log`. Started by hand in a
+  terminal, the daemon also prints its log there.
+- *Project directories.* A profile keeps the directories that were opened or added (migration
+  0014, the 50 most recent). `servers.projectAdd` requires the directory to exist and to be
+  readable and writable by the SSH user.
+- *Terminals.* `servers.terminal.list` returns the direct SSH terminals still running in the
+  host, so a reloaded UI shows them again.
 
 **Instance identity.** `host.hello` returns `instanceId`, a random value generated per daemon
 start. A client that reconnects and sees the same `instanceId` knows running turns continued; a

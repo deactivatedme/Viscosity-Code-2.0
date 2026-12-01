@@ -44,6 +44,7 @@ pub struct SessionManager {
 
 #[derive(Default)]
 struct Job {
+    started_at: String,
     cancelled: AtomicBool,
     process: Mutex<Option<Box<dyn TurnHandle>>>,
     bridge: Mutex<Option<Arc<Bridge>>>,
@@ -836,7 +837,10 @@ impl SessionManager {
                 },
             )?;
         }
-        let job = Arc::new(Job::default());
+        let job = Arc::new(Job {
+            started_at: chrono::Utc::now().to_rfc3339(),
+            ..Job::default()
+        });
         jobs.insert(session.id.clone(), job.clone());
         drop(jobs);
         self.changed(&session);
@@ -1014,6 +1018,20 @@ impl SessionManager {
         Ok(())
     }
 
+    /// Whether a turn of this session is running.
+    pub fn running(&self, id: &str) -> Result<bool> {
+        Ok(mutex(&self.jobs)?.contains_key(id))
+    }
+    /// The processes of running turns, as `(session id, pid, turn start)`.
+    pub fn processes(&self) -> Result<Vec<(String, u32, String)>> {
+        Ok(mutex(&self.jobs)?
+            .iter()
+            .filter_map(|(id, job)| {
+                let pid = job.process.lock().ok()?.as_ref()?.pid()?;
+                Some((id.clone(), pid, job.started_at.clone()))
+            })
+            .collect())
+    }
     pub fn cancel(&self, id: &str) -> Result<()> {
         let jobs = mutex(&self.jobs)?;
         if let Some(job) = jobs.get(id) {

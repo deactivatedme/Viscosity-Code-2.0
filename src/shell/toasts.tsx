@@ -17,8 +17,38 @@ interface Toast {
 const toasts = create<{ items: Toast[] }>(() => ({ items: [] }));
 let nextId = 1;
 
+/** A diagnostic's cause, detail and suggested fix as one line of text. */
+export function diagnosticText({
+  summary,
+  detail,
+  suggestion,
+}: {
+  summary: string;
+  detail: string;
+  suggestion: string;
+}) {
+  return [detail ? `${summary}: ${detail}` : summary, suggestion]
+    .map((part) => part.trim().replace(/\.$/, ""))
+    .filter(Boolean)
+    .join(". ")
+    .concat(".");
+}
+
+/**
+ * The text of a failure. A remote diagnostic is given in full, so a path that only has a
+ * toast does not drop the detail and the fix.
+ */
+export function errorText(error: unknown) {
+  const { message, details } = HostError.from(error);
+  if (!details || typeof details !== "object") return message;
+  const { detail, suggestion } = details as Record<string, unknown>;
+  return typeof detail === "string" && typeof suggestion === "string"
+    ? diagnosticText({ summary: message, detail, suggestion })
+    : message;
+}
+
 export function showError(error: unknown) {
-  showToast(HostError.from(error).message, { kind: "error" });
+  showToast(errorText(error), { kind: "error" });
 }
 
 function dismissToast(id: number) {

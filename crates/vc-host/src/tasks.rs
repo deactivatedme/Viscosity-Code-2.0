@@ -79,7 +79,13 @@ pub(super) fn profiles(value: serde_json::Value) -> Result<Vec<EnvironmentProfil
     Ok(profiles)
 }
 
-type Running = Arc<Mutex<HashMap<String, Arc<Notify>>>>;
+struct RunningTask {
+    stop: Arc<Notify>,
+    pid: Option<u32>,
+    program: String,
+    started_at: String,
+}
+type Running = Arc<Mutex<HashMap<String, RunningTask>>>;
 pub(super) struct Tasks {
     running: Running,
     events: broadcast::Sender<EventEnvelope>,
@@ -93,8 +99,8 @@ pub(super) struct Completion {
 impl Drop for Tasks {
     fn drop(&mut self) {
         if let Ok(running) = lock(&self.running) {
-            for signal in running.values() {
-                signal.notify_one();
+            for task in running.values() {
+                task.stop.notify_one();
             }
         }
     }
@@ -141,6 +147,12 @@ impl Tasks {
         #[cfg(unix)]
         command.process_group(0);
         let mut child = vc_platform::spawn_tree(&mut command)?;
+        let record = RunningTask {
+            stop: Arc::new(Notify::new()),
+            pid: child.id(),
+            program: request.argv[0].clone(),
+            started_at: chrono::Utc::now().to_rfc3339(),
+        };
         let stdout = child
             .stdout
             .take()
@@ -150,8 +162,8 @@ impl Tasks {
             .take()
             .ok_or_else(|| RpcError::internal("Missing task stderr"))?;
         let task_run_id = uuid::Uuid::new_v4().to_string();
-        let stop = Arc::new(Notify::new());
-        lock(&self.running)?.insert(task_run_id.clone(), stop.clone());
+        let stop = record.stop.clone();
+        lock(&self.running)?.insert(task_run_id.clone(), record);
         let (send, receive) = oneshot::channel();
         let active = self.running.clone();
         let events = self.events.clone();
@@ -197,12 +209,28 @@ impl Tasks {
         Ok((TaskRunId { task_run_id }, receive))
     }
 
-    fn cancel(&self, id: &str) -> Result<()> {
+    pub(super) fn cancel(&self, id: &str) -> Result<()> {
         lock(&self.running)?
             .get(id)
             .ok_or_else(|| RpcError::not_found("Task is not running"))?
+            .stop
             .notify_one();
         Ok(())
+    }
+
+    /// The running task processes, as `(task run id, program, pid, start)`.
+    pub(super) fn processes(&self) -> Result<Vec<(String, String, u32, String)>> {
+        Ok(lock(&self.running)?
+            .iter()
+            .filter_map(|(id, task)| {
+                Some((
+                    id.clone(),
+                    task.program.clone(),
+                    task.pid?,
+                    task.started_at.clone(),
+                ))
+            })
+            .collect())
     }
 }
 

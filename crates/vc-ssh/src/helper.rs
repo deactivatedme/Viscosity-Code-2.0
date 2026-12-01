@@ -1,7 +1,7 @@
 use crate::{
     Exec, Transport,
-    diagnostic::{Failure, Result, failure, timed},
-    transport::{SshChannel, capped, quote_argv},
+    diagnostic::{self, Failure, Result, failure, timed},
+    transport::{SshChannel, USER_PATH, capped, quote_argv},
     tunnel::{Tunnel, internal},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -12,8 +12,8 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::oneshot, time::Instant};
 use tokio_tungstenite::{WebSocketStream, client_async, connect_async, tungstenite::Message};
 use vc_protocol::{
-    DaemonManager, DaemonStatus, HelloResult, HelperInstalled, HelperRemoved, HelperStatus,
-    PROTOCOL_VERSION, Secret, ServerAttached, ServerFacts,
+    DaemonLog, DaemonManager, DaemonStatus, HelloResult, HelperInstalled, HelperRemoved,
+    HelperStatus, PROTOCOL_VERSION, RpcError, Secret, ServerAttached, ServerFacts,
 };
 
 /// The `systemd --user` unit that owns the persistent daemon when a server has one installed.
@@ -78,8 +78,15 @@ impl Paths {
     }
 }
 
-fn operation(error: impl std::fmt::Display) -> Failure {
-    failure("protocol", error.to_string())
+fn operation(error: russh_sftp::client::error::Error) -> Failure {
+    use russh_sftp::{client::error::Error, protocol::StatusCode};
+    let kind = match &error {
+        Error::Status(status) if status.status_code == StatusCode::PermissionDenied => {
+            "permission_denied"
+        }
+        _ => "protocol",
+    };
+    failure(kind, format!("SFTP: {error}"))
 }
 
 async fn metadata(sftp: &SftpSession, path: &str) -> Result<Option<FileAttributes>> {
@@ -120,13 +127,9 @@ async fn command(transport: &Transport, command: &[&str]) -> Result<Vec<u8>> {
     if result.exit_code == Some(0) {
         Ok(result.stdout)
     } else {
-        Err(failure(
-            "protocol",
-            format!(
-                "Remote {} failed: {}",
-                command[0],
-                String::from_utf8_lossy(&result.stderr).trim()
-            ),
+        Err(diagnostic::command_failure(
+            command[0],
+            &String::from_utf8_lossy(&result.stderr),
         ))
     }
 }
@@ -318,6 +321,9 @@ enum Found {
     /// The recorded port is open and a process has the recorded pid, but nothing answered as
     /// the recorded daemon: it may be busy, or both numbers may belong to something else now.
     Unknown(u32),
+    /// A daemon answered on the recorded port, but not as the one recorded: it rejected the
+    /// token stored beside the record, or it is a different instance.
+    Mismatched(String),
 }
 
 /// A small regular file, or `None` when it is absent or is anything else.
@@ -361,21 +367,34 @@ async fn discover(transport: &Transport, sftp: &SftpSession, paths: &Paths) -> R
     if let Some(token) = token {
         let answer = tokio::time::timeout(Duration::from_secs(10), async {
             let url = format!("ws://127.0.0.1:{port}/rpc");
-            let (mut socket, _) = client_async(url, channel.into_stream()).await.ok()?;
-            greet(&mut socket, &token).await
+            match client_async(url, channel.into_stream()).await {
+                Ok((mut socket, _)) => greet(&mut socket, &token).await,
+                Err(_) => Answer::Silent,
+            }
         })
         .await
-        .ok()
-        .flatten();
-        if let Some(hello) = answer
-            && hello["instanceId"] == instance_id
-        {
-            return Ok(Found::Running(Daemon {
-                port,
-                pid,
-                token,
-                hello,
-            }));
+        .unwrap_or(Answer::Silent);
+        match answer {
+            Answer::Result(hello) if hello["instanceId"] == instance_id => {
+                return Ok(Found::Running(Daemon {
+                    port,
+                    pid,
+                    token,
+                    hello,
+                }));
+            }
+            Answer::Result(hello) => {
+                return Ok(Found::Mismatched(format!(
+                    "daemon.json records instance {instance_id} (PID {pid}) on port {port}, but the service answering there is instance {}.",
+                    hello["instanceId"].as_str().unwrap_or("unknown")
+                )));
+            }
+            Answer::Rejected => {
+                return Ok(Found::Mismatched(format!(
+                    "The service on port {port} (recorded PID {pid}) rejected the token stored beside it in daemon.token."
+                )));
+            }
+            Answer::Error(_) | Answer::Silent => {}
         }
     }
     // `kill` is a shell builtin, so this does not depend on which process tools are installed.
@@ -411,6 +430,7 @@ fn known(found: Found) -> Result<Option<Daemon>> {
                 "A process with the recorded daemon PID {pid} exists and its port is open, but it did not answer host.hello as the recorded daemon. It was left untouched."
             ),
         )),
+        Found::Mismatched(detail) => Err(failure("pairing_invalid", detail)),
     }
 }
 
@@ -559,13 +579,48 @@ impl Helper {
         }
     }
 }
-/// Starts the daemon in its own session with nothing tied to this SSH channel.
-// shortcut: daemon.log is truncated per daemon start and grows until the next one; rotate it
-// when a log viewer needs history.
-const START: &str = r#"data=$1; shift
+/// Starts the daemon in its own session with nothing tied to this SSH channel. The daemon
+/// writes its own rotated `daemon.log`; what it prints before that, or when it cannot start,
+/// goes to `daemon.start.log`, replaced on every start.
+fn start_script() -> String {
+    format!(
+        r#"{USER_PATH}vc_path
+data=$1; shift
 mkdir -p -m 700 -- "$data" || exit 1
 if command -v setsid >/dev/null 2>&1; then set -- setsid "$@"; else set -- nohup "$@"; fi
-"$@" </dev/null >"$data/daemon.log" 2>&1 &"#;
+"$@" </dev/null >"$data/daemon.start.log" 2>&1 &"#
+    )
+}
+
+/// Records the PATH a detached start would give the daemon in `<data>/daemon.path`. A daemon
+/// started by a service manager reads it, because it gets that manager's environment instead.
+fn record_path_script() -> String {
+    format!(
+        r#"{USER_PATH}vc_path
+umask 077
+mkdir -p -m 700 -- "$1" || exit 1
+printf '%s' "$PATH" >"$1/daemon.path.tmp" && mv -f -- "$1/daemon.path.tmp" "$1/daemon.path""#
+    )
+}
+
+/// Both helper modes reach the daemon through a forwarded channel to the server's loopback.
+/// A server that forbids forwarding is refused before a daemon is started that nothing could
+/// then reach, stop or uninstall. Whether anything listens on the port asked for is irrelevant.
+async fn forwarding_permitted(transport: &Transport) -> Result<()> {
+    match transport.loopback(1).await {
+        Ok(Some(channel)) => {
+            let _ = channel.close().await;
+            Ok(())
+        }
+        Ok(None) => Ok(()),
+        Err(mut error) => {
+            if error.0.kind == "forwarding_prohibited" {
+                error.0.detail = "sshd refuses to open forwarded connections to the server's own loopback interface, which is how the remote service is reached. The remote service was not started.".into();
+            }
+            Err(error)
+        }
+    }
+}
 
 /// Attaches to the running persistent daemon, starting it first when none is running. A
 /// daemon left running by another version is reported, never attached to or replaced: only an
@@ -580,15 +635,24 @@ async fn attach_persistent(
     let sftp = sftp(&transport).await?;
     let mut found = discover(&transport, &sftp, paths).await?;
     let fresh = matches!(found, Found::Stopped);
-    if !matches!(found, Found::Running(_)) {
+    // A service that answers as someone else holds the data directory: starting another fails.
+    if !matches!(found, Found::Running(_) | Found::Mismatched(_)) {
         let unit = exec(&transport, &["systemctl", "--user", "cat", UNIT]).await?;
         if unit.exit_code == Some(0) {
+            // The unit runs with systemd's environment: the daemon adopts the recorded PATH.
+            let record = record_path_script();
+            command(
+                &transport,
+                &["sh", "-c", &record, "viscosityd", &paths.data],
+            )
+            .await?;
             command(&transport, &["systemctl", "--user", "start", UNIT]).await?;
         } else {
+            let script = start_script();
             let mut start = vec![
                 "sh",
                 "-c",
-                START,
+                &script,
                 "viscosityd",
                 &paths.data,
                 &paths.executable,
@@ -618,8 +682,9 @@ async fn attach_persistent(
     }
     let daemon = match found {
         Found::Running(daemon) => daemon,
+        Found::Mismatched(detail) => return Err(failure("pairing_invalid", detail)),
         other => {
-            let log = small_file(&sftp, &format!("{}/daemon.log", paths.data)).await?;
+            let log = small_file(&sftp, &format!("{}/daemon.start.log", paths.data)).await?;
             return Err(failure(
                 "helper_not_running",
                 format!(
@@ -661,23 +726,7 @@ pub async fn attach(
 ) -> Result<Helper> {
     let paths = Paths::find(&transport, version).await?;
     let directory = directory.unwrap_or_else(|| paths.home.clone());
-    let resolved = command(
-        &transport,
-        &[
-            "sh",
-            "-c",
-            "cd -- \"$1\" && pwd -P",
-            "directory",
-            &directory,
-        ],
-    )
-    .await?;
-    let directory = String::from_utf8(resolved)
-        .map_err(|_| failure("protocol", "Remote workspace path is not UTF-8"))?;
-    let directory = directory
-        .strip_suffix('\n')
-        .unwrap_or(&directory)
-        .to_owned();
+    let directory = transport.directory(&directory, false).await?;
     let inspection = sftp(&transport).await?;
     paths.check_dirs(&inspection).await?;
     if !metadata(&inspection, &paths.executable)
@@ -685,11 +734,12 @@ pub async fn attach(
         .is_some_and(|file| file.is_regular())
     {
         return Err(failure(
-            "helper_not_running",
-            "The helper is not installed at the expected path",
+            "helper_not_installed",
+            format!("No helper at {}", paths.executable),
         ));
     }
     inspection.close().await.map_err(operation)?;
+    forwarding_permitted(&transport).await?;
     if persistent {
         let (forward, url, token, hello) =
             attach_persistent(transport, connection_id, config, &paths, version).await?;
@@ -704,7 +754,12 @@ pub async fn attach(
             stop: None,
         });
     }
+    // Started through `sh` so the daemon gets the PATH the tool probe searched.
     let mut args = vec![
+        "sh".into(),
+        "-c".into(),
+        format!("{USER_PATH}vc_path\nexec \"$@\""),
+        "viscosityd".into(),
         paths.executable,
         "--port".into(),
         "0".into(),
@@ -808,36 +863,82 @@ async fn run(mut channel: SshChannel, mut stop: oneshot::Receiver<oneshot::Sende
     }
 }
 
-/// Authenticates on an open socket and returns the result of `host.hello`.
-async fn greet<S>(socket: &mut WebSocketStream<S>, token: &Secret) -> Option<serde_json::Value>
+/// What a daemon said to one authenticated request.
+enum Answer {
+    Result(serde_json::Value),
+    Error(RpcError),
+    /// It closed the socket with the authentication failure code.
+    Rejected,
+    /// No daemon of this protocol answered.
+    Silent,
+}
+
+async fn greet<S>(socket: &mut WebSocketStream<S>, token: &Secret) -> Answer
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    socket
-        .send(Message::Text(
-            serde_json::json!({"type":"auth","token":token.expose()})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .ok()?;
-    let ready = socket.next().await?.ok()?;
-    let ready: serde_json::Value = serde_json::from_str(ready.to_text().ok()?).ok()?;
-    if ready["type"] != "ready" {
-        return None;
-    }
-    socket
-        .send(Message::Text(
-            r#"{"id":1,"method":"host.hello","params":{}}"#.into(),
-        ))
-        .await
-        .ok()?;
-    let reply = socket.next().await?.ok()?;
-    let reply: serde_json::Value = serde_json::from_str(reply.to_text().ok()?).ok()?;
-    if reply["ok"] != true {
-        return None;
-    }
-    Some(reply.get("result")?.clone())
+    ask(socket, token, "host.hello", serde_json::json!({})).await
+}
+
+/// Authenticates on an open socket, sends one request and waits for its reply.
+async fn ask<S>(
+    socket: &mut WebSocketStream<S>,
+    token: &Secret,
+    method: &str,
+    params: serde_json::Value,
+) -> Answer
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let exchange = async {
+        socket
+            .send(Message::Text(
+                serde_json::json!({"type":"auth","token":token.expose()})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .ok()?;
+        let ready = socket.next().await?.ok()?;
+        if let Message::Close(Some(frame)) = &ready
+            && u16::from(frame.code) == 4401
+        {
+            return Some(Answer::Rejected);
+        }
+        let ready: serde_json::Value = serde_json::from_str(ready.to_text().ok()?).ok()?;
+        if ready["type"] != "ready" {
+            return None;
+        }
+        socket
+            .send(Message::Text(
+                serde_json::json!({"id":1,"method":method,"params":params})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .ok()?;
+        // Events for other work on the daemon may arrive before the reply.
+        let mut reply = loop {
+            let frame = socket.next().await?.ok()?;
+            let frame: serde_json::Value = serde_json::from_str(frame.to_text().ok()?).ok()?;
+            if frame["id"] == 1 {
+                break frame;
+            }
+        };
+        Some(if reply["ok"] == true {
+            Answer::Result(reply.get_mut("result")?.take())
+        } else {
+            Answer::Error(serde_json::from_value(reply.get_mut("error")?.take()).ok()?)
+        })
+    };
+    exchange.await.unwrap_or(Answer::Silent)
+}
+
+fn rejected() -> Failure {
+    failure(
+        "pairing_invalid",
+        "The remote service rejected this connection's token.",
+    )
 }
 
 fn unanswered() -> Failure {
@@ -860,13 +961,68 @@ fn compatible(result: serde_json::Value) -> Result<HelloResult> {
 }
 
 pub async fn hello(url: &str, token: &Secret) -> Result<HelloResult> {
-    let result = tokio::time::timeout(Duration::from_secs(10), async {
-        let (mut socket, _) = connect_async(url).await.ok()?;
-        greet(&mut socket, token).await
+    let answer = tokio::time::timeout(Duration::from_secs(10), async {
+        match connect_async(url).await {
+            Ok((mut socket, _)) => greet(&mut socket, token).await,
+            Err(_) => Answer::Silent,
+        }
     })
     .await
-    .ok()
-    .flatten()
-    .ok_or_else(unanswered)?;
-    compatible(result)
+    .unwrap_or(Answer::Silent);
+    match answer {
+        Answer::Result(result) => compatible(result),
+        Answer::Rejected => Err(rejected()),
+        Answer::Error(_) | Answer::Silent => Err(unanswered()),
+    }
+}
+
+/// Calls one method on the attached daemon through its tunnel. An error the daemon returned
+/// is passed on unchanged.
+pub async fn call(
+    url: &str,
+    token: &Secret,
+    method: &str,
+    params: serde_json::Value,
+) -> std::result::Result<serde_json::Value, RpcError> {
+    let answer = tokio::time::timeout(Duration::from_secs(30), async {
+        match connect_async(url).await {
+            Ok((mut socket, _)) => ask(&mut socket, token, method, params).await,
+            Err(_) => Answer::Silent,
+        }
+    })
+    .await
+    .unwrap_or(Answer::Silent);
+    match answer {
+        Answer::Result(result) => Ok(result),
+        Answer::Error(error) => Err(error),
+        Answer::Rejected => Err(rejected().into()),
+        Answer::Silent => Err(unanswered().into()),
+    }
+}
+
+/// The end of the log the persistent daemon writes in its data directory.
+pub async fn daemon_log(transport: &Transport, version: &str) -> Result<DaemonLog> {
+    const TAIL: usize = 64 * 1024;
+    let paths = Paths::find(transport, version).await?;
+    let path = format!("{}/daemon.log", paths.data);
+    let bytes = command(
+        transport,
+        &[
+            "sh",
+            "-c",
+            "[ -f \"$1\" ] || exit 0; tail -c \"$2\" -- \"$1\"",
+            "tail",
+            &path,
+            &TAIL.to_string(),
+        ],
+    )
+    .await?;
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    // A full tail most likely starts in the middle of a line.
+    if bytes.len() >= TAIL
+        && let Some(line) = text.find('\n')
+    {
+        text.drain(..=line);
+    }
+    Ok(DaemonLog { path, text })
 }

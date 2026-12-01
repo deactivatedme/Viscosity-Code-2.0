@@ -81,11 +81,16 @@ struct Handle {
     cancel: watch::Sender<bool>,
     replies: mpsc::UnboundedSender<Reply>,
     pending: Pending,
+    pid: Option<u32>,
 }
 
 impl TurnHandle for Handle {
     fn cancel(&self) {
         self.cancel.send_replace(true);
+    }
+
+    fn pid(&self) -> Option<u32> {
+        self.pid
     }
 
     fn respond(&self, req: AgentPermissionParams) -> Result<(), RpcError> {
@@ -426,6 +431,7 @@ pub fn start(
     command.process_group(0);
     let mut child = vc_platform::spawn_tree(&mut command)
         .map_err(|error| RpcError::unavailable(error.to_string()))?;
+    let pid = child.id();
     let input = child
         .stdin
         .take()
@@ -557,6 +563,7 @@ pub fn start(
         cancel,
         replies,
         pending,
+        pid,
     }))
 }
 

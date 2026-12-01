@@ -534,6 +534,45 @@
     "servers.detach": {
       "access": "denied"
     },
+    "servers.latency": {
+      "access": "denied"
+    },
+    "servers.tools": {
+      "access": "denied"
+    },
+    "servers.processes": {
+      "access": "denied"
+    },
+    "servers.processStop": {
+      "access": "denied"
+    },
+    "servers.processRestart": {
+      "access": "denied"
+    },
+    "servers.daemonLog": {
+      "access": "denied"
+    },
+    "servers.projects": {
+      "access": "denied"
+    },
+    "servers.projectAdd": {
+      "access": "denied"
+    },
+    "servers.projectRemove": {
+      "access": "denied"
+    },
+    "servers.terminal.list": {
+      "access": "denied"
+    },
+    "host.processes": {
+      "access": "denied"
+    },
+    "host.processStop": {
+      "access": "denied"
+    },
+    "host.processRestart": {
+      "access": "denied"
+    },
     "checkpoints.create": {
       "access": "denied"
     },

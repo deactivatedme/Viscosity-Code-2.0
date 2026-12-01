@@ -16,6 +16,7 @@ mod lsp_results;
 mod memory;
 mod missions;
 mod ordering;
+mod processes;
 pub use ordering::{ConnectionOrder, MAX_IN_FLIGHT};
 mod remote;
 pub use vc_ssh::Configuration as RemoteConfiguration;
@@ -231,6 +232,19 @@ handlers! {
     "servers.daemonStop" => servers_daemon_stop,
     "servers.attach" => servers_attach,
     "servers.detach" => servers_detach,
+    "servers.latency" => servers_latency,
+    "servers.tools" => servers_tools,
+    "servers.processes" => servers_processes,
+    "servers.processStop" => servers_process_stop,
+    "servers.processRestart" => servers_process_restart,
+    "servers.daemonLog" => servers_daemon_log,
+    "servers.projects" => servers_projects,
+    "servers.projectAdd" => servers_project_add,
+    "servers.projectRemove" => servers_project_remove,
+    "servers.terminal.list" => servers_terminal_list,
+    "host.processes" => host_processes,
+    "host.processStop" => host_process_stop,
+    "host.processRestart" => host_process_restart,
     "checkpoints.create" => checkpoint_create,
     "checkpoints.list" => checkpoint_list,
     "checkpoints.rename" => checkpoint_rename,
@@ -507,6 +521,7 @@ impl Host {
                     emit(&remote_events, "servers.terminal.exit", exit)
                 }
                 vc_ssh::Event::Tunnel(status) => emit(&remote_events, "tunnels.changed", status),
+                vc_ssh::Event::Latency(latency) => emit(&remote_events, "servers.latency", latency),
             },
         );
         let index = index::manager(config.data_dir.join("index"), events.clone())?;
@@ -579,6 +594,7 @@ impl Host {
             "servers.terminal.data",
             "servers.terminal.exit",
             "tunnels.changed",
+            "servers.latency",
             "checkpoints.changed",
             "health.changed",
             "tasks.output",

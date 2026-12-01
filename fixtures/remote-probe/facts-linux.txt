@@ -1,0 +1,17 @@
+os=Linux
+arch=x86_64
+hostname=vm
+cpu=4
+distribution=Ubuntu 24.04.5 LTS
+load=0.00 0.22 0.75
+memory_total=16473316
+memory_available=15614324
+disk_total=264212084
+disk_available=30440988
+uptime=14883
+data_disk_total=264212084
+data_disk_available=30440988
+git=yes
+rg=yes
+claude=yes
+codex=no

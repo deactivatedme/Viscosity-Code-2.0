@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod log;
 mod server;
 
 use anyhow::{Context, Result};
@@ -35,6 +36,43 @@ struct Args {
     insecure_memory_secrets: bool,
 }
 
+/// A daemon started by a service manager has that manager's environment, not the PATH the
+/// user's shell would give it. Before it starts such a unit, the desktop's helper records the
+/// PATH it searched for tools in `<data_dir>/daemon.path`. Directories recorded there that
+/// this process's PATH lacks are appended by starting this program again in place (same
+/// PID): a running process cannot safely change its own environment.
+#[cfg(unix)]
+fn adopt_recorded_path(data_dir: &Path) {
+    use std::os::unix::process::CommandExt;
+    let file = data_dir.join("daemon.path");
+    let small = std::fs::symlink_metadata(&file)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= 64 * 1024);
+    let Some(recorded) = small.then(|| std::fs::read_to_string(&file).ok()).flatten() else {
+        return;
+    };
+    let mut search =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect::<Vec<_>>();
+    let known = search.len();
+    for directory in std::env::split_paths(recorded.trim()) {
+        if directory.is_absolute() && !search.contains(&directory) {
+            search.push(directory);
+        }
+    }
+    // Also the case after the restart below: nothing is missing any more.
+    if search.len() == known {
+        return;
+    }
+    let (Ok(path), Ok(program)) = (std::env::join_paths(search), std::env::current_exe()) else {
+        return;
+    };
+    // `exec` returns only when the program could not be started again.
+    let error = vc_platform::raw_command(program)
+        .args(std::env::args_os().skip(1))
+        .env("PATH", path)
+        .exec();
+    eprintln!("Could not restart with the PATH recorded in daemon.path: {error}");
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     if std::env::args_os()
@@ -46,10 +84,13 @@ async fn main() -> Result<()> {
         vc_agents::permission_mcp::run(endpoint).await?;
         return Ok(());
     }
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .init();
     let args = Args::parse();
+    // A session daemon logs to the SSH channel that owns it.
+    if args.token_stdin {
+        tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .init();
+    }
     let data_dir = args.data_dir.map(Ok).unwrap_or_else(|| {
         dirs::data_dir()
             .map(|dir| dir.join("viscosity-code/daemon"))
@@ -57,7 +98,38 @@ async fn main() -> Result<()> {
     })?;
     // Two daemons must never share one store, whichever way either was started.
     std::fs::create_dir_all(&data_dir)?;
+    #[cfg(unix)]
+    if !args.token_stdin {
+        adopt_recorded_path(&data_dir);
+    }
     let lock = lock_data_dir(&data_dir, args.token_stdin)?;
+    // A daemon that outlives its starter keeps its own bounded log, opened only once the
+    // lock shows the file is not another daemon's.
+    if !args.token_stdin {
+        match log::RotatingLog::open(data_dir.join("daemon.log"), log::LIMIT) {
+            Ok(file) => {
+                use std::io::IsTerminal;
+                use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
+                let file = std::sync::Mutex::new(file);
+                // Run by hand in a terminal, the daemon shows there what it logs.
+                let writer = if std::io::stderr().is_terminal() {
+                    BoxMakeWriter::new(file.and(std::io::stderr))
+                } else {
+                    BoxMakeWriter::new(file)
+                };
+                tracing_subscriber::fmt()
+                    .with_ansi(false)
+                    .with_writer(writer)
+                    .init()
+            }
+            Err(error) => {
+                tracing_subscriber::fmt()
+                    .with_writer(std::io::stderr)
+                    .init();
+                tracing::warn!(%error, "Could not open daemon.log; logging to stderr");
+            }
+        }
+    }
     // Without a stdin token the daemon outlives whoever started it and records how to reach it.
     let state = (!args.token_stdin).then(|| data_dir.join("daemon.json"));
     let (stdin_hash, stdin_closed) = if args.token_stdin {
@@ -98,6 +170,12 @@ async fn main() -> Result<()> {
         Host::new(config)?
     };
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, args.port)).await?;
+    tracing::info!(
+        port = listener.local_addr()?.port(),
+        pid = std::process::id(),
+        version = env!("CARGO_PKG_VERSION"),
+        "viscosityd listening on loopback"
+    );
     let signal = shutdown_signal(state.is_some())?;
     let shutdown = async {
         match stdin_closed {

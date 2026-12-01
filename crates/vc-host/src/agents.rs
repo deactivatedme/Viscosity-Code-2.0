@@ -39,6 +39,16 @@ impl Host {
         self.agents.get(params)
     }
     pub(super) fn agents_send(&self, mut params: AgentSendParams) -> Result<Empty> {
+        let files = self.agents_context(&mut params)?;
+        self.agents.send_with_files(params, files)?;
+        Ok(Empty {})
+    }
+    /// Checks a prompt's context against the session's workspace and resolves its paths.
+    /// Returns the file contents an API chat needs. Nothing is sent.
+    pub(super) fn agents_context(
+        &self,
+        params: &mut AgentSendParams,
+    ) -> Result<HashMap<String, String>> {
         let session = self.agents.session(&params.session_id)?;
         let policy = lock(&self.paths)?;
         let root = policy.resolve(&session.cwd)?;
@@ -130,9 +140,7 @@ impl Host {
                 .into_string()
                 .map_err(|_| RpcError::invalid_params("Context path is not valid UTF-8"))?;
         }
-        drop(policy);
-        self.agents.send_with_files(params, files)?;
-        Ok(Empty {})
+        Ok(files)
     }
     pub(super) fn agents_cancel(&self, params: AgentSessionId) -> Result<Empty> {
         self.agents.cancel(&params.session_id)?;

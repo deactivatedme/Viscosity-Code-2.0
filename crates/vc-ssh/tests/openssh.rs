@@ -3,7 +3,7 @@
 mod fixture;
 
 use anyhow::{Context, Result};
-use fixture::{Fixture, high_port, key};
+use fixture::{Background, Fixture, high_port, key};
 use std::{fs, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -497,5 +497,424 @@ async fn agent_fixture_child() -> Result<()> {
     .await?;
     assert!(ssh.probe(None).await?.hostname.is_some());
     ssh.close().await;
+    Ok(())
+}
+
+/// A connected manager on the fixture, with the events it emits.
+async fn connected(
+    fixture: &Fixture,
+    profile: ServerProfile,
+) -> Result<(
+    std::sync::Arc<Manager>,
+    String,
+    mpsc::UnboundedReceiver<Event>,
+    ServerFacts,
+)> {
+    let known = KnownKeys::new(&fixture.data, Some(&fixture.home));
+    let sha = fingerprint(&known, &profile).await;
+    let (send, events) = mpsc::unbounded_channel();
+    let manager = Manager::new(
+        known,
+        Configuration::default(),
+        "test".into(),
+        move |event| {
+            let _ = send.send(event);
+        },
+    );
+    let id = profile.id.clone();
+    let connection = manager
+        .connect(ConnectPlan::new(
+            profile,
+            None,
+            request(&id, Some(&sha), true),
+        ))
+        .await?;
+    Ok((manager, connection.connection_id, events, connection.facts))
+}
+
+fn executable(path: &std::path::Path, script: &str) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(path.parent().context("stand-in directory")?)?;
+    fs::write(path, script)?;
+    Ok(fs::set_permissions(
+        path,
+        fs::Permissions::from_mode(0o755),
+    )?)
+}
+
+/// Stand-in CLIs, not the vendors' programs: the probe is checked for where it looks and
+/// what it reads back.
+#[tokio::test]
+async fn facts_latency_tools_directories_and_terminal_list_come_from_the_server() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    // Installed the way a user would: one in a per-user directory no login file names, one
+    // in a directory only the login shell's profile adds.
+    executable(
+        &fixture.home.join(".local/bin/opencode"),
+        "#!/bin/sh\necho 'opencode 9.9.9-standin'\n",
+    )?;
+    executable(
+        &fixture.home.join("tools/bin/grok"),
+        "#!/bin/sh\necho 'grok standin 1.2'\n",
+    )?;
+    executable(
+        &fixture.home.join(".npm-global/bin/codex-acp"),
+        "#!/bin/sh\nexit 3\n",
+    )?;
+    fs::write(
+        fixture.home.join(".profile"),
+        "PATH=\"$HOME/tools/bin:$PATH\"\nexport PATH\n",
+    )?;
+    // The keepalive interval a new profile gets: a measurement must not wait for it.
+    let mut profile = fixture.profile("facts");
+    profile.options.keepalive_secs = 30;
+    let (manager, id, mut events, facts) = connected(&fixture, profile).await?;
+
+    assert_eq!(facts.os.as_deref(), Some("Linux"));
+    assert!(facts.cpu_count.is_some_and(|count| count > 0));
+    assert!(facts.uptime_secs.is_some_and(|uptime| uptime > 0));
+    assert!(facts.memory_available_kib.is_some());
+    assert!(facts.disk_available_kib.is_some());
+    assert!(facts.data_disk_total_kib.is_some_and(|total| total > 0));
+    assert!(facts.data_disk_available_kib.is_some());
+    let measured = facts.latency_ms.context("probe measured no latency")?;
+    assert!(measured < 5_000, "{measured} ms on loopback");
+    eprintln!("probe latency {measured} ms");
+
+    let latency = manager.latency(&id).await?;
+    assert!(latency.ssh_ms.is_some_and(|ms| ms < 5_000));
+    eprintln!("ping latency {:?} ms", latency.ssh_ms);
+    // Nothing is attached, so there is no host.hello to time.
+    assert_eq!(latency.hello_ms, None);
+    let published = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(Event::Latency(event)) = events.recv().await {
+                break event;
+            }
+        }
+    })
+    .await?;
+    assert_eq!(
+        (published.connection_id, published.ssh_ms),
+        (id.clone(), latency.ssh_ms)
+    );
+
+    let tools = manager.tools(&id).await?;
+    let home = fixture.home.to_string_lossy().into_owned();
+    let tool = |name: &str| {
+        tools
+            .tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .with_context(|| format!("{name} was not probed"))
+    };
+    assert_eq!(
+        tool("opencode")?.path,
+        Some(format!("{home}/.local/bin/opencode"))
+    );
+    assert_eq!(
+        tool("opencode")?.version.as_deref(),
+        Some("opencode 9.9.9-standin")
+    );
+    assert!(tool("opencode")?.diagnostic.is_none());
+    assert_eq!(tool("grok")?.path, Some(format!("{home}/tools/bin/grok")));
+    assert_eq!(tool("grok")?.version.as_deref(), Some("grok standin 1.2"));
+    // Found, but it does not report a version.
+    assert_eq!(
+        tool("codex-acp")?.path,
+        Some(format!("{home}/.npm-global/bin/codex-acp"))
+    );
+    assert_eq!(tool("codex-acp")?.version, None);
+    assert!(tools.search_path.contains(&format!("{home}/tools/bin")));
+    assert!(tools.search_path.contains(&format!("{home}/.bun/bin")));
+    for agent in tools
+        .tools
+        .iter()
+        .filter(|tool| tool.kind == ToolKind::Agent)
+    {
+        let missing = agent
+            .diagnostic
+            .as_ref()
+            .is_some_and(|diagnostic| diagnostic.kind == "agent_cli_missing");
+        assert_eq!(agent.path.is_none(), missing, "{}", agent.name);
+    }
+    assert!(
+        tool("git")?
+            .version
+            .as_deref()
+            .is_some_and(|v| v.contains("git"))
+    );
+    assert_eq!(tool("git")?.kind, ToolKind::Runtime);
+    assert!(
+        tool("sshd")?
+            .version
+            .as_deref()
+            .is_some_and(|version| version.starts_with("OpenSSH_")),
+        "{:?}",
+        tool("sshd")?
+    );
+    assert_eq!(
+        tools.user_session.is_some(),
+        tool("systemctl")?.path.is_some()
+    );
+
+    // Project directories: the specific cause for each way one can be unusable.
+    let project = fixture.home.join("project");
+    fs::create_dir(&project)?;
+    fs::write(fixture.home.join("file"), "")?;
+    assert_eq!(
+        manager
+            .project_directory(&id, &format!("{home}/project/../project"))
+            .await?,
+        project.canonicalize()?.to_string_lossy()
+    );
+    let kind = |directory: &'static str| {
+        let (manager, id, home) = (manager.clone(), id.clone(), home.clone());
+        async move {
+            manager
+                .project_directory(&id, &format!("{home}/{directory}"))
+                .await
+                .err()
+                .map(|error| error.0.kind)
+        }
+    };
+    assert_eq!(kind("missing").await.as_deref(), Some("workdir_invalid"));
+    assert_eq!(kind("file").await.as_deref(), Some("workdir_invalid"));
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir(fixture.home.join("readonly"))?;
+    fs::set_permissions(
+        fixture.home.join("readonly"),
+        fs::Permissions::from_mode(0o500),
+    )?;
+    // The superuser passes every mode check, but the kernel refuses write access to the
+    // sysctl directories to every user, root included.
+    let unwritable = if fixture.username != "root" {
+        Some(format!("{home}/readonly"))
+    } else {
+        std::path::Path::new("/proc/sys")
+            .is_dir()
+            .then(|| "/proc/sys".to_owned())
+    };
+    match unwritable {
+        Some(directory) => {
+            let refused = manager
+                .project_directory(&id, &directory)
+                .await
+                .err()
+                .context("an unwritable directory was accepted")?;
+            assert_eq!(refused.0.kind, "permission_denied");
+            assert_eq!(
+                refused.0.detail,
+                format!("{directory} is not writable by the SSH user")
+            );
+            assert_eq!(
+                RpcError::from(refused).code,
+                vc_protocol::ErrorCode::PermissionDenied
+            );
+        }
+        None => eprintln!(
+            "Skipping the unwritable-directory check: the fixture user is root and there is no /proc/sys"
+        ),
+    }
+
+    // A terminal in a directory that does not exist is refused with that cause, not started.
+    let refused = manager
+        .spawn_terminal(RemoteTerminalSpawn {
+            connection_id: id.clone(),
+            directory: Some(format!("{home}/missing")),
+            cols: 80,
+            rows: 24,
+        })
+        .await
+        .err()
+        .context("terminal started in a missing directory")?;
+    assert_eq!(refused.0.kind, "workdir_invalid");
+    assert!(refused.0.detail.contains("missing"));
+    assert!(manager.terminals(&id).await?.is_empty());
+    let terminal = manager
+        .spawn_terminal(RemoteTerminalSpawn {
+            connection_id: id.clone(),
+            directory: Some(project.to_string_lossy().into_owned()),
+            cols: 80,
+            rows: 24,
+        })
+        .await?;
+    let listed = manager.terminals(&id).await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].terminal_id, terminal.terminal_id);
+    assert_eq!(
+        listed[0].directory.as_deref(),
+        Some(project.canonicalize()?.to_string_lossy().as_ref())
+    );
+    manager
+        .terminal_write(RemoteTerminalWrite {
+            connection_id: id.clone(),
+            terminal_id: terminal.terminal_id.clone(),
+            data: "exit\n".into(),
+        })
+        .await?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(Event::TerminalExit(_)) = events.recv().await {
+                break;
+            }
+        }
+    })
+    .await?;
+    // An exited terminal keeps its scrollback but is no longer running.
+    assert!(manager.terminals(&id).await?.is_empty());
+    assert!(manager.terminal_attach(terminal).await.is_ok());
+    // No remote workspace is attached, so there is no daemon to ask.
+    let error = manager
+        .daemon_call(&id, "host.processes", serde_json::json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.details.unwrap()["kind"], "helper_not_attached");
+    manager.disconnect(&id).await?;
+    Ok(())
+}
+
+/// The PATH a login shell would have is read without waiting for anything the user's profile
+/// leaves running, and a profile that never returns is cut off.
+#[tokio::test]
+async fn tool_probe_is_not_held_by_what_the_login_profile_leaves_running() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let home = fixture.home.to_string_lossy().into_owned();
+    executable(
+        &fixture.home.join("tools/bin/grok"),
+        "#!/bin/sh\necho 'grok standin 1.2'\n",
+    )?;
+    executable(
+        &fixture.home.join(".local/bin/opencode"),
+        "#!/bin/sh\necho 'opencode 9.9.9-standin'\n",
+    )?;
+    fs::write(
+        fixture.home.join(".profile"),
+        "PATH=\"$HOME/tools/bin:$PATH\"\nexport PATH\n",
+    )?;
+    // No project directory is configured for this server.
+    let mut profile = fixture.profile("background");
+    profile.options.default_dir = None;
+    let (manager, id, _events, facts) = connected(&fixture, profile).await?;
+    // Nothing was measured for a project directory, so nothing is reported for one.
+    assert_eq!(
+        (facts.disk_total_kib, facts.disk_available_kib),
+        (None, None)
+    );
+    assert!(facts.data_disk_total_kib.is_some_and(|total| total > 0));
+    assert!(facts.memory_total_kib.is_some());
+
+    let timed = || async {
+        let start = std::time::Instant::now();
+        let tools = manager.tools(&id).await?;
+        anyhow::Ok((tools, start.elapsed()))
+    };
+    let path = |tools: &ServerTools, name: &str| {
+        tools
+            .tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .and_then(|tool| tool.path.clone())
+    };
+    let (plain, baseline) = timed().await?;
+    assert_eq!(path(&plain, "grok"), Some(format!("{home}/tools/bin/grok")));
+
+    let background = Background::profile(&fixture.home, false)?;
+    let (tools, took) = timed().await?;
+    assert!(
+        took < baseline + Duration::from_secs(3),
+        "the probe took {took:?} with a job left running by the profile, {baseline:?} without"
+    );
+    // The login shell ran the profile, and its job is still running behind the probe.
+    assert_eq!(background.running().len(), 1);
+    assert_eq!(path(&tools, "grok"), Some(format!("{home}/tools/bin/grok")));
+    assert_eq!(tools.search_path, plain.search_path);
+    assert_eq!(
+        tools
+            .tools
+            .iter()
+            .map(|tool| (&tool.name, &tool.path, &tool.version))
+            .collect::<Vec<_>>(),
+        plain
+            .tools
+            .iter()
+            .map(|tool| (&tool.name, &tool.path, &tool.version))
+            .collect::<Vec<_>>()
+    );
+    drop(background);
+
+    // A profile that never returns: its PATH stays unknown, the rest is still searched.
+    let _hanging = Background::profile(&fixture.home, true)?;
+    let (tools, took) = timed().await?;
+    assert!(
+        took > Duration::from_secs(4) && took < baseline + Duration::from_secs(10),
+        "the probe took {took:?} with a profile that never returns, {baseline:?} without"
+    );
+    assert!(!tools.search_path.contains(&format!("{home}/tools/bin")));
+    assert_eq!(
+        path(&tools, "opencode"),
+        Some(format!("{home}/.local/bin/opencode"))
+    );
+    assert_ne!(path(&tools, "grok"), Some(format!("{home}/tools/bin/grok")));
+    manager.disconnect(&id).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn forwarding_refused_by_sshd_and_a_closed_destination_have_their_own_causes() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let (manager, id, _events, _) = connected(&fixture, fixture.profile("closed")).await?;
+    let add = |connection: &str, port| TunnelAdd {
+        connection_id: connection.into(),
+        local_port: 0,
+        remote_host: "127.0.0.1".into(),
+        remote_port: port,
+        label: None,
+    };
+    let closed = manager.tunnel_add(add(&id, high_port()?)).await?;
+    let diagnostic = closed.diagnostic.context("no diagnostic")?;
+    assert_eq!(diagnostic.kind, "forward_target_closed");
+    assert!(!diagnostic.suggestion.is_empty());
+    manager.disconnect(&id).await?;
+
+    let mut fixture = Fixture::new().await?;
+    fixture.sshd_options = "AllowTcpForwarding no\n".into();
+    fixture.start(false).await?;
+    let listening = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let (manager, id, _events, _) = connected(&fixture, fixture.profile("prohibited")).await?;
+    let refused = manager
+        .tunnel_add(add(&id, listening.local_addr()?.port()))
+        .await?;
+    assert_eq!(refused.state, "unreachable");
+    let diagnostic = refused.diagnostic.context("no diagnostic")?;
+    assert_eq!(diagnostic.kind, "forwarding_prohibited");
+    assert!(diagnostic.suggestion.contains("AllowTcpForwarding"));
+    manager.disconnect(&id).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_key_rejected_after_it_worked_is_reported_as_expired_authentication() -> Result<()> {
+    let mut fixture = Fixture::new().await?;
+    let mut profile = fixture.profile("expired");
+    profile.options.auto_reconnect = true;
+    let (_manager, _id, mut events, _) = connected(&fixture, profile).await?;
+    // The server stops accepting the key and drops the connection.
+    fs::write(fixture.dir.path().join("authorized"), "")?;
+    fixture.start(false).await?;
+    let last = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(Event::State(state)) = events.recv().await
+                && state.state == "disconnected"
+            {
+                break state;
+            }
+        }
+    })
+    .await?;
+    let diagnostic = last.diagnostic.context("no diagnostic")?;
+    assert_eq!(diagnostic.kind, "auth_expired");
+    assert_eq!(diagnostic.summary, "SSH authentication expired");
+    assert!(diagnostic.detail.contains("publickey"));
     Ok(())
 }

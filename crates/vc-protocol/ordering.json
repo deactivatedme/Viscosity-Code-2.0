@@ -187,7 +187,10 @@
         "servers.helperUninstall",
         "servers.daemonStop",
         "servers.attach",
-        "servers.detach"
+        "servers.detach",
+        "servers.processStop",
+        "servers.processRestart",
+        "servers.projectAdd"
       ]
     },
     {
@@ -291,6 +294,16 @@
     "tunnels.list",
     "servers.helperStatus",
     "servers.daemonStatus",
+    "servers.latency",
+    "servers.tools",
+    "servers.processes",
+    "servers.daemonLog",
+    "servers.projects",
+    "servers.projectRemove",
+    "servers.terminal.list",
+    "host.processes",
+    "host.processStop",
+    "host.processRestart",
     "checkpoints.create",
     "checkpoints.list",
     "checkpoints.rename",

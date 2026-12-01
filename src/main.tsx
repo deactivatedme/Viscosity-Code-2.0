@@ -38,7 +38,12 @@ import type { PutRecoveryParams } from "./protocol/generated/PutRecoveryParams";
 import type { Workspace } from "./protocol/generated/Workspace";
 import { PROTOCOL_VERSION } from "./protocol/methods";
 import { AppShell, restoreWorkspace } from "./shell/AppShell";
-import { showError, showToast, ToastList } from "./shell/toasts";
+import {
+  diagnosticText,
+  showError,
+  showToast,
+  ToastList,
+} from "./shell/toasts";
 import { useAction } from "./shell/useAction";
 import { Button } from "./design/primitives/controls";
 import { ModalFrame } from "./design/primitives/Dialog";
@@ -429,7 +434,7 @@ function lose(host: HostConnection) {
     attempt: async () => {
       const state = remoteStore.getState().states[target.profile.id];
       const cause = state?.diagnostic
-        ? `${state.diagnostic.summary}: ${state.diagnostic.detail}`
+        ? diagnosticText(state.diagnostic)
         : undefined;
       if (!state || state.state === "disconnected")
         throw new SshClosed(cause ?? "The SSH connection is closed");
@@ -444,9 +449,7 @@ function lose(host: HostConnection) {
         })
         .catch((error: unknown) => {
           const diagnostic = asDiagnostic(error);
-          throw diagnostic
-            ? new Error(`${diagnostic.summary}: ${diagnostic.detail}`)
-            : error;
+          throw diagnostic ? new Error(diagnosticText(diagnostic)) : error;
         });
       if (attached !== page) {
         // The workspace was closed during this attempt: nothing uses the attachment.

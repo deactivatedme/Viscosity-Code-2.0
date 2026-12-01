@@ -1104,3 +1104,166 @@ async fn new_server_profiles_are_persistent_and_each_host_start_has_its_own_inst
         hello["instanceId"]
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn owned_processes_are_listed_and_only_they_can_be_stopped() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let host = Host::new(HostConfig {
+        launch_path: None,
+        data_dir: data.path().into(),
+        allowed_roots: None,
+        remote: Default::default(),
+        host_version: "test".into(),
+    })
+    .unwrap();
+    let workspace = host
+        .dispatch("workspace.open", json!({"path":root.path()}))
+        .await
+        .unwrap();
+    let list = || async { host.dispatch("host.processes", json!({})).await.unwrap() };
+    assert_eq!(list().await, json!([]));
+    let terminal = host
+        .dispatch(
+            "pty.spawn",
+            json!({"program":"/bin/sh","cwd":root.path(),"cols":80,"rows":24}),
+        )
+        .await
+        .unwrap();
+    let task = host
+        .dispatch(
+            "tasks.run",
+            json!({"workspaceId":workspace["id"],"argv":["/bin/sh","-c","sleep 60"]}),
+        )
+        .await
+        .unwrap();
+    let owned = list().await;
+    let owned = owned.as_array().unwrap();
+    assert_eq!(owned.len(), 2, "{owned:?}");
+    let of = |kind: &str| {
+        owned
+            .iter()
+            .find(|process| process["kind"] == kind)
+            .unwrap()
+    };
+    let shell = of("terminal");
+    assert_eq!(shell["pid"], terminal["pid"]);
+    assert_eq!(shell["owner"], terminal["ptyId"]);
+    assert_eq!(shell["startedAt"], terminal["createdAt"]);
+    assert_eq!(shell["label"], "/bin/sh");
+    let sleeper = of("task");
+    assert_eq!(sleeper["owner"], task["taskRunId"]);
+    assert_eq!(sleeper["label"], "/bin/sh");
+    assert!(sleeper["startedAt"].is_string());
+    for process in owned {
+        // Measured on Linux; unknown, not invented, elsewhere.
+        if cfg!(target_os = "linux") {
+            assert!(process["rssKib"].as_u64().unwrap() > 0, "{process}");
+            assert!(process["cpuMs"].is_u64(), "{process}");
+        } else {
+            assert!(process["rssKib"].is_null() && process["cpuMs"].is_null());
+        }
+    }
+    // This test process and init are running, but this host did not start them.
+    for foreign in [std::process::id(), 1] {
+        for method in ["host.processStop", "host.processRestart"] {
+            let error = host
+                .dispatch(method, json!({ "pid": foreign }))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.code,
+                ErrorCode::PermissionDenied,
+                "{method} {foreign}"
+            );
+        }
+    }
+    // Only an agent turn has a prompt to send again.
+    let error = host
+        .dispatch("host.processRestart", json!({ "pid": shell["pid"] }))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Unsupported);
+    for process in owned {
+        host.dispatch("host.processStop", json!({ "pid": process["pid"] }))
+            .await
+            .unwrap();
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while list().await != json!([]) {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("stopped processes are still listed");
+    // Once it has exited, the pid is no longer this host's to signal.
+    let error = host
+        .dispatch("host.processStop", json!({ "pid": sleeper["pid"] }))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+
+    // A language server, with the scripted stand-in of the vc-lsp tests.
+    if vc_lsp::executable("python3").is_none() {
+        eprintln!("Skipping the language-server process: python3 is not on PATH");
+        return;
+    }
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../vc-lsp/tests/fake_server.py"
+    );
+    host.dispatch(
+        "settings.set",
+        json!({"scope":"user","key":"lsp.servers","value":{"demo":{"command":"python3","args":[script]}}}),
+    )
+    .await
+    .unwrap();
+    let file = root.path().join("file.demo");
+    std::fs::write(&file, "one").unwrap();
+    let document = |version: u32, text: &str| json!({"workspaceId":workspace["id"],"path":file,"languageId":"demo","version":version,"text":text});
+    host.dispatch("lsp.open", document(1, "one")).await.unwrap();
+    // The one owned process, once the server has started.
+    let language_server = || async {
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            loop {
+                if let Some(process) = list().await.as_array().unwrap().first() {
+                    return process.clone();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("no language server was listed")
+    };
+    let first = language_server().await;
+    assert_eq!(first["kind"], "language_server");
+    assert_eq!(first["owner"], workspace["id"]);
+    assert_eq!(first["label"], "python3");
+    if cfg!(target_os = "linux") {
+        assert!(first["startedAt"].is_string(), "{first}");
+        assert!(first["rssKib"].as_u64().unwrap() > 0, "{first}");
+    }
+    let error = host
+        .dispatch("host.processRestart", json!({ "pid": first["pid"] }))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Unsupported);
+    host.dispatch("host.processStop", json!({ "pid": first["pid"] }))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while list().await != json!([]) {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the stopped language server is still listed");
+    // The document is still open in the editor: its next edit starts the server again.
+    host.dispatch("lsp.change", document(2, "two"))
+        .await
+        .unwrap();
+    let second = language_server().await;
+    assert_eq!(second["kind"], "language_server");
+    assert_ne!(second["pid"], first["pid"]);
+}

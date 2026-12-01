@@ -22,6 +22,7 @@ pub enum Event {
     TerminalData(RemoteTerminalData),
     TerminalExit(RemoteTerminalExit),
     Tunnel(TunnelStatus),
+    Latency(ServerLatency),
 }
 
 pub struct Manager {
@@ -206,6 +207,7 @@ impl Manager {
                     if elapsed == 30 {
                         elapsed = 0;
                         manager.health(&connection).await;
+                        manager.measure(&connection).await;
                     }
                 }
             }
@@ -248,6 +250,112 @@ impl Manager {
                 }
             }
         }
+    }
+    /// Measures the SSH round trip and, when a remote workspace is attached, `host.hello`
+    /// through its tunnel, and publishes both.
+    async fn measure(&self, connection: &Connection) -> ServerLatency {
+        let transport = connection.transport.read().await.clone();
+        let ssh_ms = match transport {
+            Some(transport) => transport.ping().await.ok(),
+            None => None,
+        };
+        let attached = connection
+            .helper
+            .lock()
+            .await
+            .as_ref()
+            .map(|helper| (helper.info.url.clone(), helper.info.token.clone()));
+        let hello_ms = match attached {
+            Some((url, token)) => {
+                let start = std::time::Instant::now();
+                helper::hello(&url, &token)
+                    .await
+                    .ok()
+                    .map(|_| u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX))
+            }
+            None => None,
+        };
+        let latency = ServerLatency {
+            connection_id: connection.id.clone(),
+            server_id: connection.plan.profile.id.clone(),
+            measured_at: chrono::Utc::now().to_rfc3339(),
+            ssh_ms,
+            hello_ms,
+        };
+        (self.emit)(Event::Latency(latency.clone()));
+        latency
+    }
+    pub async fn latency(&self, id: &str) -> Result<ServerLatency> {
+        let (connection, _) = self.connected(id).await?;
+        Ok(self.measure(&connection).await)
+    }
+    /// One probe for every supported agent CLI and runtime dependency. With a remote
+    /// workspace attached, the daemon's own view of each agent's sign-in is added.
+    pub async fn tools(&self, id: &str) -> Result<ServerTools> {
+        let (_, transport) = self.connected(id).await?;
+        let mut tools = transport.tools().await?;
+        if let Ok(adapters) = self
+            .daemon_call(id, "agents.adapters", serde_json::json!({}))
+            .await
+        {
+            for adapter in adapters["adapters"].as_array().into_iter().flatten() {
+                let status = &adapter["status"];
+                if status["auth"]["state"] != "unauthenticated" {
+                    continue;
+                }
+                let Some(path) = status["executablePath"].as_str() else {
+                    continue;
+                };
+                if let Some(tool) = tools
+                    .tools
+                    .iter_mut()
+                    .find(|tool| tool.path.as_deref() == Some(path))
+                {
+                    tool.diagnostic = Some(
+                        *failure(
+                            "agent_signed_out",
+                            format!(
+                                "{} reports that it is not signed in on the server.",
+                                tool.name
+                            ),
+                        )
+                        .0,
+                    );
+                }
+            }
+        }
+        Ok(tools)
+    }
+    /// Calls a method on the daemon of the attached remote workspace.
+    pub async fn daemon_call(
+        &self,
+        id: &str,
+        method: &str,
+        params: serde_json::Value,
+    ) -> std::result::Result<serde_json::Value, RpcError> {
+        let (connection, _) = self.connected(id).await?;
+        let (url, token) = connection
+            .helper
+            .lock()
+            .await
+            .as_ref()
+            .map(|helper| (helper.info.url.clone(), helper.info.token.clone()))
+            .ok_or_else(|| {
+                failure(
+                    "helper_not_attached",
+                    "The remote service is reached through an open remote workspace.",
+                )
+            })?;
+        helper::call(&url, &token, method, params).await
+    }
+    pub async fn daemon_log(&self, id: &str) -> Result<DaemonLog> {
+        let (_, transport) = self.connected(id).await?;
+        helper::daemon_log(&transport, &self.version).await
+    }
+    /// Resolves a project directory on the server; it must exist and be readable and writable.
+    pub async fn project_directory(&self, id: &str, directory: &str) -> Result<String> {
+        let (_, transport) = self.connected(id).await?;
+        transport.directory(directory, true).await
     }
     async fn recover(&self, connection: &Connection) -> bool {
         connection.transport.write().await.take();
@@ -300,14 +408,25 @@ impl Manager {
                         self.state(connection, "connected", None).await;
                         return true;
                     }
-                    Err(error) => {
+                    Err(mut error) => {
+                        // These credentials opened this very connection before.
+                        if error.0.kind == "auth_failed" {
+                            let expired = failure("auth_expired", "").0;
+                            // A jump server's failure keeps its prefix and hop.
+                            error.0.summary = error
+                                .0
+                                .summary
+                                .replace(&failure("auth_failed", "").0.summary, &expired.summary);
+                            error.0.kind = expired.kind;
+                            error.0.suggestion = expired.suggestion;
+                        }
                         reason = error.0;
                         if matches!(
                             reason.kind.as_str(),
                             "host_key_mismatch"
                                 | "host_key_unknown"
                                 | "passphrase_required"
-                                | "auth_failed"
+                                | "auth_expired"
                         ) {
                             break;
                         }
@@ -397,6 +516,12 @@ impl Manager {
                 .directory
                 .as_deref()
                 .or(connection.plan.profile.options.default_dir.as_deref());
+        // Otherwise the shell would start, print the error and exit at once.
+        let directory = match directory {
+            Some(directory) => Some(transport.directory(directory, false).await?),
+            None => None,
+        };
+        let directory = directory.as_deref();
         let terminal = Terminal::spawn(
             &transport,
             id.clone(),
@@ -415,6 +540,25 @@ impl Manager {
             connection_id: request.connection_id,
             terminal_id: id,
         })
+    }
+    /// The terminals of a connection whose shells are still running.
+    pub async fn terminals(&self, id: &str) -> Result<Vec<RemoteTerminalInfo>> {
+        let connection = self.connection(id).await?;
+        let mut terminals = connection
+            .terminals
+            .read()
+            .await
+            .iter()
+            .filter(|(_, terminal)| terminal.running())
+            .map(|(terminal_id, terminal)| RemoteTerminalInfo {
+                connection_id: id.to_owned(),
+                terminal_id: terminal_id.clone(),
+                directory: terminal.directory.clone(),
+                created_at: terminal.created_at.clone(),
+            })
+            .collect::<Vec<_>>();
+        terminals.sort_by(|left, right| left.created_at.cmp(&right.created_at));
+        Ok(terminals)
     }
     async fn terminal(&self, connection: &str, terminal: &str) -> Result<Arc<Terminal>> {
         self.connection(connection)

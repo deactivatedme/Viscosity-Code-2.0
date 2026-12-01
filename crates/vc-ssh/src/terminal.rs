@@ -12,6 +12,8 @@ use vc_protocol::{RemoteTerminalData, RemoteTerminalExit, RemoteTerminalScrollba
 pub struct Terminal {
     input: mpsc::Sender<Input>,
     scrollback: Arc<Mutex<vc_pty::Scrollback>>,
+    pub directory: Option<String>,
+    pub created_at: String,
 }
 enum Input {
     Write(String),
@@ -96,9 +98,18 @@ impl Terminal {
                 reason,
             }));
         });
-        Ok(Self { input, scrollback })
+        Ok(Self {
+            input,
+            scrollback,
+            directory: directory.map(str::to_owned),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
     }
 
+    /// Whether the remote shell is still running: its channel task has not ended.
+    pub fn running(&self) -> bool {
+        !self.input.is_closed()
+    }
     pub async fn write(&self, data: String) -> Result<()> {
         self.input
             .send(Input::Write(data))

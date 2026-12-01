@@ -1,5 +1,5 @@
 use crate::{
-    diagnostic::{Failure, Result, failure, timed},
+    diagnostic::{self, Failure, Result, failure, timed},
     host_keys::KnownKeys,
 };
 use russh::{
@@ -15,7 +15,10 @@ use std::{
     time::Duration,
 };
 use tokio::net::{TcpStream, lookup_host};
-use vc_protocol::{AcceptHostKey, Secret, ServerFacts, ServerOptions, ServerProfile, SshAuth};
+use vc_protocol::{
+    AcceptHostKey, Secret, ServerFacts, ServerOptions, ServerProfile, ServerTool, ServerTools,
+    SshAuth, ToolKind,
+};
 
 pub(crate) type SshChannel = Channel<client::Msg>;
 
@@ -128,7 +131,7 @@ impl Transport {
                 Err(russh::Error::ChannelOpenFailure(russh::ChannelOpenFailure::ConnectFailed)) => {
                     Ok(None)
                 }
-                Err(error) => Err(error.into()),
+                Err(error) => Err(diagnostic::forward_failure(error, "127.0.0.1", port)),
             }
         })
         .await
@@ -170,6 +173,22 @@ impl Transport {
         .await
     }
 
+    /// The time one SSH request takes to be answered, in milliseconds.
+    pub async fn ping(&self) -> Result<u32> {
+        let start = std::time::Instant::now();
+        timed(Duration::from_secs(10), async {
+            Ok(self.handle.send_ping().await?)
+        })
+        .await?;
+        // A session that ended while waiting resolves the ping without an answer.
+        if self.is_closed() {
+            return Err(failure("disconnected", "The SSH transport closed"));
+        }
+        Ok(u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX))
+    }
+
+    /// Reads the server's facts. The project directory's disk is measured only when a
+    /// directory is given; without one those two values stay unknown.
     pub async fn probe(&self, directory: Option<&str>) -> Result<ServerFacts> {
         let result = self
             .exec(
@@ -178,49 +197,164 @@ impl Transport {
                     "-c".into(),
                     PROBE.into(),
                     "probe".into(),
-                    directory.unwrap_or(".").into(),
+                    directory.unwrap_or_default().into(),
                 ],
                 None,
                 Duration::from_secs(12),
             )
             .await?;
-        let output = String::from_utf8_lossy(&result.stdout);
-        let values = output
-            .lines()
-            .filter_map(|line| line.split_once('='))
-            .collect::<std::collections::HashMap<_, _>>();
-        let get = |key| {
-            values
-                .get(key)
-                .filter(|value| !value.is_empty())
-                .map(|value| value.to_string())
-        };
-        let number = |key| values.get(key).and_then(|value| value.parse().ok());
-        let tool = |key| {
-            values.get(key).and_then(|value| match *value {
-                "yes" => Some(true),
-                "no" => Some(false),
-                _ => None,
-            })
-        };
-        Ok(ServerFacts {
-            read_at: chrono::Utc::now().to_rfc3339(),
-            os: get("os"),
-            arch: get("arch"),
-            distribution: get("distribution"),
-            hostname: get("hostname"),
-            cpu_count: number("cpu").and_then(|n| u32::try_from(n).ok()),
-            load: get("load"),
-            memory_total_kib: number("memory_total"),
-            memory_available_kib: number("memory_available"),
-            disk_total_kib: number("disk_total"),
-            disk_available_kib: number("disk_available"),
-            git: tool("git"),
-            rg: tool("rg"),
-            claude: tool("claude"),
-            codex: tool("codex"),
-        })
+        let mut facts = facts(&String::from_utf8_lossy(&result.stdout));
+        facts.latency_ms = self.ping().await.ok();
+        Ok(facts)
     }
+
+    /// Looks for every supported agent CLI and runtime dependency where a login shell and the
+    /// usual user installers would put them.
+    pub async fn tools(&self) -> Result<ServerTools> {
+        let mut argv = vec![
+            "sh".to_owned(),
+            "-c".into(),
+            format!("{USER_PATH}{TOOLS}"),
+            "tools".into(),
+        ];
+        argv.extend(
+            AGENT_CLIS
+                .iter()
+                .chain(RUNTIMES)
+                .map(|name| (*name).to_owned()),
+        );
+        let result = self.exec(&argv, None, Duration::from_secs(90)).await?;
+        if result.exit_code != Some(0) {
+            return Err(diagnostic::command_failure(
+                "tool probe",
+                &String::from_utf8_lossy(&result.stderr),
+            ));
+        }
+        Ok(tools(&String::from_utf8_lossy(&result.stdout)))
+    }
+
+    /// Resolves a directory on the server, or says why it cannot be used: it does not exist,
+    /// is not a directory, or the SSH user lacks access (`writable` also requires write access).
+    pub async fn directory(&self, directory: &str, writable: bool) -> Result<String> {
+        let result = self
+            .exec(
+                &[
+                    "sh".into(),
+                    "-c".into(),
+                    DIRECTORY.into(),
+                    "directory".into(),
+                    directory.into(),
+                    if writable { "w" } else { "" }.into(),
+                ],
+                None,
+                Duration::from_secs(15),
+            )
+            .await?;
+        diagnostic::directory(&String::from_utf8_lossy(&result.stdout), directory)
+    }
+}
+
+/// Reads the `key=value` lines of the facts probe. A key that is absent stays `None`.
+fn facts(output: &str) -> ServerFacts {
+    let values = output
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .collect::<std::collections::HashMap<_, _>>();
+    let get = |key| {
+        values
+            .get(key)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_string())
+    };
+    let number = |key| values.get(key).and_then(|value| value.parse().ok());
+    let tool = |key| {
+        values.get(key).and_then(|value| match *value {
+            "yes" => Some(true),
+            "no" => Some(false),
+            _ => None,
+        })
+    };
+    ServerFacts {
+        read_at: chrono::Utc::now().to_rfc3339(),
+        os: get("os"),
+        arch: get("arch"),
+        distribution: get("distribution"),
+        hostname: get("hostname"),
+        cpu_count: number("cpu").and_then(|n| u32::try_from(n).ok()),
+        load: get("load"),
+        memory_total_kib: number("memory_total"),
+        memory_available_kib: number("memory_available"),
+        disk_total_kib: number("disk_total"),
+        disk_available_kib: number("disk_available"),
+        git: tool("git"),
+        rg: tool("rg"),
+        claude: tool("claude"),
+        codex: tool("codex"),
+        uptime_secs: number("uptime"),
+        data_disk_total_kib: number("data_disk_total"),
+        data_disk_available_kib: number("data_disk_available"),
+        latency_ms: None,
+    }
+}
+
+/// Reads the tool probe: `path=`, `user_session=` and one tab-separated `tool` line each.
+fn tools(output: &str) -> ServerTools {
+    let mut found = ServerTools {
+        read_at: chrono::Utc::now().to_rfc3339(),
+        search_path: Vec::new(),
+        user_session: None,
+        tools: Vec::new(),
+    };
+    for line in output.lines() {
+        if let Some(path) = line.strip_prefix("path=") {
+            found.search_path = path
+                .split(':')
+                .filter(|dir| !dir.is_empty())
+                .map(str::to_owned)
+                .collect();
+        } else if let Some(answer) = line.strip_prefix("user_session=") {
+            found.user_session = Some(answer == "yes");
+        } else if let Some(tool) = line.strip_prefix("tool\t") {
+            let mut fields = tool.split('\t');
+            let Some(name) = fields.next().filter(|name| !name.is_empty()) else {
+                continue;
+            };
+            let path = fields.next().filter(|path| path.starts_with('/'));
+            let version = fields
+                .next()
+                .map(str::trim)
+                .filter(|version| path.is_some() && !version.is_empty())
+                .map(|version| version.chars().take(200).collect());
+            found.tools.push(ServerTool {
+                name: name.to_owned(),
+                kind: if AGENT_CLIS.contains(&name) {
+                    ToolKind::Agent
+                } else {
+                    ToolKind::Runtime
+                },
+                path: path.map(str::to_owned),
+                version,
+                diagnostic: None,
+            });
+        }
+    }
+    // The directories themselves are in `search_path`; repeating them per tool is noise.
+    let searched = found.search_path.len();
+    for tool in &mut found.tools {
+        if tool.kind == ToolKind::Agent && tool.path.is_none() {
+            tool.diagnostic = Some(
+                *failure(
+                    "agent_cli_missing",
+                    format!(
+                        "{} was not found in the {searched} directories searched (the login shell's PATH and the per-user install directories).",
+                        tool.name
+                    ),
+                )
+                .0,
+            );
+        }
+    }
+    found
 }
 
 async fn direct(
@@ -230,9 +364,10 @@ async fn direct(
     from: u16,
 ) -> Result<SshChannel> {
     timed(Duration::from_secs(10), async {
-        Ok(handle
+        handle
             .channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", u32::from(from))
-            .await?)
+            .await
+            .map_err(|error| diagnostic::forward_failure(error, host, port))
     })
     .await
 }
@@ -292,6 +427,9 @@ async fn open(
                     return Err(failure("dns", "No addresses returned"));
                 }
                 let stream = TcpStream::connect(addrs.as_slice()).await?;
+                // Small packets (keystrokes, the latency ping) are sent at once instead of
+                // waiting for the peer's delayed acknowledgement of earlier data.
+                stream.set_nodelay(true)?;
                 client::connect_stream(config, stream, handler).await
             };
             if let Some(error) = refused.lock().ok().and_then(|mut refusal| refusal.take()) {
@@ -448,7 +586,10 @@ if [ "$(uname -s)" = Linux ]; then
   sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | sed 's/^"//;s/"$//;s/^/distribution=/'
   awk 'NR==1{print "load="$1" "$2" "$3}' /proc/loadavg 2>/dev/null
   awk '/^MemTotal:/{print "memory_total="$2}/^MemAvailable:/{print "memory_available="$2}' /proc/meminfo 2>/dev/null
-  df -kP -- "$1" 2>/dev/null | awk 'NR==2{print "disk_total="$2"\ndisk_available="$4}'
+  if [ -n "$1" ]; then df -kP -- "$1" 2>/dev/null | awk 'NR==2{print "disk_total="$2"\ndisk_available="$4}'; fi
+  awk '{printf "uptime=%d\n", $1}' /proc/uptime 2>/dev/null
+  data=$HOME/.viscosity-code; [ -d "$data" ] || data=$HOME
+  df -kP -- "$data" 2>/dev/null | awk 'NR==2{print "data_disk_total="$2"\ndata_disk_available="$4}'
 fi
 for tool in git rg claude codex; do
   if command -v "$tool" >/dev/null 2>&1; then value=yes; else value=no; fi
@@ -456,9 +597,199 @@ for tool in git rg claude codex; do
 done
 "#;
 
+/// The agent CLIs and ACP adapters the app can drive, and what they and the helper need.
+const AGENT_CLIS: &[&str] = &[
+    "claude",
+    "codex",
+    "opencode",
+    "grok",
+    "devin",
+    "cursor-agent",
+    "claude-agent-acp",
+    "codex-acp",
+];
+const RUNTIMES: &[&str] = &["git", "node", "npm", "bun", "gh", "systemctl"];
+
+/// Extends `PATH` with what the user's login shell would add and with the usual per-user
+/// install directories, so tools installed for the user are found over a non-login SSH exec.
+/// Used by the tool probe and to start the remote daemon, so both see the same tools.
+///
+/// `vc_capture` runs a command for at most five seconds with its output in a temporary file.
+/// Nothing is read through a pipe, which would stay open for as long as any process the
+/// command left in the background (a login profile that starts a service), and the bound
+/// does not need `timeout` to be installed.
+// shortcut: the nvm entry is the highest installed version, not nvm's default alias; resolve
+// the alias if a server needs an older default.
+pub(crate) const USER_PATH: &str = r#"
+vc_open() {
+  vc_out=$(mktemp 2>/dev/null) || {
+    vc_out=${TMPDIR:-/tmp}/.vc-probe.$$
+    ( umask 077; set -C; : >"$vc_out" ) 2>/dev/null || vc_out=
+  }
+}
+vc_close() { if [ -n "$vc_out" ]; then rm -f -- "$vc_out"; fi; vc_out=; }
+vc_capture() {
+  "$@" </dev/null >"${vc_out:-/dev/null}" 2>/dev/null &
+  vc_pid=$!
+  ( trap 'kill "$vc_nap" 2>/dev/null; exit 0' TERM
+    sleep 5 & vc_nap=$!
+    wait "$vc_nap"; kill -9 "$vc_pid" ) </dev/null >/dev/null 2>&1 &
+  vc_watch=$!
+  wait "$vc_pid" 2>/dev/null; vc_status=$?
+  kill "$vc_watch" 2>/dev/null; wait "$vc_watch" 2>/dev/null
+  return "$vc_status"
+}
+vc_path() {
+  vc_open; vc_found=
+  if [ -n "$vc_out" ]; then
+    vc_capture "${SHELL:-/bin/sh}" -lc 'printf "\n__vc_path__%s\n" "$PATH"'
+    vc_found=$(sed -n 's/^__vc_path__//p' "$vc_out" | tail -n 1)
+  fi
+  vc_close
+  vc_nvm=$(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin 2>/dev/null </dev/null)
+  vc_nvm=$( { printf '%s\n' "$vc_nvm" | sort -V 2>/dev/null || printf '%s\n' "$vc_nvm" | sort; } | tail -n 1)
+  vc_found="$vc_found:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.volta/bin:$HOME/.local/share/fnm/aliases/default/bin:$HOME/.fnm/aliases/default/bin:$vc_nvm"
+  vc_ifs=$IFS; IFS=:
+  for vc_dir in $vc_found; do
+    case "$vc_dir" in /*) ;; *) continue ;; esac
+    case ":$PATH:" in *":$vc_dir:"*) ;; *) PATH="$PATH:$vc_dir" ;; esac
+  done
+  IFS=$vc_ifs; export PATH
+}
+"#;
+
+const TOOLS: &str = r#"
+vc_path
+printf 'path=%s\n' "$PATH"
+vc_open
+for tool in "$@"; do
+  path=$(command -v "$tool" 2>/dev/null) || path=
+  version=
+  case "$path" in /*)
+    vc_capture "$path" --version
+    if [ -n "$vc_out" ]; then version=$(head -n 1 "$vc_out" | tr '\t' ' '); fi ;;
+  esac
+  printf 'tool\t%s\t%s\t%s\n' "$tool" "$path" "$version"
+done
+sshd=$(command -v sshd 2>/dev/null) || sshd=
+for candidate in /usr/sbin/sshd /usr/local/sbin/sshd; do
+  if [ -z "$sshd" ] && [ -x "$candidate" ]; then sshd=$candidate; fi
+done
+version=
+case "$sshd" in /*)
+  vc_capture sh -c '"$1" -V 2>&1' sh "$sshd"
+  if [ -n "$vc_out" ]; then version=$(sed -n 's/^\(OpenSSH_[^ ,]*\).*/\1/p' "$vc_out" | head -n 1); fi ;;
+esac
+printf 'tool\tsshd\t%s\t%s\n' "$sshd" "$version"
+if command -v systemctl >/dev/null 2>&1; then
+  if vc_capture systemctl --user show-environment; then echo user_session=yes; else echo user_session=no; fi
+fi
+vc_close
+"#;
+
+const DIRECTORY: &str = r#"
+if ! [ -e "$1" ]; then printf missing; exit 0; fi
+if ! [ -d "$1" ]; then printf not_directory; exit 0; fi
+if ! cd -- "$1" 2>/dev/null; then printf denied; exit 0; fi
+if ! [ -r . ]; then printf unreadable; exit 0; fi
+if [ -n "$2" ] && ! [ -w . ]; then printf unwritable; exit 0; fi
+printf 'ok\n%s' "$(pwd -P)"
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn facts_parser_reads_a_linux_probe_and_leaves_other_systems_unavailable() {
+        let linux = facts(include_str!(
+            "../../../fixtures/remote-probe/facts-linux.txt"
+        ));
+        assert_eq!(linux.os.as_deref(), Some("Linux"));
+        assert_eq!(linux.distribution.as_deref(), Some("Ubuntu 24.04.5 LTS"));
+        assert_eq!(linux.cpu_count, Some(4));
+        assert_eq!(linux.load.as_deref(), Some("0.00 0.22 0.75"));
+        assert_eq!(linux.memory_total_kib, Some(16_473_316));
+        assert_eq!(linux.memory_available_kib, Some(15_614_324));
+        assert_eq!(linux.disk_available_kib, Some(30_440_988));
+        assert_eq!(linux.data_disk_total_kib, Some(264_212_084));
+        assert_eq!(linux.data_disk_available_kib, Some(30_440_988));
+        assert_eq!(linux.uptime_secs, Some(14_883));
+        assert_eq!((linux.git, linux.codex), (Some(true), Some(false)));
+        assert_eq!(linux.latency_ms, None);
+        let other = facts(include_str!(
+            "../../../fixtures/remote-probe/facts-darwin.txt"
+        ));
+        assert_eq!(other.os.as_deref(), Some("Darwin"));
+        assert_eq!(other.arch.as_deref(), Some("arm64"));
+        assert_eq!(other.git, Some(true));
+        assert_eq!(
+            (other.cpu_count, other.load, other.memory_total_kib),
+            (None, None, None)
+        );
+        assert_eq!(
+            (other.memory_available_kib, other.disk_available_kib),
+            (None, None)
+        );
+        assert_eq!(
+            (other.data_disk_available_kib, other.uptime_secs),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn tools_parser_reads_paths_versions_and_marks_missing_agents() {
+        let found = tools(include_str!(
+            "../../../fixtures/remote-probe/tools-linux.txt"
+        ));
+        assert_eq!(
+            found.search_path.last().unwrap(),
+            "/root/.fnm/aliases/default/bin"
+        );
+        assert!(found.search_path.contains(&"/root/.npm-global/bin".into()));
+        assert_eq!(found.user_session, Some(false));
+        let tool = |name: &str| found.tools.iter().find(|tool| tool.name == name).unwrap();
+        let claude = tool("claude");
+        assert_eq!(claude.path.as_deref(), Some("/opt/node22/bin/claude"));
+        assert_eq!(claude.version.as_deref(), Some("2.1.332 (Claude Code)"));
+        assert_eq!(claude.kind, ToolKind::Agent);
+        assert!(claude.diagnostic.is_none());
+        let missing = tool("codex");
+        assert_eq!((&missing.path, &missing.version), (&None, &None));
+        let diagnostic = missing.diagnostic.as_ref().unwrap();
+        assert_eq!(diagnostic.kind, "agent_cli_missing");
+        assert!(
+            diagnostic.detail.starts_with(&format!(
+                "codex was not found in the {} directories searched",
+                found.search_path.len()
+            )),
+            "{}",
+            diagnostic.detail
+        );
+        assert_eq!(tool("git").kind, ToolKind::Runtime);
+        assert_eq!(tool("git").version.as_deref(), Some("git version 2.43.0"));
+        assert_eq!(tool("bun").path.as_deref(), Some("/root/.bun/bin/bun"));
+        assert_eq!(tool("sshd").version.as_deref(), Some("OpenSSH_9.6p1"));
+        assert_eq!(
+            found.tools.len(),
+            AGENT_CLIS.len() + RUNTIMES.len() + 1,
+            "one line per tool asked for, plus sshd"
+        );
+        // Not captured: a tool that printed nothing for --version, a missing runtime, and a
+        // name the shell resolved to something other than a file.
+        let odd = tools(
+            "path=/usr/bin\ntool\tcodex-acp\t/usr/bin/codex-acp\t\ntool\tbun\t\t\ntool\tgit\tgit\tx\n",
+        );
+        let tool = |name: &str| odd.tools.iter().find(|tool| tool.name == name).unwrap();
+        assert_eq!(
+            tool("codex-acp").path.as_deref(),
+            Some("/usr/bin/codex-acp")
+        );
+        assert_eq!(tool("codex-acp").version, None);
+        assert!(tool("bun").path.is_none() && tool("bun").diagnostic.is_none());
+        assert_eq!((&tool("git").path, &tool("git").version), (&None, &None));
+        assert_eq!(odd.user_session, None);
+    }
     #[test]
     fn posix_quotes_preserve_bytes_and_empty_args() {
         let args = ["a space", "x'y", "$()", "`date`", ";", "a\nb", "-f", ""];

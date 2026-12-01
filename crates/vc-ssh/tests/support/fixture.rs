@@ -17,7 +17,47 @@ pub struct Fixture {
     pub encrypted: PathBuf,
     pub port: u16,
     pub username: String,
+    /// Extra `sshd_config` lines for the next `start`. They come first, so they win over the
+    /// fixture's own settings.
+    #[allow(dead_code)]
+    pub sshd_options: String,
     server: Option<Child>,
+}
+
+/// A login profile that adds `~/tools/bin` to the PATH and leaves a job running, as one that
+/// starts a service would. With `hang` the profile itself never returns. The jobs are killed
+/// when the guard is dropped.
+#[allow(dead_code)]
+pub struct Background(PathBuf);
+#[allow(dead_code)]
+impl Background {
+    pub fn profile(home: &Path, hang: bool) -> Result<Self> {
+        let pids = home.join("background.pids");
+        fs::write(
+            home.join(".profile"),
+            format!(
+                "PATH=\"$HOME/tools/bin:$PATH\"\nexport PATH\nsleep 300 &\necho $! >> \"$HOME/background.pids\"\n{}",
+                if hang { "wait\n" } else { "" }
+            ),
+        )?;
+        Ok(Self(pids))
+    }
+    /// The jobs the profile started that are still running.
+    pub fn running(&self) -> Vec<u32> {
+        fs::read_to_string(&self.0)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|pid| pid.trim().parse().ok())
+            .filter(|pid| Path::new(&format!("/proc/{pid}")).exists())
+            .collect()
+    }
+}
+impl Drop for Background {
+    fn drop(&mut self) {
+        for pid in self.running() {
+            Fixture::signal("-KILL", &pid.to_string());
+        }
+    }
 }
 
 pub fn high_port() -> Result<u16> {
@@ -68,6 +108,7 @@ impl Fixture {
             encrypted,
             port,
             username,
+            sshd_options: String::new(),
             server: None,
         };
         fixture.start(false).await?;
@@ -153,7 +194,8 @@ impl Fixture {
         fs::write(
             &config,
             format!(
-                "Port {}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nAllowUsers {}\nPidFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPermitUserRC no\nPermitUserEnvironment no\nAllowTcpForwarding local\nAllowAgentForwarding no\nX11Forwarding no\nSetEnv HOME={} PATH={}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nSubsystem sftp internal-sftp\n",
+                "{}Port {}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\nAllowUsers {}\nPidFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\nPermitUserRC no\nPermitUserEnvironment no\nAllowTcpForwarding local\nAllowAgentForwarding no\nX11Forwarding no\nSetEnv HOME={} PATH={}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nSubsystem sftp internal-sftp\n",
+                self.sshd_options,
                 self.port,
                 path.join(if rotate { "host-next" } else { "host" })
                     .display(),

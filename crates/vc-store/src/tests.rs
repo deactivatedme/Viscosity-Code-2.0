@@ -572,7 +572,10 @@ fn helper_mode_migration_keeps_v12_profiles_on_session_mode() {
     earlier.execute("INSERT INTO servers (id,name,host,username,auth_method,auto_reconnect,created_at,updated_at) VALUES ('old','Remote','localhost','fixture','agent',1,'old','old')",[]).unwrap();
     drop(earlier);
     let store = Store::open(file).unwrap();
-    assert_eq!(check_version(&store.connection).unwrap(), 13);
+    assert_eq!(
+        check_version(&store.connection).unwrap(),
+        MIGRATIONS.last().unwrap().0
+    );
     let old = store.server("old").unwrap().unwrap();
     assert_eq!(old.options.helper_mode, Some(HelperMode::Session));
     assert!(old.options.auto_reconnect);
@@ -589,4 +592,56 @@ fn helper_mode_migration_keeps_v12_profiles_on_session_mode() {
         store.servers().unwrap()[1].options.helper_mode,
         Some(HelperMode::Persistent)
     );
+}
+
+#[test]
+fn project_migration_keeps_v13_profiles_and_stores_directories_per_server() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("state.db");
+    let earlier = Connection::open(&file).unwrap();
+    earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    for (version, name, sql) in &MIGRATIONS[..13] {
+        earlier.execute_batch(sql).unwrap();
+        earlier
+            .execute(
+                "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                params![version, name],
+            )
+            .unwrap();
+    }
+    earlier.execute("INSERT INTO servers (id,name,host,username,auth_method,default_dir,helper_mode,created_at,updated_at) VALUES ('old','Remote','localhost','fixture','agent','/srv/app','persistent','old','old')",[]).unwrap();
+    drop(earlier);
+    let store = Store::open(file).unwrap();
+    assert_eq!(check_version(&store.connection).unwrap(), 14);
+    let old = store.server("old").unwrap().unwrap();
+    assert_eq!(old.options.default_dir.as_deref(), Some("/srv/app"));
+    assert!(store.server_projects("old").unwrap().is_empty());
+
+    store.server_project_save("old", "/srv/app").unwrap();
+    store.server_project_save("old", "/srv/site").unwrap();
+    // Opening one again moves it to the front instead of adding a second row.
+    store.connection.execute("UPDATE server_projects SET last_opened_at='2000-01-01T00:00:00Z' WHERE path='/srv/site'", []).unwrap();
+    store.server_project_save("old", "/srv/app").unwrap();
+    let paths = |store: &Store| {
+        store
+            .server_projects("old")
+            .unwrap()
+            .into_iter()
+            .map(|project| project.path)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(&store), ["/srv/app", "/srv/site"]);
+    // A directory of an unknown server is not stored.
+    store.server_project_save("missing", "/srv/app").unwrap();
+    assert!(store.server_projects("missing").unwrap().is_empty());
+    store.server_project_remove("old", "/srv/app").unwrap();
+    assert_eq!(paths(&store), ["/srv/site"]);
+    for index in 0..60 {
+        store
+            .server_project_save("old", &format!("/srv/{index:02}"))
+            .unwrap();
+    }
+    assert_eq!(paths(&store).len(), 50);
+    store.server_delete("old").unwrap();
+    assert!(store.server_projects("old").unwrap().is_empty());
 }

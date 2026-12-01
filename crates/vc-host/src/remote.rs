@@ -214,7 +214,95 @@ impl Host {
         wait(self.remote.daemon_stop(&req.connection_id))
     }
     pub(super) fn servers_attach(&self, req: ServerAttach) -> Result<ServerAttached> {
-        wait(self.remote.attach(req))
+        let connection = req.connection_id.clone();
+        let attached = wait(self.remote.attach(req))?;
+        // The directory was opened: keep it among the server's project directories.
+        if let Some(server) = self.server_of(&connection) {
+            lock(&self.store)?
+                .server_project_save(&server, &attached.directory)
+                .map_err(store_error)?;
+        }
+        Ok(attached)
+    }
+    /// The profile a live connection belongs to.
+    fn server_of(&self, connection_id: &str) -> Option<String> {
+        tokio::runtime::Handle::current()
+            .block_on(self.remote.connections())
+            .into_iter()
+            .find(|state| state.connection_id == connection_id)
+            .map(|state| state.server_id)
+    }
+    pub(super) fn servers_latency(&self, req: ConnectionId) -> Result<ServerLatency> {
+        wait(self.remote.latency(&req.connection_id))
+    }
+    pub(super) fn servers_tools(&self, req: ConnectionId) -> Result<ServerTools> {
+        wait(self.remote.tools(&req.connection_id))
+    }
+    fn daemon_call<T: serde::de::DeserializeOwned>(
+        &self,
+        connection_id: &str,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<T> {
+        let result = wait_result(self.remote.daemon_call(connection_id, method, params))?;
+        serde_json::from_value(result)
+            .map_err(|_| RpcError::unavailable("The remote service sent an unreadable answer"))
+    }
+    pub(super) fn servers_processes(&self, req: ConnectionId) -> Result<Vec<OwnedProcess>> {
+        self.daemon_call(&req.connection_id, "host.processes", serde_json::json!({}))
+    }
+    pub(super) fn servers_process_stop(&self, req: RemoteProcessId) -> Result<Empty> {
+        self.daemon_call(
+            &req.connection_id,
+            "host.processStop",
+            serde_json::json!({ "pid": req.pid }),
+        )
+    }
+    pub(super) fn servers_process_restart(&self, req: RemoteProcessId) -> Result<Empty> {
+        self.daemon_call(
+            &req.connection_id,
+            "host.processRestart",
+            serde_json::json!({ "pid": req.pid }),
+        )
+    }
+    pub(super) fn servers_daemon_log(&self, req: ConnectionId) -> Result<DaemonLog> {
+        wait(self.remote.daemon_log(&req.connection_id))
+    }
+    pub(super) fn servers_projects(&self, req: ServerId) -> Result<Vec<ServerProject>> {
+        lock(&self.store)?
+            .server_projects(&req.server_id)
+            .map_err(store_error)
+    }
+    pub(super) fn servers_project_add(&self, req: ServerProjectAdd) -> Result<Vec<ServerProject>> {
+        let server = self
+            .server_of(&req.connection_id)
+            .ok_or_else(|| RpcError::not_found("Server is not connected"))?;
+        let directory = req.directory.trim();
+        if directory.is_empty() || directory.contains('\0') {
+            return Err(RpcError::invalid_params("Enter a directory on the server"));
+        }
+        let resolved = wait(self.remote.project_directory(&req.connection_id, directory))?;
+        let store = lock(&self.store)?;
+        store
+            .server_project_save(&server, &resolved)
+            .map_err(store_error)?;
+        store.server_projects(&server).map_err(store_error)
+    }
+    pub(super) fn servers_project_remove(
+        &self,
+        req: ServerProjectRemove,
+    ) -> Result<Vec<ServerProject>> {
+        let store = lock(&self.store)?;
+        store
+            .server_project_remove(&req.server_id, &req.path)
+            .map_err(store_error)?;
+        store.server_projects(&req.server_id).map_err(store_error)
+    }
+    pub(super) fn servers_terminal_list(
+        &self,
+        req: ConnectionId,
+    ) -> Result<Vec<RemoteTerminalInfo>> {
+        wait(self.remote.terminals(&req.connection_id))
     }
     pub(super) fn servers_detach(&self, req: ConnectionId) -> Result<Empty> {
         wait(self.remote.detach(&req.connection_id))?;
