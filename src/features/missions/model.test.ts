@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { MissionDetails } from "../../protocol/generated/MissionDetails";
 import type { MissionTask } from "../../protocol/generated/MissionTask";
-import { graph, logEvent, taskEvent, words } from "./model";
+import {
+  cleanStep,
+  completionLabel,
+  emptySpec,
+  graph,
+  logEvent,
+  taskEvent,
+  words,
+} from "./model";
 
 describe("mission view model", () => {
   it("places tasks at longest-path depths with stable plan order", () => {
@@ -55,5 +63,50 @@ describe("mission view model", () => {
     expect(words('run "a\\q"')).toEqual(["run", "a\\q"]);
     expect(() => words("cli 'unfinished")).toThrow("Unbalanced quotes");
     expect(() => words("cli \\")).toThrow("Trailing backslash");
+  });
+
+  it("sends a task's stated fields without blank rows", () => {
+    const step = cleanStep({
+      key: "t1",
+      title: "T",
+      description: "D",
+      dependsOn: [],
+      files: [],
+      spec: {
+        ...emptySpec(),
+        scope: ["src", " ", ""],
+        acceptance: ["passes", ""],
+        priority: 2,
+      },
+    });
+    expect(step.spec).toEqual({
+      ...emptySpec(),
+      scope: ["src"],
+      acceptance: ["passes"],
+      priority: 2,
+    });
+    expect(
+      cleanStep({
+        key: "t",
+        title: "",
+        description: "",
+        dependsOn: [],
+        files: [],
+      }).spec,
+    ).toEqual(emptySpec());
+  });
+
+  it("describes what finishes a task", () => {
+    expect(completionLabel(null)).toBe("Mission default");
+    expect(completionLabel({ kind: "review_approval" })).toBe(
+      "Review approval",
+    );
+    expect(
+      completionLabel({
+        kind: "validation",
+        argv: ["npm", "test"],
+        timeoutSecs: 5,
+      }),
+    ).toBe("`npm test` exits with 0");
   });
 });

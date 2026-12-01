@@ -2,6 +2,9 @@ import type { MissionTask } from "../../protocol/generated/MissionTask";
 import type { MissionDetails } from "../../protocol/generated/MissionDetails";
 import type { MissionTaskChanged } from "../../protocol/generated/MissionTaskChanged";
 import type { MissionLogChanged } from "../../protocol/generated/MissionLogChanged";
+import type { MissionCompletion } from "../../protocol/generated/MissionCompletion";
+import type { MissionPlanStep } from "../../protocol/generated/MissionPlanStep";
+import type { MissionTaskSpec } from "../../protocol/generated/MissionTaskSpec";
 
 export function words(input: string): string[] {
   const result: string[] = [];
@@ -123,4 +126,52 @@ export function relativeTime(timestamp: string) {
   if (minutes < 60) return `${minutes}m ago`;
   if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`;
   return `${Math.floor(minutes / 1440)}d ago`;
+}
+
+export function emptySpec(): MissionTaskSpec {
+  return {
+    assignee: null,
+    scope: [],
+    interfaces: [],
+    acceptance: [],
+    docs: [],
+    completion: null,
+    priority: 0,
+  };
+}
+
+/** The plan step a task was made from, with all of its stated fields. */
+export function taskStep(task: MissionTask): MissionPlanStep {
+  const { key, title, description, dependsOn, files, spec } = task;
+  return { key, title, description, dependsOn, files, spec };
+}
+
+/** Lines typed one per row, without the blank rows an editor keeps while typing. */
+export function lines(text: string): string[] {
+  return text.split("\n");
+}
+
+/** What is sent to the host: blank rows and an unused spec removed. */
+export function cleanStep(step: MissionPlanStep): MissionPlanStep {
+  const spec = { ...emptySpec(), ...step.spec };
+  const filled = (values: string[]) =>
+    values.map((value) => value.trim()).filter(Boolean);
+  return {
+    ...step,
+    spec: {
+      ...spec,
+      scope: filled(spec.scope),
+      interfaces: filled(spec.interfaces),
+      acceptance: filled(spec.acceptance),
+      docs: filled(spec.docs),
+    },
+  };
+}
+
+/** A short description of what finishes a task. */
+export function completionLabel(completion: MissionCompletion | null) {
+  if (!completion) return "Mission default";
+  return completion.kind === "review_approval"
+    ? "Review approval"
+    : `\`${completion.argv.join(" ")}\` exits with 0`;
 }

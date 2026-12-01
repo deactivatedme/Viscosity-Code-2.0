@@ -188,6 +188,11 @@ handlers! {
     "missions.approveMerge" => mission_approve_merge,
     "missions.rejectTask" => mission_reject_task,
     "missions.retryTask" => mission_retry_task,
+    "missions.rebuildTask" => mission_rebuild_task,
+    "missions.reassignTask" => mission_reassign_task,
+    "missions.acceptScope" => mission_accept_scope,
+    "missions.replan" => mission_replan,
+    "missions.queue" => mission_queue,
     "missions.passport" => mission_passport,
     "missions.finish" => mission_finish,
     "missions.delete" => mission_delete,
@@ -917,6 +922,9 @@ impl Host {
         store
             .set(&params.scope, &params.key, &params.value)
             .map_err(store_error)?;
+        if params.key == vc_orchestrator::MAX_PROCESSES_SETTING {
+            self.missions.slots().refresh(&store);
+        }
         drop(store);
         if matches!(params.key.as_str(), "index.enabled" | "index.exclude") {
             self.refresh_index_settings(&params.scope);
@@ -944,6 +952,9 @@ impl Host {
         store
             .remove(&params.scope, &params.key)
             .map_err(store_error)?;
+        if params.key == vc_orchestrator::MAX_PROCESSES_SETTING {
+            self.missions.slots().refresh(&store);
+        }
         drop(store);
         if matches!(params.key.as_str(), "index.enabled" | "index.exclude") {
             self.refresh_index_settings(&params.scope);

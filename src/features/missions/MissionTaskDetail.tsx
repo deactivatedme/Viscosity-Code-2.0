@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../design/primitives/controls";
-import { ModalFrame } from "../../design/primitives/Dialog";
+import { confirm, ModalFrame } from "../../design/primitives/Dialog";
+import { ACCEPT, CANCEL } from "./MissionUI";
 import { HostError } from "../../host/connection";
 import type { GitDiffRefs } from "../../protocol/generated/GitDiffRefs";
 import type { Mission } from "../../protocol/generated/Mission";
@@ -12,7 +13,8 @@ import { MarkdownContent } from "../editor/MarkdownPreview";
 import { gitPath } from "../git/status";
 import { MissionButton, useMissionCommand } from "./commandButton";
 import type { MissionUI } from "./MissionUI";
-import { statusLabel } from "./model";
+import { completionLabel, statusLabel } from "./model";
+import { ReassignDialog } from "./ReassignDialog";
 import styles from "./missions.module.css";
 
 export function MissionTaskDetail({
@@ -30,6 +32,7 @@ export function MissionTaskDetail({
   const [passport, setPassport] = useState<MissionPassport>();
   const [raw, setRaw] = useState(false);
   const [feedback, setFeedback] = useState<string>();
+  const [reassigning, setReassigning] = useState(false);
   const [error, setError] = useState("");
   const root = ui.editor.workspace.rootPath;
   const passportSeq = log.findLast(
@@ -37,6 +40,16 @@ export function MissionTaskDetail({
   )?.seq;
   const id = mission.id + "." + task.key;
   const params = { missionId: mission.id, key: task.key };
+  // The host continues, reassigns or rebuilds a task only in these mission states.
+  const recoverable =
+    ["needs_attention", "running"].includes(mission.status) &&
+    !mission.finishAction;
+  const turnSession =
+    task.status === "implementing"
+      ? task.sessionId
+      : task.status === "reviewing"
+        ? task.reviewSessionId
+        : null;
   async function reject() {
     if (!feedback?.trim()) return;
     try {
@@ -115,6 +128,45 @@ export function MissionTaskDetail({
       {task.dependsOn.length > 0 && (
         <p className={styles.muted}>Depends on {task.dependsOn.join(", ")}</p>
       )}
+      <dl className={styles.facts} aria-label="Task contract">
+        <dt>Agent</dt>
+        <dd>
+          {task.spec.assignee
+            ? `${task.spec.assignee.adapterId}${task.spec.assignee.model ? ` · ${task.spec.assignee.model}` : ""} · ${task.spec.assignee.permissionMode}`
+            : "Crew implementer"}
+        </dd>
+        <dt>Completion</dt>
+        <dd>{completionLabel(task.spec.completion)}</dd>
+        <dt>Priority</dt>
+        <dd>{task.spec.priority}</dd>
+        {(
+          [
+            ["Scope", task.spec.scope],
+            ["Interfaces", task.spec.interfaces],
+            ["Acceptance", task.spec.acceptance],
+            ["Documentation", task.spec.docs],
+          ] as const
+        )
+          .filter(([, values]) => values.length > 0)
+          .map(([name, values]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>
+                <ul>
+                  {values.map((value) => (
+                    <li key={value}>{value}</li>
+                  ))}
+                </ul>
+              </dd>
+            </div>
+          ))}
+        {task.autoRetries > 0 && (
+          <>
+            <dt>Automatic retries</dt>
+            <dd>{task.autoRetries}</dd>
+          </>
+        )}
+      </dl>
       {task.error && (
         <p role="alert" className={styles.error}>
           {task.error}
@@ -133,7 +185,25 @@ export function MissionTaskDetail({
               <li key={file}>{file}</li>
             ))}
           </ul>
-          <p>Retry rebuilds this task on the latest integration branch.</p>
+          <p>
+            Rebuild this task to start it again on the latest integration
+            branch.
+          </p>
+        </section>
+      )}
+      {task.outOfScope.length > 0 && (
+        <section aria-label="Out-of-scope changes">
+          <h3>Changed outside the task scope</h3>
+          <ul>
+            {task.outOfScope.map((file) => (
+              <li key={file}>{file}</li>
+            ))}
+          </ul>
+          <p>
+            {task.outOfScopeAccepted
+              ? "You accepted these changes."
+              : "The merge waits until you accept these changes or request changes."}
+          </p>
         </section>
       )}
       <div className={styles.actions}>
@@ -151,13 +221,35 @@ export function MissionTaskDetail({
             action={() => ui.conversation(task, true)}
           />
         )}
+        {task.previousSessions.map((session, index) => (
+          <MissionButton
+            key={session}
+            command={id + ".previous." + index}
+            label={`Open Earlier Conversation ${index + 1}`}
+            action={() => ui.openConversation(session)}
+          />
+        ))}
+        {task.status === "awaiting_merge_approval" &&
+          task.outOfScope.length > 0 &&
+          !task.outOfScopeAccepted && (
+            <MissionButton
+              command={id + ".acceptScope"}
+              label="Accept Out-of-Scope Changes"
+              action={async () => {
+                await ui.host.call("missions.acceptScope", params);
+              }}
+            />
+          )}
         {task.status === "awaiting_merge_approval" && (
           <>
             <MissionButton
               command={id + ".approve"}
               label="Approve Merge"
               variant="primary"
-              disabled={mission.status === "paused"}
+              disabled={
+                mission.status === "paused" ||
+                (task.outOfScope.length > 0 && !task.outOfScopeAccepted)
+              }
               action={async () => {
                 await ui.host.call("missions.approveMerge", params);
               }}
@@ -173,13 +265,55 @@ export function MissionTaskDetail({
             />
           </>
         )}
-        {["failed", "conflict", "interrupted"].includes(task.status) &&
-          !mission.finishAction && (
+        {turnSession && (
+          <MissionButton
+            command={id + ".stop"}
+            label="Stop Turn"
+            title="Cancels the agent's turn. The task stops as cancelled and nothing is committed or merged."
+            action={async () => {
+              await ui.host.call("agents.cancel", { sessionId: turnSession });
+            }}
+          />
+        )}
+        {["failed", "interrupted", "cancelled"].includes(task.status) &&
+          recoverable && (
+            <>
+              <MissionButton
+                command={id + ".retry"}
+                label="Retry in Place"
+                title="Starts a new implementer turn in the same worktree, branch and conversation."
+                action={async () => {
+                  await ui.host.call("missions.retryTask", params);
+                }}
+              />
+              <MissionButton
+                command={id + ".reassign"}
+                label="Reassign…"
+                action={() => setReassigning(true)}
+              />
+            </>
+          )}
+        {["failed", "conflict", "interrupted", "cancelled"].includes(
+          task.status,
+        ) &&
+          recoverable && (
             <MissionButton
-              command={id + ".retry"}
-              label="Retry"
+              command={id + ".rebuild"}
+              label="Rebuild…"
               action={async () => {
-                await ui.host.call("missions.retryTask", params);
+                if (
+                  (await confirm({
+                    title: `Rebuild ${task.title}?`,
+                    body: "Its worktree, branch, commits and uncommitted changes are removed, and the task starts again from the latest integration branch.",
+                    actions: [{ ...ACCEPT, label: "Rebuild Task" }, CANCEL],
+                    cancelId: CANCEL.id,
+                  })) !== ACCEPT.id
+                )
+                  return;
+                await ui.host.call("missions.rebuildTask", {
+                  ...params,
+                  confirm: true,
+                });
               }}
             />
           )}
@@ -307,6 +441,14 @@ export function MissionTaskDetail({
             ))}
         </ol>
       </details>
+      {reassigning && (
+        <ReassignDialog
+          ui={ui}
+          mission={mission}
+          task={task}
+          close={() => setReassigning(false)}
+        />
+      )}
       {feedback !== undefined && (
         <ModalFrame
           label="Request Changes"

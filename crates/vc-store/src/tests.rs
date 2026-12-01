@@ -1426,3 +1426,68 @@ fn handoff_migration_keeps_v17_handoffs_and_lists_new_ones_from_both_sessions() 
     store.agent_delete("a").unwrap();
     assert!(store.handoffs("c").unwrap().is_empty());
 }
+
+#[test]
+fn task_spec_migration_keeps_v18_tasks_and_stores_the_task_contract() {
+    use vc_protocol::*;
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("state.db");
+    let earlier = Connection::open(&file).unwrap();
+    earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    for (version, name, sql) in &MIGRATIONS[..18] {
+        earlier.execute_batch(sql).unwrap();
+        earlier
+            .execute(
+                "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                params![version, name],
+            )
+            .unwrap();
+    }
+    let crew = r#"{"planner":{"adapterId":"claude-code","model":null,"permissionMode":"plan","instructions":null},"implementers":[],"reviewer":null}"#;
+    earlier.execute_batch(&format!(r#"
+        INSERT INTO workspaces VALUES ('w','/fixture','fixture','old','{{}}');
+        INSERT INTO missions VALUES ('m','w','M','g','running','main','0','int','/fixture/int','{crew}','{{"maxParallel":2,"approvePlan":true,"approveMerges":true,"validation":null,"maxReviewRounds":1}}',NULL,NULL,'t','t',NULL,NULL);
+        INSERT INTO mission_tasks(mission_id,key,position,title,description,depends_on_json,files_json,status)
+            VALUES ('m','t1',0,'T','d','[]','["a.txt"]','pending');
+    "#)).unwrap();
+    drop(earlier);
+    let mut store = Store::open(&file).unwrap();
+    assert_eq!(
+        check_version(&store.connection).unwrap(),
+        MIGRATIONS.last().unwrap().0
+    );
+    let mut details = store.mission_get("m").unwrap().unwrap();
+    let task = &mut details.tasks[0];
+    assert!(task.spec.is_empty());
+    assert_eq!((task.auto_retries, task.out_of_scope.len()), (0, 0));
+    // An old mission has no turn timeouts stored: the defaults apply.
+    assert_eq!(details.mission.options.turn_timeout(1), TURN_TIMEOUTS[1]);
+    let task = &mut details.tasks[0];
+    task.spec.scope = vec!["src".into()];
+    task.spec.priority = 3;
+    task.spec.completion = Some(MissionCompletion::ReviewApproval);
+    task.auto_retries = 1;
+    task.out_of_scope = vec!["docs/x.md".into()];
+    task.previous_sessions = vec!["s1".into()];
+    let mut entry = MissionEntry {
+        seq: 0,
+        ts: "t".into(),
+        task_key: None,
+        kind: "k".into(),
+        message: "m".into(),
+    };
+    store
+        .mission_save(&details.mission, &details.tasks, &mut entry, None)
+        .unwrap();
+    let task = &store.mission_get("m").unwrap().unwrap().tasks[0];
+    assert_eq!(task.spec.scope, ["src"]);
+    assert_eq!(task.spec.priority, 3);
+    assert!(matches!(
+        task.spec.completion,
+        Some(MissionCompletion::ReviewApproval)
+    ));
+    assert_eq!(task.auto_retries, 1);
+    assert_eq!(task.out_of_scope, ["docs/x.md"]);
+    assert_eq!(task.previous_sessions, ["s1"]);
+    assert_eq!(store.open_missions().unwrap().len(), 1);
+}

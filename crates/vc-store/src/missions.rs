@@ -54,7 +54,24 @@ fn mission(row: &Row<'_>) -> rusqlite::Result<Mission> {
         total: row.get(18)?,
     })
 }
+/// The `spec_json` column: what was added to a task after migration 0004.
+#[derive(serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskExtra {
+    #[serde(default)]
+    spec: MissionTaskSpec,
+    #[serde(default)]
+    auto_retries: u32,
+    #[serde(default)]
+    out_of_scope: Vec<String>,
+    #[serde(default)]
+    out_of_scope_accepted: bool,
+    #[serde(default)]
+    previous_sessions: Vec<String>,
+}
+
 fn task(row: &Row<'_>) -> rusqlite::Result<MissionTask> {
+    let extra: TaskExtra = field(row, 25)?;
     Ok(MissionTask {
         key: row.get(1)?,
         position: row.get(2)?,
@@ -80,6 +97,11 @@ fn task(row: &Row<'_>) -> rusqlite::Result<MissionTask> {
         summary: row.get(22)?,
         waiting_for_permission: row.get(23)?,
         conflicts: field(row, 24)?,
+        spec: extra.spec,
+        auto_retries: extra.auto_retries,
+        out_of_scope: extra.out_of_scope,
+        out_of_scope_accepted: extra.out_of_scope_accepted,
+        previous_sessions: extra.previous_sessions,
     })
 }
 fn crew(row: &Row<'_>) -> rusqlite::Result<CrewRecord> {
@@ -121,6 +143,17 @@ impl Store {
                 "{SELECT} WHERE workspace_id=?1 ORDER BY updated_at DESC,id"
             ))?
             .query_map([workspace], mission)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Missions that can still wait on the user, in every workspace.
+    pub fn open_missions(&self) -> Result<Vec<Mission>> {
+        Ok(self
+            .connection
+            .prepare(&format!(
+                "{SELECT} WHERE finish_action IS NULL AND status IN ('awaiting_plan_approval','running','paused','needs_attention') ORDER BY updated_at DESC,id"
+            ))?
+            .query_map([], mission)?
             .collect::<rusqlite::Result<_>>()?)
     }
 
@@ -186,11 +219,18 @@ impl Store {
             json(&m.crew)?,json(&m.options)?,m.plan_raw,m.error,m.created_at,m.updated_at,m.planner_session_id,m.finish_action.as_ref().map(json).transpose()?])?;
         tx.execute("DELETE FROM mission_tasks WHERE mission_id=?1", [&m.id])?;
         for t in tasks {
-            tx.execute("INSERT INTO mission_tasks VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)",
+            let extra = TaskExtra {
+                spec: t.spec.clone(),
+                auto_retries: t.auto_retries,
+                out_of_scope: t.out_of_scope.clone(),
+                out_of_scope_accepted: t.out_of_scope_accepted,
+                previous_sessions: t.previous_sessions.clone(),
+            };
+            tx.execute("INSERT INTO mission_tasks VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)",
                 params![m.id,t.key,t.position,t.title,t.description,json(&t.depends_on)?,json(&t.files)?,label(&t.status)?,t.round,
                 t.implementer_index,t.session_id,t.review_session_id,t.worktree_path,t.branch,t.commit_sha,t.merge_sha,
                 t.validation.as_ref().map(json).transpose()?,t.review.as_ref().map(json).transpose()?,t.error,t.started_at,t.finished_at,t.base_sha,t.summary,
-                t.waiting_for_permission,json(&t.conflicts)?])?;
+                t.waiting_for_permission,json(&t.conflicts)?,json(&extra)?])?;
         }
         entry.seq = tx.query_row(
             "SELECT coalesce(max(seq),0)+1 FROM mission_log WHERE mission_id=?1",

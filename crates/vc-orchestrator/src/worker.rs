@@ -24,7 +24,43 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| RpcError::internal(e.to_string()))?
 }
 
+/// One agent turn, bounded by `timeout_secs`: on expiry the turn is cancelled (its process
+/// ends) and the error is `timeout`. A turn the user cancelled is `cancelled`, never an answer.
+/// A failed turn's error carries the agent's error code as `details.kind`.
 pub async fn turn(
+    services: Arc<Services>,
+    tx: mpsc::WeakUnboundedSender<Message>,
+    session: String,
+    key: Option<String>,
+    prompt: String,
+    timeout_secs: u32,
+) -> Result<String> {
+    let run = run_turn(services.clone(), tx, session.clone(), key, prompt);
+    match tokio::time::timeout(Duration::from_secs(timeout_secs.into()), run).await {
+        Ok(result) => result,
+        Err(_) => {
+            let agents = services.deps.agents.clone();
+            let id = session.clone();
+            if let Err(error) = blocking(move || agents.cancel(&id)).await {
+                tracing::warn!(%error, "Could not cancel a timed-out mission turn");
+            }
+            // The slot is released only once the agent's process has ended, so a retry or
+            // the next task never runs beside it.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while services.deps.agents.running(&session).unwrap_or(false)
+                && Instant::now() < deadline
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Err(
+                RpcError::timeout(format!("Agent turn timed out after {timeout_secs} s"))
+                    .with_details(serde_json::json!({"kind": "timeout"})),
+            )
+        }
+    }
+}
+
+async fn run_turn(
     services: Arc<Services>,
     tx: mpsc::WeakUnboundedSender<Message>,
     session: String,
@@ -89,15 +125,22 @@ pub async fn turn(
             })
         })
         .await?;
+        if result.events.iter().any(|entry| {
+            matches!(&entry.event, AgentEvent::TurnCompleted { stop_reason: Some(reason), .. } if reason == "cancelled")
+        }) {
+            return Err(RpcError::cancelled("The agent turn was cancelled"));
+        }
         let error = result.events.iter().rev().find_map(|entry| {
-            if let AgentEvent::Error { message, .. } = &entry.event {
-                Some(message.as_str())
+            if let AgentEvent::Error { message, code, .. } = &entry.event {
+                Some((message.as_str(), code))
             } else {
                 None
             }
         });
         if state.status != AgentStatus::Idle {
-            return Err(RpcError::io(error.unwrap_or("Agent turn failed")));
+            let (message, code) = error.unzip();
+            return Err(RpcError::io(message.unwrap_or("Agent turn failed"))
+                .with_details(serde_json::json!({"kind": code})));
         }
         let answer = result
             .events
@@ -120,20 +163,31 @@ pub async fn plan(
     tx: mpsc::WeakUnboundedSender<Message>,
     session: String,
     prompt: String,
+    timeout_secs: u32,
 ) -> Result<Completion> {
-    let mut answer = turn(services.clone(), tx.clone(), session.clone(), None, prompt).await?;
+    // The planner reports its permission state under its reserved key, "".
+    let mut answer = turn(
+        services.clone(),
+        tx.clone(),
+        session.clone(),
+        Some(String::new()),
+        prompt,
+        timeout_secs,
+    )
+    .await?;
     let mut result = contracts::plan(&answer);
     if let Err(error) = &result {
         match turn(
             services,
             tx,
             session,
-            None,
+            Some(String::new()),
             format!(
                 "The previous answer failed validation: {}\nReturn the corrected plan.\n{}",
                 error.message,
                 contracts::PLAN
             ),
+            timeout_secs,
         )
         .await
         {
@@ -155,6 +209,7 @@ pub async fn review(
     session: String,
     key: String,
     prompt: String,
+    timeout_secs: u32,
 ) -> Result<Completion> {
     let result = crate::review_contract::run(prompt, |prompt| {
         turn(
@@ -163,10 +218,23 @@ pub async fn review(
             session.clone(),
             Some(key.clone()),
             prompt,
+            timeout_secs,
         )
     })
     .await;
-    Ok(Completion::Review(result.map_err(|e| e.reason)))
+    match result {
+        // A reviewer turn that was cancelled or timed out stops the task; it is no answer.
+        Err(failure)
+            if failure.turn_error.as_ref().is_some_and(|error| {
+                matches!(error.code, ErrorCode::Cancelled | ErrorCode::Timeout)
+            }) =>
+        {
+            Err(failure
+                .turn_error
+                .unwrap_or_else(|| RpcError::internal(failure.reason)))
+        }
+        result => Ok(Completion::Review(result.map_err(|e| e.reason))),
+    }
 }
 
 pub async fn validate(options: MissionValidation, cwd: String) -> Result<Completion> {

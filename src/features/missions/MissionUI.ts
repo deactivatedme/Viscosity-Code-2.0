@@ -6,6 +6,7 @@ import type { EditorSession } from "../editor/EditorSession";
 import type { Mission } from "../../protocol/generated/Mission";
 import type { MissionDetails } from "../../protocol/generated/MissionDetails";
 import type { MissionTask } from "../../protocol/generated/MissionTask";
+import type { MissionQueueItem } from "../../protocol/generated/MissionQueueItem";
 import { registerCommand } from "../../shell/commands";
 import { showError, showToast } from "../../shell/toasts";
 import { MissionAttention } from "./attention";
@@ -15,12 +16,15 @@ type State = {
   missions: Mission[];
   details: Record<string, MissionDetails | undefined>;
   selected: Record<string, string | undefined>;
+  /** Everything waiting on the user, across missions of every workspace. */
+  queue: MissionQueueItem[];
   error?: string;
 };
 const empty: State = {
   missions: [],
   details: {},
   selected: {},
+  queue: [],
   error: undefined,
 };
 export const missionStore = create<State>(() => empty);
@@ -36,6 +40,7 @@ export class MissionUI {
   private stops: (() => void)[] = [];
   private attention = new MissionAttention();
   private queued = new Map<string, number>();
+  private queueTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     readonly host: HostConnection,
@@ -51,6 +56,7 @@ export class MissionUI {
         run: () => editor.openMission(),
       }),
       host.on("missions.changed", ({ mission }) => {
+        this.refreshQueue();
         if (!this.alive || mission.workspaceId !== editor.workspace.id) return;
         missionStore.setState((state) => {
           const prior = state.details[mission.id];
@@ -86,6 +92,7 @@ export class MissionUI {
         }
       }),
       host.on("missions.taskChanged", (event) => {
+        this.refreshQueue();
         if (
           !this.alive ||
           !missionStore
@@ -138,12 +145,28 @@ export class MissionUI {
       }),
       // The transport dropped events: reload the list and every mission that is open.
       host.on("host.eventsLost", () => {
+        this.refreshQueue();
         void this.list().catch(showError);
         for (const id of Object.keys(missionStore.getState().details))
           void this.get(id).catch(showError);
       }),
     ];
     void this.list().catch(showError);
+    this.refreshQueue();
+  }
+
+  /** Reads the review queue again, once for a burst of mission events. */
+  refreshQueue() {
+    if (!this.alive) return;
+    clearTimeout(this.queueTimer);
+    this.queueTimer = setTimeout(() => {
+      void this.host
+        .call("missions.queue", {})
+        .then(({ items }) => {
+          if (this.alive) missionStore.setState({ queue: items });
+        })
+        .catch(showError);
+    }, 50);
   }
 
   async list() {
@@ -209,6 +232,7 @@ export class MissionUI {
     this.attention.clear();
     this.stops.forEach((stop) => stop());
     for (const timer of this.queued.values()) clearTimeout(timer);
+    clearTimeout(this.queueTimer);
     missionStore.setState(empty);
   }
 }

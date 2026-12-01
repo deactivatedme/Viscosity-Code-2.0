@@ -206,6 +206,10 @@ function checkedItem(value: unknown): Item {
             approvePlan: options.approvePlan,
             approveMerges: options.approveMerges,
             maxReviewRounds: options.maxReviewRounds,
+            plannerTimeoutSecs: options.plannerTimeoutSecs,
+            implementerTimeoutSecs: options.implementerTimeoutSecs,
+            reviewerTimeoutSecs: options.reviewerTimeoutSecs,
+            maxAutoRetries: options.maxAutoRetries,
             validation: options.validation && {
               timeoutSecs: options.validation.timeoutSecs,
               argv: options.validation.argv.map(checkSharedText),

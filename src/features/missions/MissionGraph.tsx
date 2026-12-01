@@ -145,10 +145,11 @@ export function MissionGraph({
           const task = data.tasks.find((item) => item.key === node.key);
           if (!task) return null;
           const adapter =
-            task.implementerIndex === null
+            task.spec.assignee?.adapterId ??
+            (task.implementerIndex === null
               ? undefined
               : data.mission.crew.implementers[task.implementerIndex]
-                  ?.adapterId;
+                  ?.adapterId);
           const started =
             data.log.findLast(
               (entry) =>

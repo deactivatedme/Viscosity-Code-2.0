@@ -81,7 +81,80 @@ payload!(MissionOptions {
     #[serde(default = "yes")] approve_merges: bool,
     validation: Option<MissionValidation>,
     #[serde(default = "one")] max_review_rounds: u32,
+    // Absent in missions created before these options existed: `MissionOptions::turn_timeout`
+    // and `auto_retries` give the defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")] planner_timeout_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] implementer_timeout_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] reviewer_timeout_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] max_auto_retries: Option<u32>,
 });
+
+/// Default turn timeouts (seconds) per role: planner, implementer, reviewer.
+pub const TURN_TIMEOUTS: [u32; 3] = [900, 3600, 900];
+
+impl MissionOptions {
+    /// The turn timeout in seconds for a role (0 planner, 1 implementer, 2 reviewer).
+    pub fn turn_timeout(&self, role: usize) -> u32 {
+        [
+            self.planner_timeout_secs,
+            self.implementer_timeout_secs,
+            self.reviewer_timeout_secs,
+        ][role]
+            .unwrap_or(TURN_TIMEOUTS[role])
+    }
+    /// Automatic retries of a task after a transient failure (process exit, timeout,
+    /// unreachable); none unless the mission asks.
+    pub fn auto_retries(&self) -> u32 {
+        self.max_auto_retries.unwrap_or(0)
+    }
+}
+
+/// What finishes a task: its own validation command exits with 0, or a review approves it
+/// (the reviewer's verdict; without a reviewer, the user's merge approval).
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum MissionCompletion {
+    Validation(MissionValidation),
+    ReviewApproval,
+}
+
+/// What the user (or the planner) states about one task. Every field is optional.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MissionTaskSpec {
+    /// Adapter, model and permission mode for this task, instead of the crew's rotation.
+    #[serde(default)]
+    pub assignee: Option<Role>,
+    /// Repository-relative paths the task may change (a directory covers what is below it).
+    #[serde(default)]
+    pub scope: Vec<String>,
+    #[serde(default)]
+    pub interfaces: Vec<String>,
+    #[serde(default)]
+    pub acceptance: Vec<String>,
+    /// Repository-relative documentation paths.
+    #[serde(default)]
+    pub docs: Vec<String>,
+    #[serde(default)]
+    pub completion: Option<MissionCompletion>,
+    /// Ready tasks start highest priority first, then in plan order.
+    #[serde(default)]
+    pub priority: i32,
+}
+
+impl MissionTaskSpec {
+    pub fn is_empty(&self) -> bool {
+        self.assignee.is_none()
+            && self.scope.is_empty()
+            && self.interfaces.is_empty()
+            && self.acceptance.is_empty()
+            && self.docs.is_empty()
+            && self.completion.is_none()
+            && self.priority == 0
+    }
+}
 payload!(Mission {
     id: String, workspace_id: String, title: String, goal: String, status: MissionStatus,
     base_ref: String, base_sha: String, integration_branch: String, integration_worktree: String,
@@ -91,6 +164,7 @@ payload!(Mission {
 });
 payload!(MissionPlanStep {
     key: String, title: String, description: String, depends_on: Vec<String>, files: Vec<String>,
+    #[serde(default, skip_serializing_if = "MissionTaskSpec::is_empty")] spec: MissionTaskSpec,
 });
 payload!(MissionValidationResult {
     command: Vec<String>, exit_code: Option<i32>, output_tail: String,
@@ -110,6 +184,14 @@ payload!(MissionTask {
     commit_sha: Option<String>, merge_sha: Option<String>, validation: Option<MissionValidationResult>,
     review: Option<MissionReview>, error: Option<String>, started_at: Option<String>, finished_at: Option<String>,
     base_sha: Option<String>, summary: Option<String>, waiting_for_permission: bool, conflicts: Vec<String>,
+    #[serde(default)] spec: MissionTaskSpec,
+    /// Automatic retries used after transient failures.
+    #[serde(default)] auto_retries: u32,
+    /// Changed paths outside `spec.scope`; they block the merge until the user accepts them.
+    #[serde(default)] out_of_scope: Vec<String>,
+    #[serde(default)] out_of_scope_accepted: bool,
+    /// Sessions that worked on the task before it was reassigned, oldest first.
+    #[serde(default)] previous_sessions: Vec<String>,
 });
 payload!(MissionEntry { #[ts(type = "number")] seq: u64, ts: String, task_key: Option<String>, kind: String, message: String });
 payload!(MissionPassport {
@@ -120,6 +202,8 @@ payload!(MissionCreateParams {
     workspace_id: String, #[ts(optional)] title: Option<String>, goal: String,
     #[ts(optional)] base_ref: Option<String>, crew: Crew, options: MissionOptions,
     #[ts(optional)] confirm_metered: Option<Vec<String>>,
+    /// Tasks written by the user: no planner turn runs.
+    #[ts(optional)] tasks: Option<Vec<MissionPlanStep>>,
 });
 payload!(MissionWorkspace {
     workspace_id: String
@@ -137,6 +221,22 @@ payload!(MissionRejectParams {
     key: String,
     feedback: String
 });
+payload!(MissionReassignParams {
+    mission_id: String, key: String, role: Role, reason: String,
+    #[ts(optional)] confirm_metered: Option<bool>,
+});
+payload!(MissionConfirmTaskParams { mission_id: String, key: String, #[ts(optional)] confirm: Option<bool> });
+states!(MissionQueueKind {
+    PlanApproval,
+    MergeApproval,
+    OutOfScope,
+    Permission
+});
+payload!(MissionQueueItem {
+    kind: MissionQueueKind, mission_id: String, mission_title: String, workspace_id: String,
+    task_key: Option<String>, task_title: Option<String>, session_id: Option<String>, detail: String,
+});
+payload!(MissionQueue { items: Vec<MissionQueueItem> });
 payload!(MissionFinishParams { mission_id: String, action: MissionFinishAction, #[ts(optional)] confirm: Option<bool> });
 payload!(MissionDeleteParams { mission_id: String, #[ts(optional)] confirm: Option<bool> });
 payload!(MissionChanged { mission: Mission });

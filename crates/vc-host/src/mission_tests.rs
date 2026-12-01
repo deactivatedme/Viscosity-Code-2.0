@@ -98,6 +98,49 @@ impl Fixture {
         serde_json::from_value(res).unwrap()
     }
 
+    /// Creates a mission with any crew, options and (for direct assignment) tasks.
+    async fn create(&self, crew: Value, options: Value, tasks: Option<Value>) -> Result<Mission> {
+        let mut params = json!({"workspaceId":self.workspace,"goal":"Implement the fixture tasks.",
+            "crew":crew,"options":options});
+        if let Some(tasks) = tasks {
+            params["tasks"] = tasks;
+        }
+        self.host
+            .dispatch("missions.create", params)
+            .await
+            .map(|value| serde_json::from_value(value).unwrap())
+    }
+
+    /// The same stand-in, named so that it speaks the Codex CLI's `exec --json` stream.
+    async fn install_codex(&self) {
+        let executable = self._temp.path().join("codex-fixture");
+        fs::write(
+            &executable,
+            include_bytes!("../tests/fixtures/mission-agent.py"),
+        )
+        .unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        self.host
+            .dispatch(
+                "settings.set",
+                json!({"scope":"user","key":"agents.codex.executable","value":executable}),
+            )
+            .await
+            .unwrap();
+    }
+
+    fn agents_trace(&self, key: &str) -> Vec<String> {
+        fs::read_to_string(self.marker(&format!("{key}.agents")))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.host.dispatch(method, params).await
+    }
+
     async fn get(&self, id: &str) -> MissionDetails {
         serde_json::from_value(
             self.host
@@ -480,11 +523,30 @@ async fn missions_conflict_retry_cancel_and_restart() {
         .find(|t| t.status == MissionTaskStatus::Conflict)
         .unwrap();
     assert_eq!(conflict.conflicts, ["README.md"]);
+    // A conflict cannot continue in place; rebuilding removes the task's work and must be
+    // confirmed.
+    let task = json!({"missionId":m.id,"key":conflict.key});
+    assert_eq!(
+        fixture
+            .call("missions.retryTask", task.clone())
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::Conflict
+    );
+    assert_eq!(
+        fixture
+            .call("missions.rebuildTask", task.clone())
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidParams
+    );
     fixture
         .host
         .dispatch(
-            "missions.retryTask",
-            json!({"missionId":m.id,"key":conflict.key}),
+            "missions.rebuildTask",
+            json!({"missionId":m.id,"key":conflict.key,"confirm":true}),
         )
         .await
         .unwrap();
@@ -781,4 +843,867 @@ async fn a_handed_off_planner_stays_read_only_and_keeps_the_integration_worktree
         .await
         .unwrap();
     assert!(!Path::new(&m.integration_worktree).exists());
+}
+
+fn claude(mode: &str) -> Value {
+    json!({"adapterId":"claude-code","permissionMode":mode,"model":"haiku"})
+}
+fn crew() -> Value {
+    json!({"planner":claude("plan"),"implementers":[claude("acceptEdits")],"reviewer":null})
+}
+fn quick(extra: Value) -> Value {
+    let mut options = json!({"approvePlan":false,"approveMerges":false});
+    options
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    options
+}
+fn count(data: &MissionDetails, kind: &str) -> usize {
+    data.log.iter().filter(|entry| entry.kind == kind).count()
+}
+
+#[tokio::test]
+async fn a_cancelled_turn_is_not_committed_and_retry_continues_in_place() {
+    let f = Fixture::new(Some(json!({"hold":["t1"],"writeBeforeHold":true,
+        "tasks":[step("t1","one.txt",&[])]})))
+    .await;
+    let m = f.create(crew(), quick(json!({})), None).await.unwrap();
+    f.wait_for_marker("t1.started").await;
+    let running = f.get(&m.id).await;
+    let tree = PathBuf::from(running.tasks[0].worktree_path.clone().unwrap());
+    let session = running.tasks[0].session_id.clone().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !tree.join("one.txt").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // The user stops the implementer's turn from its conversation.
+    f.call("agents.cancel", json!({"sessionId":session}))
+        .await
+        .unwrap();
+    let stopped = f.wait(&m.id, terminal).await;
+    assert_eq!(stopped.mission.status, MissionStatus::NeedsAttention);
+    let task = &stopped.tasks[0];
+    assert_eq!(task.status, MissionTaskStatus::Cancelled);
+    assert!(task.commit_sha.is_none());
+    for kind in ["commit", "validating", "reviewing", "merging"] {
+        assert_eq!(count(&stopped, kind), 0, "{kind}");
+    }
+    assert_eq!(git(&tree, &["status", "--porcelain"]), "?? one.txt\n");
+
+    fs::File::create(f.marker("release")).unwrap();
+    f.call("missions.retryTask", json!({"missionId":m.id,"key":"t1"}))
+        .await
+        .unwrap();
+    let done = f.wait(&m.id, terminal).await;
+    assert_eq!(done.mission.status, MissionStatus::Completed);
+    // Same worktree and session: the agent resumed its own conversation.
+    assert_eq!(done.tasks[0].worktree_path.as_deref(), tree.to_str());
+    assert_eq!(done.tasks[0].session_id.as_deref(), Some(session.as_str()));
+    assert_eq!(count(&done, "retried"), 1);
+    assert_eq!(
+        fs::read_to_string(Path::new(&m.integration_worktree).join("one.txt")).unwrap(),
+        "revised content t1\n"
+    );
+}
+
+#[tokio::test]
+async fn retry_in_place_keeps_the_worktree_and_its_commits() {
+    let f = Fixture::new(Some(json!({"tasks":[step("t1","result.txt",&[])]}))).await;
+    let options = quick(json!({"maxReviewRounds":0,
+        "validation":{"argv":["grep","-q","revised","result.txt"]}}));
+    let m = f.create(crew(), options, None).await.unwrap();
+    let failed = f.wait(&m.id, terminal).await;
+    let task = &failed.tasks[0];
+    assert_eq!(task.status, MissionTaskStatus::Failed);
+    let first = task.commit_sha.clone().unwrap();
+    let tree = task.worktree_path.clone().unwrap();
+    f.call("missions.retryTask", json!({"missionId":m.id,"key":"t1"}))
+        .await
+        .unwrap();
+    let done = f.wait(&m.id, terminal).await;
+    assert_eq!(done.mission.status, MissionStatus::Completed);
+    let task = &done.tasks[0];
+    assert_eq!(task.worktree_path.as_deref(), Some(tree.as_str()));
+    assert_ne!(task.commit_sha.as_deref(), Some(first.as_str()));
+    // The first commit is kept: the retried work is committed on top of it.
+    git(
+        &f.root,
+        &[
+            "merge-base",
+            "--is-ancestor",
+            &first,
+            task.commit_sha.as_deref().unwrap(),
+        ],
+    );
+}
+
+#[tokio::test]
+async fn retry_after_the_task_conversation_was_deleted_starts_a_new_one() {
+    let f = Fixture::new(Some(json!({"tasks":[step("t1","result.txt",&[])]}))).await;
+    let options = quick(json!({"maxReviewRounds":0,
+        "validation":{"argv":["grep","-q","revised","result.txt"]}}));
+    let m = f.create(crew(), options, None).await.unwrap();
+    let failed = f.wait(&m.id, terminal).await;
+    let task = &failed.tasks[0];
+    assert_eq!(task.status, MissionTaskStatus::Failed);
+    let old = task.session_id.clone().unwrap();
+    f.call("agents.deleteSession", json!({"sessionId":old}))
+        .await
+        .unwrap();
+    f.call("missions.retryTask", json!({"missionId":m.id,"key":"t1"}))
+        .await
+        .unwrap();
+    let done = f.wait(&m.id, terminal).await;
+    let task = &done.tasks[0];
+    // The retried turn ran in a new conversation: it got to validation again instead of
+    // failing on the deleted session. A new conversation does not resume, so the stand-in
+    // writes its first content and validation fails as in the first round.
+    let new = task.session_id.clone().unwrap();
+    assert_ne!(new, old);
+    assert_eq!(task.validation.as_ref().unwrap().exit_code, Some(1));
+    assert_eq!(count(&done, "session"), 1);
+    let history = f
+        .call("agents.getSession", json!({"sessionId":new}))
+        .await
+        .unwrap();
+    assert!(
+        history["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["event"]["type"] == "userMessage")
+    );
+}
+
+#[tokio::test]
+async fn a_timed_out_turn_fails_its_step_and_releases_its_slot() {
+    let f = Fixture::new(Some(json!({"hold":["t1"],
+        "tasks":[step("t1","one.txt",&[]),step("t2","two.txt",&[])]})))
+    .await;
+    let options = quick(json!({"maxParallel":1,"implementerTimeoutSecs":1}));
+    let m = f.create(crew(), options, None).await.unwrap();
+    let end = f.wait(&m.id, terminal).await;
+    assert_eq!(end.mission.status, MissionStatus::NeedsAttention);
+    let (t1, t2) = (&end.tasks[0], &end.tasks[1]);
+    assert_eq!(t1.status, MissionTaskStatus::Failed);
+    assert_eq!(t1.error.as_deref(), Some("Agent turn timed out after 1 s"));
+    // The single mission slot went to t2 once t1's hung agent was stopped.
+    assert_eq!(t2.status, MissionTaskStatus::Merged);
+    let session = f
+        .call("agents.getSession", json!({"sessionId":t1.session_id}))
+        .await
+        .unwrap();
+    assert_ne!(session["session"]["status"], "running");
+    // No host slot is left held.
+    let slots = f.host.missions.slots();
+    let held: Vec<_> = (0..vc_orchestrator::DEFAULT_MAX_PROCESSES)
+        .map(|_| slots.try_acquire().unwrap())
+        .collect();
+    assert_eq!(held.len(), vc_orchestrator::DEFAULT_MAX_PROCESSES);
+}
+
+#[tokio::test]
+async fn automatic_retries_are_bounded_and_never_follow_a_failed_validation() {
+    let f = Fixture::new(Some(
+        json!({"hold":["t1"],"tasks":[step("t1","one.txt",&[])]}),
+    ))
+    .await;
+    let options = quick(json!({"implementerTimeoutSecs":1,"maxAutoRetries":1}));
+    let m = f.create(crew(), options, None).await.unwrap();
+    let end = f.wait(&m.id, terminal).await;
+    let task = &end.tasks[0];
+    assert_eq!(task.status, MissionTaskStatus::Failed);
+    assert_eq!(task.auto_retries, 1);
+    assert_eq!(count(&end, "auto_retry"), 1);
+    assert!(end.log.iter().any(|e| {
+        e.message
+            .starts_with("Automatic retry 1 of 1 in the same worktree")
+    }));
+    // Two turns ran in the same worktree.
+    assert_eq!(f.agents_trace("t1").len(), 2);
+
+    let f = Fixture::new(Some(
+        json!({"alwaysInvalid":true,"tasks":[step("t1","result.txt",&[])]}),
+    ))
+    .await;
+    let options = quick(json!({"maxAutoRetries":2,"maxReviewRounds":0,
+        "validation":{"argv":["grep","-q","revised","result.txt"]}}));
+    let m = f.create(crew(), options, None).await.unwrap();
+    let end = f.wait(&m.id, terminal).await;
+    assert_eq!(end.tasks[0].status, MissionTaskStatus::Failed);
+    assert_eq!(count(&end, "auto_retry"), 0);
+    assert_eq!(end.tasks[0].auto_retries, 0);
+}
+
+fn direct(key: &str, file: &str, spec: Value) -> Value {
+    let mut task = step(key, file, &[]);
+    task["spec"] = spec;
+    task
+}
+
+#[tokio::test]
+async fn direct_assignment_runs_without_a_planner_in_priority_order() {
+    let f = Fixture::new(Some(json!({"serialTrace":true,"tasks":[
+        step("t1","one.txt",&[]),step("t2","two.txt",&[]),step("t3","three.txt",&[])]})))
+    .await;
+    f.install_codex().await;
+    let codex = json!({"adapterId":"codex","permissionMode":"workspace-write","model":"gpt-6.1"});
+    let tasks = json!([
+        direct(
+            "t1",
+            "one.txt",
+            json!({"assignee":codex,"scope":["one.txt"],
+            "interfaces":["exports.one()"],"acceptance":["one.txt names its task"],
+            "docs":["README.md"],
+            "completion":{"kind":"validation","argv":["grep","-q","t1","one.txt"],"timeoutSecs":10}})
+        ),
+        direct("t2", "two.txt", json!({"priority":1})),
+        direct("t3", "three.txt", json!({"priority":2})),
+    ]);
+    // An implementer that cannot write is refused for a task as for the crew.
+    let mut read_only = tasks.clone();
+    read_only[0]["spec"]["assignee"]["permissionMode"] = json!("read-only");
+    let refused = f
+        .create(crew(), quick(json!({"maxParallel":1})), Some(read_only))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidParams);
+
+    let m = f
+        .create(
+            crew(),
+            json!({"maxParallel":1,"approveMerges":false}),
+            Some(tasks),
+        )
+        .await
+        .unwrap();
+    assert_eq!(m.status, MissionStatus::AwaitingPlanApproval);
+    assert!(m.planner_session_id.is_none());
+    let plan = f.get(&m.id).await;
+    assert_eq!(plan.tasks[0].spec.scope, ["one.txt"]);
+    assert_eq!(count(&plan, "planning"), 0);
+    // The user edits a task before approving: the stored fields follow.
+    let mut edited: Vec<MissionPlanStep> = plan
+        .tasks
+        .iter()
+        .map(|t| {
+            serde_json::from_value(
+                json!({"key":t.key,"title":t.title,"description":t.description,
+            "dependsOn":t.depends_on,"files":t.files,"spec":t.spec}),
+            )
+            .unwrap()
+        })
+        .collect();
+    edited[1].spec.acceptance = vec!["two.txt exists".into()];
+    f.call(
+        "missions.updatePlan",
+        json!({"missionId":m.id,"tasks":edited}),
+    )
+    .await
+    .unwrap();
+    f.call("missions.approvePlan", json!({"missionId":m.id}))
+        .await
+        .unwrap();
+    let done = f.wait(&m.id, terminal).await;
+    assert_eq!(done.mission.status, MissionStatus::Completed);
+    assert_eq!(done.tasks[1].spec.acceptance, ["two.txt exists"]);
+    // Highest priority first, then plan order.
+    assert_eq!(
+        fs::read_to_string(f.marker("order")).unwrap(),
+        "t3 started\nt3 finished\nt2 started\nt2 finished\nt1 started\nt1 finished\n"
+    );
+    assert!(f.agents_trace("t1")[0].starts_with("codex "));
+    assert!(f.agents_trace("t2")[0].starts_with("claude "));
+    // The task's own completion command ran; the others have none.
+    assert_eq!(
+        done.tasks[0].validation.as_ref().unwrap().command,
+        ["grep", "-q", "t1", "one.txt"]
+    );
+    assert!(done.tasks[1].validation.is_none());
+    let passport = f
+        .call("missions.passport", json!({"missionId":m.id,"key":"t1"}))
+        .await
+        .unwrap();
+    let markdown = passport["markdown"].as_str().unwrap();
+    for text in [
+        "Scope (the only paths this task may change):\n- one.txt",
+        "Required interfaces:\n- exports.one()",
+        "Relevant documentation:\n- README.md",
+        "one.txt names its task",
+        "`grep -q t1 one.txt` exits with code 0",
+    ] {
+        assert!(markdown.contains(text), "{text}\n{markdown}");
+    }
+    assert_eq!(
+        passport["passport"]["relevantFiles"],
+        json!(["one.txt", "README.md"])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_task_is_reassigned_to_another_agent_in_the_same_worktree_and_merges() {
+    let f = Fixture::new(Some(json!({"failAs":{"t1":"claude"},
+        "tasks":[step("t1","one.txt",&[])]})))
+    .await;
+    f.install_codex().await;
+    let m = f.create(crew(), quick(json!({})), None).await.unwrap();
+    let failed = f.wait(&m.id, terminal).await;
+    let task = &failed.tasks[0];
+    assert_eq!(task.status, MissionTaskStatus::Failed);
+    let first = task.session_id.clone().unwrap();
+    let tree = task.worktree_path.clone().unwrap();
+    let codex = json!({"adapterId":"codex","permissionMode":"workspace-write","model":"gpt-6.1"});
+    let reassign = |role: Value, reason: &str| json!({"missionId":m.id,"key":"t1","role":role,"reason":reason});
+    assert_eq!(
+        f.call("missions.reassignTask", reassign(codex.clone(), " "))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidParams
+    );
+    // An adapter whose manifest has no file operations cannot implement.
+    let base = crate::share_agents_tests::provider().await;
+    let account = f
+        .call(
+            "accounts.create",
+            json!({"provider":"openai-compatible","alias":"Team API",
+            "authMethod":"none","baseUrl":base,"metered":true,"allowPlainHttp":true}),
+        )
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let api =
+        json!({"adapterId":format!("api:{account}"),"permissionMode":"chat-only","model":null});
+    let refused = f
+        .call("missions.reassignTask", reassign(api, "Use the API"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidParams);
+    assert_eq!(
+        refused.message,
+        "Team API cannot be an implementer: it has no filesystem operations."
+    );
+    assert_eq!(refused.details.unwrap()["kind"], "role_unsupported");
+
+    f.call(
+        "missions.reassignTask",
+        reassign(codex, "Claude Code failed on this task"),
+    )
+    .await
+    .unwrap();
+    let done = f.wait(&m.id, terminal).await;
+    assert_eq!(
+        done.mission.status,
+        MissionStatus::Completed,
+        "{:?}",
+        done.log
+    );
+    let task = &done.tasks[0];
+    assert_eq!(task.previous_sessions, std::slice::from_ref(&first));
+    assert_ne!(task.session_id.as_deref(), Some(first.as_str()));
+    assert_eq!(task.worktree_path.as_deref(), Some(tree.as_str()));
+    let session = f
+        .call("agents.getSession", json!({"sessionId":task.session_id}))
+        .await
+        .unwrap();
+    assert_eq!(session["session"]["adapterId"], "codex");
+    assert_eq!(session["session"]["cwd"], tree.as_str());
+    // Both agents worked in the one worktree, Claude first.
+    let trace = f.agents_trace("t1");
+    assert_eq!(trace, [format!("claude {tree}"), format!("codex {tree}")]);
+    assert!(done.log.iter().any(|e| e.kind == "reassigned"
+        && e.message == "Reassigned from Claude Code (CLI) (haiku) to Codex (CLI) (gpt-6.1): Claude Code failed on this task"));
+    // The package the new agent got: Claude's uncommitted work and its failure.
+    let package = f
+        .call("missions.passport", json!({"missionId":m.id,"key":"t1"}))
+        .await
+        .unwrap();
+    // The file Claude wrote is listed as uncommitted (untracked files carry no patch).
+    assert_eq!(
+        package["passport"]["changes"]["stat"], "? one.txt",
+        "{package}"
+    );
+    assert_eq!(
+        package["passport"]["knownFailures"],
+        json!(["claude stand-in failed on t1"])
+    );
+    assert_eq!(
+        fs::read_to_string(Path::new(&m.integration_worktree).join("one.txt")).unwrap(),
+        "revised content t1\n"
+    );
+}
+
+#[tokio::test]
+async fn the_host_wide_ceiling_holds_across_missions() {
+    let f = Fixture::new(Some(json!({"hold":true,"serialTrace":true,
+        "tasks":[step("t1","one.txt",&[]),step("t2","two.txt",&[]),step("t3","three.txt",&[])]})))
+    .await;
+    f.call(
+        "settings.set",
+        json!({"scope":"user","key":vc_orchestrator::MAX_PROCESSES_SETTING,"value":1}),
+    )
+    .await
+    .unwrap();
+    let tasks = json!([step("t1", "one.txt", &[])]);
+    let first = f
+        .create(crew(), quick(json!({})), Some(tasks.clone()))
+        .await
+        .unwrap();
+    f.wait_for_marker("t1.started").await;
+    // The second mission could run three tasks at once; the host allows one turn in all.
+    let three = json!([
+        step("t1", "one.txt", &[]),
+        step("t2", "two.txt", &[]),
+        step("t3", "three.txt", &[])
+    ]);
+    let second = f
+        .create(crew(), quick(json!({"maxParallel":3})), Some(three))
+        .await
+        .unwrap();
+    let waiting = f.wait(&second.id, |d| count(d, "host_limit") > 0).await;
+    assert_eq!(waiting.tasks[0].status, MissionTaskStatus::Ready);
+    assert_eq!(waiting.mission.status, MissionStatus::Running);
+    assert!(waiting.tasks[0].session_id.is_none());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        fs::read_to_string(f.marker("order")).unwrap(),
+        "t1 started\n"
+    );
+    fs::File::create(f.marker("release")).unwrap();
+    for id in [&first.id, &second.id] {
+        let end = f.wait(id, terminal).await;
+        assert_eq!(
+            end.mission.status,
+            MissionStatus::Completed,
+            "{:?}",
+            (&end.tasks, &end.log)
+        );
+    }
+    // Never two at once: every start is followed by its finish.
+    let order = fs::read_to_string(f.marker("order")).unwrap();
+    let lines: Vec<_> = order.lines().collect();
+    assert_eq!(lines.len(), 8, "{order}");
+    for pair in lines.chunks(2) {
+        assert_eq!(
+            pair[0].replace(" started", ""),
+            pair[1].replace(" finished", ""),
+            "{order}"
+        );
+    }
+    // One log entry for the whole wait, not one per slot the mission was handed.
+    assert_eq!(count(&f.get(&second.id).await, "host_limit"), 1);
+}
+
+#[tokio::test]
+async fn out_of_scope_changes_block_the_merge_until_accepted_and_the_queue_lists_them() {
+    let f = Fixture::new(Some(json!({"extraFiles":{"t1":["notes/extra.md"]},
+        "tasks":[step("t1","one.txt",&[])]})))
+    .await;
+    let tasks = json!([direct("t1", "one.txt", json!({"scope":["one.txt"]}))]);
+    let m = f
+        .create(crew(), quick(json!({})), Some(tasks.clone()))
+        .await
+        .unwrap();
+    // Another mission waits for plan approval.
+    let plan = f
+        .create(crew(), json!({"approvePlan":true}), Some(tasks))
+        .await
+        .unwrap();
+    let gate = f
+        .wait(&m.id, |d| {
+            d.tasks[0].status == MissionTaskStatus::AwaitingMergeApproval
+        })
+        .await;
+    assert_eq!(gate.tasks[0].out_of_scope, ["notes/extra.md"]);
+    assert_eq!(count(&gate, "out_of_scope"), 1);
+    let queue: MissionQueue =
+        serde_json::from_value(f.call("missions.queue", json!({})).await.unwrap()).unwrap();
+    let kinds: Vec<_> = queue
+        .items
+        .iter()
+        .map(|item| (item.kind, item.mission_id.as_str()))
+        .collect();
+    assert!(
+        kinds.contains(&(MissionQueueKind::OutOfScope, m.id.as_str())),
+        "{kinds:?}"
+    );
+    assert!(
+        kinds.contains(&(MissionQueueKind::PlanApproval, plan.id.as_str())),
+        "{kinds:?}"
+    );
+    let key = json!({"missionId":m.id,"key":"t1"});
+    let refused = f
+        .call("missions.approveMerge", key.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(refused.details.unwrap()["kind"], "out_of_scope");
+    f.call("missions.acceptScope", key.clone()).await.unwrap();
+    let queue: MissionQueue =
+        serde_json::from_value(f.call("missions.queue", json!({})).await.unwrap()).unwrap();
+    assert!(
+        queue
+            .items
+            .iter()
+            .any(|item| item.kind == MissionQueueKind::MergeApproval
+                && item.task_key.as_deref() == Some("t1"))
+    );
+    f.call("missions.approveMerge", key).await.unwrap();
+    let done = f.wait(&m.id, terminal).await;
+    assert_eq!(done.mission.status, MissionStatus::Completed);
+    // Both decisions are recorded.
+    assert_eq!(count(&done, "scope_accepted"), 1);
+    assert_eq!(count(&done, "merge_approved"), 1);
+    assert!(
+        Path::new(&m.integration_worktree)
+            .join("notes/extra.md")
+            .is_file()
+    );
+}
+
+#[tokio::test]
+async fn a_mission_interrupted_while_planning_plans_again() {
+    let mut f = Fixture::new(Some(
+        json!({"holdPlan":true,"tasks":[step("t1","one.txt",&[])]}),
+    ))
+    .await;
+    let m = f.create(crew(), json!({}), None).await.unwrap();
+    f.wait_for_marker("plan.started").await;
+    drop(f.host);
+    f.host = engine(&f.root, &f.data);
+    f.host
+        .dispatch("workspace.open", json!({"path":f.root}))
+        .await
+        .unwrap();
+    let stopped = f.get(&m.id).await;
+    assert_eq!(stopped.mission.status, MissionStatus::NeedsAttention);
+    assert_eq!(
+        stopped.mission.error.as_deref(),
+        Some("The host restarted while the mission was planning")
+    );
+    fs::File::create(f.marker("release")).unwrap();
+    let id = json!({"missionId":m.id});
+    f.call("missions.replan", id.clone()).await.unwrap();
+    let planned = f
+        .wait(&m.id, |d| {
+            d.mission.status == MissionStatus::AwaitingPlanApproval
+        })
+        .await;
+    assert_eq!(planned.tasks.len(), 1);
+    assert_eq!(count(&planned, "replanning"), 1);
+    // A mission that has tasks is not planned again.
+    assert_eq!(
+        f.call("missions.replan", id).await.unwrap_err().code,
+        ErrorCode::Conflict
+    );
+}
+
+#[tokio::test]
+async fn a_freed_host_slot_goes_to_the_mission_that_waited_first() {
+    let f = Fixture::new(Some(json!({"hold":["a1"],"serialTrace":true,"tasks":[
+        step("a1","a1.txt",&[]),step("a2","a2.txt",&["a1"]),step("b1","b1.txt",&[])]})))
+    .await;
+    f.call(
+        "settings.set",
+        json!({"scope":"user","key":vc_orchestrator::MAX_PROCESSES_SETTING,"value":1}),
+    )
+    .await
+    .unwrap();
+    let a = f
+        .create(
+            crew(),
+            quick(json!({})),
+            Some(json!([
+                step("a1", "a1.txt", &[]),
+                step("a2", "a2.txt", &["a1"])
+            ])),
+        )
+        .await
+        .unwrap();
+    f.wait_for_marker("a1.started").await;
+    let b = f
+        .create(
+            crew(),
+            quick(json!({})),
+            Some(json!([step("b1", "b1.txt", &[])])),
+        )
+        .await
+        .unwrap();
+    f.wait(&b.id, |d| count(d, "host_limit") > 0).await;
+    fs::File::create(f.marker("release")).unwrap();
+    for id in [&a.id, &b.id] {
+        assert_eq!(
+            f.wait(id, terminal).await.mission.status,
+            MissionStatus::Completed
+        );
+    }
+    // The slot a1 freed went to b1, which waited, not to a2, which became ready after it.
+    assert_eq!(
+        fs::read_to_string(f.marker("order")).unwrap(),
+        "a1 started\na1 finished\nb1 started\nb1 finished\na2 started\na2 finished\n"
+    );
+}
+
+#[tokio::test]
+async fn renames_and_type_changes_outside_the_scope_block_the_merge() {
+    let f = Fixture::new(Some(json!({
+        "renames":{"t1":[["outside/config.txt","src/config.txt"]]},
+        "symlinks":{"t1":{"outside/b.txt":"config.txt"}},
+        "tasks":[step("t1","src/one.txt",&[])]})))
+    .await;
+    fs::create_dir(f.root.join("outside")).unwrap();
+    fs::write(f.root.join("outside/config.txt"), "setting\n").unwrap();
+    fs::write(f.root.join("outside/b.txt"), "b\n").unwrap();
+    git(&f.root, &["add", "-A", "--"]);
+    git(&f.root, &["commit", "-m", "Outside files"]);
+    let tasks = json!([direct("t1", "src/one.txt", json!({"scope":["src"]}))]);
+    let m = f
+        .create(crew(), quick(json!({})), Some(tasks))
+        .await
+        .unwrap();
+    let gate = f
+        .wait(&m.id, |d| {
+            d.tasks[0].status == MissionTaskStatus::AwaitingMergeApproval || terminal(d)
+        })
+        .await;
+    assert_eq!(
+        gate.tasks[0].status,
+        MissionTaskStatus::AwaitingMergeApproval,
+        "{:?}",
+        gate.log
+    );
+    // The rename's source and the file that became a symlink are both outside `src`.
+    assert_eq!(
+        gate.tasks[0].out_of_scope,
+        ["outside/b.txt", "outside/config.txt"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reassigned_task_continues_after_its_earlier_conversation_is_deleted() {
+    let f = Fixture::new(Some(json!({"failAs":{"t1":"claude"},
+        "tasks":[step("t1","one.txt",&[])]})))
+    .await;
+    f.install_codex().await;
+    let m = f
+        .create(crew(), quick(json!({"approveMerges":true})), None)
+        .await
+        .unwrap();
+    let failed = f.wait(&m.id, terminal).await;
+    let first = failed.tasks[0].session_id.clone().unwrap();
+    f.call("agents.deleteSession", json!({"sessionId":first}))
+        .await
+        .unwrap();
+    let codex = json!({"adapterId":"codex","permissionMode":"workspace-write","model":"gpt-6.1"});
+    f.call(
+        "missions.reassignTask",
+        json!({"missionId":m.id,"key":"t1","role":codex,"reason":"Claude failed"}),
+    )
+    .await
+    .unwrap();
+    let gate = |d: &MissionDetails| {
+        d.tasks[0].status == MissionTaskStatus::AwaitingMergeApproval || terminal(d)
+    };
+    let waiting = f.wait(&m.id, gate).await;
+    assert_eq!(
+        waiting.tasks[0].status,
+        MissionTaskStatus::AwaitingMergeApproval,
+        "{:?}",
+        waiting.log
+    );
+    let note = format!(
+        "The earlier agent's conversation {first} was deleted; its history is unavailable. Its changes are in the worktree."
+    );
+    let package = f
+        .call("missions.passport", json!({"missionId":m.id,"key":"t1"}))
+        .await
+        .unwrap();
+    assert!(
+        package["passport"]["knownFailures"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(note)),
+        "{package}"
+    );
+    // The next round's package no longer carries the earlier agent's history.
+    f.call(
+        "missions.rejectTask",
+        json!({"missionId":m.id,"key":"t1","feedback":"Keep going"}),
+    )
+    .await
+    .unwrap();
+    f.wait(&m.id, |d| d.tasks[0].round == 1).await;
+    let waiting = f.wait(&m.id, gate).await;
+    assert_eq!(
+        waiting.tasks[0].status,
+        MissionTaskStatus::AwaitingMergeApproval,
+        "{:?}",
+        waiting.log
+    );
+    let package = f
+        .call("missions.passport", json!({"missionId":m.id,"key":"t1"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        package["passport"]["knownFailures"],
+        json!(["User requested changes: Keep going"])
+    );
+    f.call(
+        "missions.approveMerge",
+        json!({"missionId":m.id,"key":"t1"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        f.wait(&m.id, terminal).await.mission.status,
+        MissionStatus::Completed
+    );
+}
+
+#[tokio::test]
+async fn a_process_exit_is_retried_automatically_within_the_bound() {
+    let f = Fixture::new(Some(json!({"failAs":{"t1":"claude"},
+        "tasks":[step("t1","one.txt",&[])]})))
+    .await;
+    let m = f
+        .create(crew(), quick(json!({"maxAutoRetries":1})), None)
+        .await
+        .unwrap();
+    let end = f.wait(&m.id, terminal).await;
+    let task = &end.tasks[0];
+    assert_eq!(task.status, MissionTaskStatus::Failed);
+    assert_eq!(task.auto_retries, 1);
+    assert_eq!(count(&end, "auto_retry"), 1);
+    assert_eq!(f.agents_trace("t1").len(), 2);
+}
+
+#[tokio::test]
+async fn a_reviewer_turn_that_times_out_or_is_cancelled_stops_the_task() {
+    let reviewed = json!({"planner":claude("plan"),"implementers":[claude("acceptEdits")],"reviewer":claude("plan")});
+    let f = Fixture::new(Some(
+        json!({"holdReview":true,"tasks":[step("t1","one.txt",&[])]}),
+    ))
+    .await;
+    let m = f
+        .create(
+            reviewed.clone(),
+            quick(json!({"reviewerTimeoutSecs":1})),
+            None,
+        )
+        .await
+        .unwrap();
+    let end = f.wait(&m.id, terminal).await;
+    assert_eq!(end.tasks[0].status, MissionTaskStatus::Failed);
+    assert_eq!(
+        end.tasks[0].error.as_deref(),
+        Some("Agent turn timed out after 1 s")
+    );
+    for kind in ["review_unavailable", "awaiting_merge_approval", "merged"] {
+        assert_eq!(count(&end, kind), 0, "{kind}");
+    }
+
+    let f = Fixture::new(Some(
+        json!({"holdReview":true,"tasks":[step("t1","one.txt",&[])]}),
+    ))
+    .await;
+    let m = f.create(reviewed, quick(json!({})), None).await.unwrap();
+    let reviewing = f
+        .wait(&m.id, |d| {
+            d.tasks
+                .first()
+                .is_some_and(|t| t.status == MissionTaskStatus::Reviewing)
+        })
+        .await;
+    let session = reviewing.tasks[0].review_session_id.clone().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while f
+            .call("agents.getSession", json!({"sessionId":session}))
+            .await
+            .unwrap()["session"]["status"]
+            != "running"
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    f.call("agents.cancel", json!({"sessionId":session}))
+        .await
+        .unwrap();
+    let end = f.wait(&m.id, terminal).await;
+    assert_eq!(end.tasks[0].status, MissionTaskStatus::Cancelled);
+    for kind in ["review_unavailable", "awaiting_merge_approval", "merged"] {
+        assert_eq!(count(&end, kind), 0, "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn missions_and_arenas_share_the_host_wide_ceiling() {
+    let f = Fixture::new(Some(json!({"hold":["m1"],"serialTrace":true,
+        "tasks":[step("m1","m1.txt",&[]),step("x1","x1.txt",&[])]})))
+    .await;
+    f.call(
+        "settings.set",
+        json!({"scope":"user","key":vc_orchestrator::MAX_PROCESSES_SETTING,"value":1}),
+    )
+    .await
+    .unwrap();
+    let m = f
+        .create(
+            crew(),
+            quick(json!({})),
+            Some(json!([step("m1", "m1.txt", &[])])),
+        )
+        .await
+        .unwrap();
+    f.wait_for_marker("m1.started").await;
+    // The stand-in answers an arena prompt as task x1.
+    let contestant = claude("acceptEdits");
+    let arena: ArenaDetails = serde_json::from_value(
+        f.call(
+            "arena.create",
+            json!({"workspaceId":f.workspace,"prompt":"Task x1: arena run",
+                "contestants":[contestant.clone(),contestant],"validation":null}),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        fs::read_to_string(f.marker("order")).unwrap(),
+        "m1 started\n"
+    );
+    fs::File::create(f.marker("release")).unwrap();
+    assert_eq!(
+        f.wait(&m.id, terminal).await.mission.status,
+        MissionStatus::Completed
+    );
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let details: ArenaDetails = serde_json::from_value(
+                f.call("arena.get", json!({"arenaId":arena.arena.id}))
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            if details.arena.status != "running" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // One process at a time across the mission and the arena.
+    assert_eq!(
+        fs::read_to_string(f.marker("order")).unwrap(),
+        "m1 started\nm1 finished\nx1 started\nx1 finished\nx1 started\nx1 finished\n"
+    );
 }

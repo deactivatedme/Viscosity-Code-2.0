@@ -8,6 +8,7 @@ use vc_git::Repo;
 use vc_protocol::*;
 
 pub struct Services {
+    pub slots: std::sync::Arc<crate::Slots>,
     pub deps: Dependencies,
     pub live: std::sync::Mutex<bool>,
     pub cancelled_turns: std::sync::Mutex<std::collections::HashSet<String>>,
@@ -62,16 +63,16 @@ impl Services {
             .mission_save(&snapshot.mission, &snapshot.tasks, &mut entry, passport)
             .map_err(db)?;
         let id = snapshot.mission.id.clone();
-        (self.emit)(Event::Mission(MissionChanged {
+        (self.emit)(Event::Mission(Box::new(MissionChanged {
             mission: snapshot.mission.clone(),
-        }));
+        })));
         if let Some(key) = key
             && let Some(task) = snapshot.tasks.iter().find(|task| task.key == key)
         {
-            (self.emit)(Event::Task(MissionTaskChanged {
+            (self.emit)(Event::Task(Box::new(MissionTaskChanged {
                 mission_id: id.clone(),
                 task: task.clone(),
-            }));
+            })));
         }
         (self.emit)(Event::Log(MissionLogChanged {
             mission_id: id,

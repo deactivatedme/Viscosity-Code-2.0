@@ -93,6 +93,17 @@ export function MissionBoard({ ui, id }: { ui: MissionUI; id: string }) {
                 action={() => ui.openConversation(mission.plannerSessionId)}
               />
             )}
+            {["needs_attention", "failed"].includes(mission.status) &&
+              tasks.length === 0 &&
+              !mission.finishAction && (
+                <MissionButton
+                  command={id + ".replan"}
+                  label="Plan Again"
+                  action={async () => {
+                    await ui.host.call("missions.replan", { missionId: id });
+                  }}
+                />
+              )}
             {mission.status === "running" && (
               <MissionButton
                 command={id + ".pause"}

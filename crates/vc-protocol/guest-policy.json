@@ -393,6 +393,21 @@
     "missions.retryTask": {
       "access": "denied"
     },
+    "missions.rebuildTask": {
+      "access": "denied"
+    },
+    "missions.reassignTask": {
+      "access": "denied"
+    },
+    "missions.acceptScope": {
+      "access": "denied"
+    },
+    "missions.replan": {
+      "access": "denied"
+    },
+    "missions.queue": {
+      "access": "denied"
+    },
     "missions.passport": {
       "access": "denied"
     },

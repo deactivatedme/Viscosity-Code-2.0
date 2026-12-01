@@ -140,6 +140,10 @@
         "missions.approveMerge",
         "missions.rejectTask",
         "missions.retryTask",
+        "missions.rebuildTask",
+        "missions.reassignTask",
+        "missions.acceptScope",
+        "missions.replan",
         "missions.finish",
         "missions.delete"
       ]
@@ -279,6 +283,7 @@
     "missions.list",
     "missions.get",
     "missions.passport",
+    "missions.queue",
     "accounts.providers",
     "accounts.secretStore",
     "accounts.list",

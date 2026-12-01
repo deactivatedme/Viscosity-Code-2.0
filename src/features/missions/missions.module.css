@@ -8,7 +8,8 @@
   justify-content: space-between;
   padding: var(--vc-space-3);
 }
-.sidebar h2 {
+.sidebar h2,
+.queue h3 {
   font-size: var(--vc-text-xs);
   text-transform: uppercase;
   color: var(--vc-fg-2);
@@ -342,4 +343,39 @@
 }
 .modal {
   padding: var(--vc-space-5);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--vc-space-1) var(--vc-space-3);
+  margin: 0;
+}
+
+.facts div {
+  display: contents;
+}
+
+.facts dt {
+  color: var(--vc-fg-2);
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.facts ul {
+  margin: 0;
+  padding-left: var(--vc-space-4);
+}
+
+.queue {
+  display: grid;
+  gap: var(--vc-space-1);
+  margin-bottom: var(--vc-space-3);
+}
+
+.queue h3 {
+  margin: 0;
+  padding: 0 var(--vc-space-3);
 }

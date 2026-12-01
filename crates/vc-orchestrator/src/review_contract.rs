@@ -25,6 +25,8 @@ pub fn review(text: &str) -> Result<MissionReview, RpcError> {
 pub struct ReviewFailure {
     pub reason: String,
     pub raw_answer: String,
+    /// The turn itself failed (cancelled, timed out, unreachable), not its answer.
+    pub turn_error: Option<RpcError>,
 }
 pub async fn run<F>(
     prompt: String,
@@ -34,8 +36,9 @@ where
     F: Future<Output = Result<String, RpcError>>,
 {
     let raw = turn(prompt).await.map_err(|error| ReviewFailure {
-        reason: error.message,
+        reason: error.message.clone(),
         raw_answer: String::new(),
+        turn_error: Some(error),
     })?;
     match review(&raw) {
         Ok(review) => Ok(review),
@@ -46,12 +49,14 @@ where
             ))
             .await
             .map_err(|error| ReviewFailure {
-                reason: error.message,
+                reason: error.message.clone(),
                 raw_answer: raw,
+                turn_error: Some(error),
             })?;
             review(&retry).map_err(|error| ReviewFailure {
                 reason: error.message,
                 raw_answer: retry,
+                turn_error: None,
             })
         }
     }

@@ -1,4 +1,4 @@
-use super::{Action, Result, contracts, db, lock, now, services::Services, short, worker};
+use super::{Action, Result, Slot, contracts, db, lock, now, services::Services, short, worker};
 use std::{collections::HashMap, future::Future, sync::Arc};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -14,8 +14,11 @@ pub enum Completion {
 }
 pub enum Message {
     Command(Action, oneshot::Sender<Result<()>>),
-    Done(String, Result<Completion>),
+    /// A job ended; its host slot comes back so the same task's next step can reuse it.
+    Done(String, Result<Completion>, Slot),
     Permission(String, bool),
+    /// Ready tasks waited in line for a host slot, and this is it.
+    Wake(Slot),
 }
 
 pub struct Actor {
@@ -26,9 +29,19 @@ pub struct Actor {
     deferred: Vec<(String, Result<Completion>)>,
     next_implementer: usize,
     deleted: bool,
+    /// A slot for the next job started in this message: the one a job of the same task
+    /// just returned, or the one this mission waited in line for.
+    handover: Option<Slot>,
+    /// Ready tasks wait in line for a host slot; it arrives as `Message::Wake`.
+    slot_wait: bool,
+    /// The host limit was logged for the current wait; one entry per wait, not per slot.
+    limit_noted: bool,
+    /// The planner's turn waits on a permission prompt.
+    planner_waiting: bool,
 }
 
 const PLANNER: &str = "";
+const REMOVES: &str = "this removes the worktree with any uncommitted work";
 /// How an implementer works in a task worktree: the orchestrator commits and merges.
 const IMPLEMENT: &str = "Work only in the current task worktree. Make the requested change directly in the current directory. Do not commit or switch branches. Finish with a brief summary of what you changed.";
 
@@ -51,16 +64,25 @@ impl Actor {
             deferred: Vec::new(),
             next_implementer: count,
             deleted: false,
+            handover: None,
+            slot_wait: false,
+            limit_noted: false,
+            planner_waiting: false,
         }
     }
 
     pub async fn run(mut self, mut receiver: mpsc::UnboundedReceiver<Message>) {
         match tokio::task::spawn_blocking(move || {
-            if self.current.mission.status == Status::Planning
-                && let Err(error) = self.start_plan()
-            {
+            let started = if self.current.mission.status == Status::Planning {
+                self.start_plan()
+            } else {
+                // A mission created with its tasks and no plan approval starts at once.
+                self.schedule()
+            };
+            if let Err(error) = started {
                 self.mission_failure(error);
             }
+            self.handover = None;
             self
         })
         .await
@@ -102,7 +124,12 @@ impl Actor {
                 Ok(())
             }
             Message::Permission(key, waiting) => self.permission(&key, waiting),
-            Message::Done(key, result) => {
+            Message::Wake(slot) => {
+                self.slot_wait = false;
+                self.handover = Some(slot);
+                Ok(())
+            }
+            Message::Done(key, result, slot) => {
                 if self.active.remove(&key).is_none() {
                     return;
                 }
@@ -110,7 +137,12 @@ impl Actor {
                     self.deferred.push((key, result));
                     return;
                 }
-                self.completed(&key, result)
+                self.handover = Some(slot);
+                let result = self.completed(&key, result);
+                // Not used by this task's next step: the slot goes to whoever waits in line
+                // first (another mission or arena), not to this mission's other tasks.
+                self.handover = None;
+                result
             }
         };
         if let Err(error) = result {
@@ -119,6 +151,7 @@ impl Actor {
         if let Err(error) = self.schedule() {
             self.mission_failure(error);
         }
+        self.handover = None;
     }
 
     fn save(&mut self, key: Option<&str>, kind: &str, text: &str) -> Result<()> {
@@ -181,22 +214,60 @@ impl Actor {
         self.change(index, Task::Failed, "failed", error)
     }
 
+    /// Runs a job under a host slot: the one handed over, or the next free one.
     fn spawn(
         &mut self,
         key: String,
         run: impl Future<Output = Result<Completion>> + Send + 'static,
     ) {
+        if key == PLANNER {
+            // A new planner turn has no permission request yet, whatever the last one had.
+            self.planner_waiting = false;
+        }
         let weak = self.sender.clone();
         let name = key.clone();
+        let held = self.handover.take();
+        let slots = self.services.slots.clone();
         self.active.insert(
             name,
             tokio::spawn(async move {
+                let slot = match held {
+                    Some(slot) => slot,
+                    None => slots.acquire().await,
+                };
                 let result = run.await;
                 if let Some(tx) = weak.upgrade() {
-                    let _ = tx.send(Message::Done(key, result));
+                    let _ = tx.send(Message::Done(key, result, slot));
                 }
             }),
         );
+    }
+
+    /// Ready tasks wait while the host runs its maximum: this mission takes one place in
+    /// the host's line, and the slot it gets wakes this actor.
+    fn wait_for_slot(&mut self) -> Result<()> {
+        if self.slot_wait {
+            return Ok(());
+        }
+        self.slot_wait = true;
+        let slots = self.services.slots.clone();
+        let weak = self.sender.clone();
+        tokio::spawn(async move {
+            let slot = slots.acquire().await;
+            // A mission that is gone drops the slot here, which passes it on.
+            if let Some(tx) = weak.upgrade() {
+                let _ = tx.send(Message::Wake(slot));
+            }
+        });
+        if std::mem::replace(&mut self.limit_noted, true) {
+            return Ok(());
+        }
+        let limit = self.services.slots.limit();
+        self.save(
+            None,
+            "host_limit",
+            &format!("Ready tasks wait: this host already runs its limit of {limit} agent turns and checks across missions and arenas."),
+        )
     }
 
     fn start_plan(&mut self) -> Result<()> {
@@ -223,6 +294,7 @@ impl Actor {
         )?;
         self.current.mission.planner_session_id = Some(session.id.clone());
         self.save(None, "planning", "Planner session started.")?;
+        let timeout = self.current.mission.options.turn_timeout(0);
         self.spawn(
             PLANNER.into(),
             worker::plan(
@@ -230,6 +302,7 @@ impl Actor {
                 self.sender.clone(),
                 session.id,
                 prompt,
+                timeout,
             ),
         );
         Ok(())
@@ -244,6 +317,26 @@ impl Actor {
     }
 
     fn permission(&mut self, key: &str, waiting: bool) -> Result<()> {
+        if key == PLANNER {
+            // The queue reads the planner session's state; the log entry announces it.
+            if self.active.contains_key(PLANNER) && self.planner_waiting != waiting {
+                self.planner_waiting = waiting;
+                self.save(
+                    None,
+                    if waiting {
+                        "permission"
+                    } else {
+                        "permission_resolved"
+                    },
+                    if waiting {
+                        "The planner is waiting for permission in its conversation."
+                    } else {
+                        "The planner's permission request was resolved."
+                    },
+                )?;
+            }
+            return Ok(());
+        }
         let i = self.index(key)?;
         if self.active.contains_key(key) && self.current.tasks[i].waiting_for_permission != waiting
         {
@@ -298,7 +391,7 @@ impl Actor {
             let i = self.index(key)?;
             let result = match result {
                 Ok(result) => result,
-                Err(error) => return self.task_failure(i, &error.message),
+                Err(error) => return self.job_failed(i, error),
             };
             self.current.tasks[i].waiting_for_permission = false;
             match result {
@@ -359,7 +452,13 @@ impl Actor {
                                 "Address the review findings in the passport.",
                             );
                         }
-                        if requested && !self.current.mission.options.approve_merges {
+                        if requested
+                            && (!self.current.mission.options.approve_merges
+                                || matches!(
+                                    self.current.tasks[i].spec.completion,
+                                    Some(MissionCompletion::ReviewApproval)
+                                ))
+                        {
                             return self
                                 .task_failure(i, "review requested changes after the final round");
                         }
@@ -375,6 +474,51 @@ impl Actor {
                 Completion::Plan(..) => Err(RpcError::internal("Unexpected task result")),
             }
         }
+    }
+
+    /// A job ended with an error. A cancelled turn stops the task as cancelled with nothing
+    /// committed. A transient implementer failure is retried in place while the mission's
+    /// retry policy allows; a failed validation or a rejected review never comes here.
+    fn job_failed(&mut self, index: usize, error: RpcError) -> Result<()> {
+        if error.code == ErrorCode::Cancelled {
+            self.current.tasks[index].error = Some(error.message);
+            let text = if self.current.tasks[index].status == Task::Reviewing {
+                "The reviewer turn was cancelled. Nothing was merged; the worktree was kept."
+            } else {
+                "The agent turn was cancelled. Nothing was committed; the worktree was kept."
+            };
+            return self.change(index, Task::Cancelled, "cancelled", text);
+        }
+        let kind = error
+            .details
+            .as_ref()
+            .and_then(|details| details["kind"].as_str())
+            .unwrap_or_default();
+        let task = &mut self.current.tasks[index];
+        let allowed = self.current.mission.options.auto_retries();
+        if task.status == Task::Implementing
+            && matches!(kind, "process_exit" | "timeout" | "unreachable")
+            && task.auto_retries < allowed
+        {
+            task.auto_retries += 1;
+            let text = format!(
+                "Automatic retry {} of {allowed} in the same worktree after: {}",
+                task.auto_retries, error.message
+            );
+            task.error = Some(error.message);
+            return self.change(index, Task::Ready, "auto_retry", &text);
+        }
+        self.task_failure(index, &error.message)
+    }
+
+    /// The role that works on a task: its own assignee, or the crew's implementer.
+    fn role(&self, index: usize) -> &Role {
+        let task = &self.current.tasks[index];
+        let crew = &self.current.mission.crew;
+        task.spec.assignee.as_ref().unwrap_or_else(|| {
+            &crew.implementers
+                [task.implementer_index.unwrap_or_default() as usize % crew.implementers.len()]
+        })
     }
 
     fn round_available(&self, index: usize) -> bool {
@@ -395,7 +539,10 @@ impl Actor {
         if self.current.mission.status != Status::Running {
             return Ok(());
         }
-        for index in 0..self.current.tasks.len() {
+        // Ready tasks start by priority (higher first), then in plan order.
+        let mut order: Vec<usize> = (0..self.current.tasks.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(self.current.tasks[i].spec.priority));
+        for index in order {
             if self.active.len() >= self.current.mission.options.max_parallel as usize {
                 break;
             }
@@ -415,13 +562,25 @@ impl Actor {
                     "All task dependencies have merged.",
                 )?;
             }
-            if matches!(
+            if !matches!(
                 self.current.tasks[index].status,
                 Task::Ready | Task::ChangesRequested
-            ) && let Err(error) = self.implement(index)
-            {
+            ) {
+                continue;
+            }
+            if self.handover.is_none() {
+                self.handover = self.services.slots.try_acquire();
+            }
+            if self.handover.is_none() {
+                self.wait_for_slot()?;
+                break;
+            }
+            if let Err(error) = self.implement(index) {
                 self.task_failure(index, &error.message)?;
             }
+        }
+        if !self.slot_wait {
+            self.limit_noted = false;
         }
         if self.current.tasks.iter().all(|t| t.status == Task::Merged)
             && !self.current.tasks.is_empty()
@@ -432,6 +591,7 @@ impl Actor {
                 "All tasks merged into the integration branch.",
             )?;
         } else if self.active.is_empty()
+            && !self.slot_wait
             && !self
                 .current
                 .tasks
@@ -443,7 +603,14 @@ impl Actor {
         Ok(())
     }
 
-    fn build_passport(&mut self, index: usize, review: bool) -> Result<MissionPassport> {
+    /// `earlier` adds what the previous agent's session shows: only for the first turn of a
+    /// reassigned task's new session, which keeps it in its own history after that.
+    fn build_passport(
+        &mut self,
+        index: usize,
+        review: bool,
+        earlier: bool,
+    ) -> Result<MissionPassport> {
         let m = &self.current.mission;
         let task = &self.current.tasks[index];
         let cwd = task
@@ -476,7 +643,28 @@ impl Actor {
             }
         }
         let mut changes = None;
-        if let Some(commit) = &task.commit_sha {
+        let dirty = !review
+            && !self
+                .services
+                .repo(cwd, |repo| repo.status())?
+                .files
+                .is_empty();
+        if dirty {
+            // Work an earlier turn left uncommitted (a failed, cancelled or reassigned task).
+            let diff = self
+                .services
+                .repo(cwd, |repo| repo.diff_worktree(200 * 1024))?;
+            changes = Some(HandoffChanges {
+                stat: diff
+                    .files
+                    .iter()
+                    .map(|file| format!("{} {}", file.status, file.path))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                truncated: diff.truncated,
+                patch: diff.patch,
+            });
+        } else if let Some(commit) = &task.commit_sha {
             let base = if review {
                 self.services
                     .repo(&m.integration_worktree, |repo| repo.resolve_ref("HEAD"))?
@@ -507,20 +695,66 @@ impl Actor {
                 )
             })
         }));
-        let validation = m.options.validation.as_ref();
+        let spec = &task.spec;
+        let mut requirements = format!("Task {}: {}\n{}", task.key, task.title, task.description);
+        for (heading, lines) in [
+            ("Scope (the only paths this task may change)", &spec.scope),
+            ("Required interfaces", &spec.interfaces),
+            ("Relevant documentation", &spec.docs),
+        ] {
+            if !lines.is_empty() {
+                requirements.push_str(&format!("\n\n{heading}:\n- {}", lines.join("\n- ")));
+            }
+        }
+        // The user's criteria, then the check the orchestrator applies.
+        let mut acceptance_criteria = spec.acceptance.clone();
+        acceptance_criteria.extend(match &spec.completion {
+            Some(MissionCompletion::ReviewApproval) => {
+                Some("The review approves the change.".to_owned())
+            }
+            Some(MissionCompletion::Validation(v)) => {
+                Some(format!("`{}` exits with code 0", v.argv.join(" ")))
+            }
+            None => m
+                .options
+                .validation
+                .as_ref()
+                .map(|v| format!("`{}` exits with code 0", v.argv.join(" "))),
+        });
+        let mut tests: Vec<HandoffCommand> = Vec::new();
+        let mut completed_steps = completed_work;
+        let mut remaining_work = Vec::new();
+        // After a reassignment: what the previous agent's own session shows.
+        if earlier && let Some(previous) = task.previous_sessions.last() {
+            match self
+                .services
+                .deps
+                .agents
+                .handoff_preview(previous, HandoffPackage::default())
+            {
+                Ok(seen) => {
+                    completed_steps.extend(seen.completed_steps);
+                    remaining_work = seen.remaining_work;
+                    tests = seen.tests;
+                    for failure in seen.known_failures {
+                        if !known_failures.contains(&failure) {
+                            known_failures.push(failure);
+                        }
+                    }
+                }
+                // The user deleted the earlier conversation: the worktree still holds its work.
+                Err(error) if error.code == ErrorCode::NotFound => known_failures.push(format!(
+                    "The earlier agent's conversation {previous} was deleted; its history is unavailable. Its changes are in the worktree."
+                )),
+                Err(error) => return Err(error),
+            }
+        }
         let passport = HandoffPackage {
             version: HANDOFF_VERSION,
             objective: Some(m.goal.clone()),
-            requirements: Some(format!(
-                "Task {}: {}\n{}",
-                task.key, task.title, task.description
-            )),
-            // The mission's validation command is the check the orchestrator applies.
-            acceptance_criteria: validation
-                .map(|v| format!("`{}` exits with code 0", v.argv.join(" ")))
-                .into_iter()
-                .collect(),
-            relevant_files: task.files.clone(),
+            requirements: Some(requirements),
+            acceptance_criteria,
+            relevant_files: task.files.iter().chain(&spec.docs).cloned().collect(),
             repository: Some(HandoffRepository {
                 cwd: cwd.to_owned(),
                 branch: task.branch.clone(),
@@ -529,23 +763,25 @@ impl Actor {
                 base_ref: Some(m.base_ref.clone()),
             }),
             changes,
-            completed_steps: completed_work,
-            tests: task
-                .validation
-                .iter()
-                .map(|result| HandoffCommand {
-                    command: result.command.join(" "),
-                    exit_code: result.exit_code.map(i64::from),
-                    status: if result.timed_out {
-                        "timed out"
-                    } else if result.exit_code == Some(0) {
-                        "ok"
-                    } else {
-                        "error"
+            completed_steps,
+            remaining_work,
+            tests: tests
+                .into_iter()
+                .chain(task.validation.iter().map(|result| {
+                    HandoffCommand {
+                        command: result.command.join(" "),
+                        exit_code: result.exit_code.map(i64::from),
+                        status: if result.timed_out {
+                            "timed out"
+                        } else if result.exit_code == Some(0) {
+                            "ok"
+                        } else {
+                            "error"
+                        }
+                        .into(),
+                        output_tail: result.output_tail.clone(),
                     }
-                    .into(),
-                    output_tail: result.output_tail.clone(),
-                })
+                }))
                 .collect(),
             known_failures,
             ..HandoffPackage::default()
@@ -592,22 +828,35 @@ impl Actor {
         }
         let m = &self.current.mission;
         let task = &mut self.current.tasks[index];
-        let implementer = *task.implementer_index.get_or_insert_with(|| {
-            let next = self.next_implementer % m.crew.implementers.len();
-            self.next_implementer += 1;
-            next as u32
-        }) as usize;
-        let role = &m.crew.implementers[implementer];
+        if task.spec.assignee.is_none() {
+            task.implementer_index.get_or_insert_with(|| {
+                let next = self.next_implementer % m.crew.implementers.len();
+                self.next_implementer += 1;
+                next as u32
+            });
+        }
+        let role = self.role(index).clone();
+        let m = &self.current.mission;
+        let task = &mut self.current.tasks[index];
         let cwd = task
             .worktree_path
             .as_deref()
             .ok_or_else(|| RpcError::internal("Task worktree is missing"))?;
-        if task.session_id.is_none() {
+        // The user may have deleted the task's conversation: continue in a new one.
+        let deleted = match &task.session_id {
+            Some(id) => matches!(
+                self.services.deps.agents.session(id),
+                Err(error) if error.code == ErrorCode::NotFound
+            ),
+            None => false,
+        };
+        let fresh = task.session_id.is_none() || deleted;
+        if fresh {
             task.session_id = Some(
                 self.services
                     .session(
                         m,
-                        role,
+                        &role,
                         cwd,
                         format!("{} · {key} · Implementation", m.title),
                     )?
@@ -619,6 +868,13 @@ impl Actor {
             .clone()
             .ok_or_else(|| RpcError::internal("Task session is missing"))?;
         task.started_at.get_or_insert_with(now);
+        if deleted {
+            self.save(
+                Some(&key),
+                "session",
+                "The task's conversation was deleted; the turn continues in a new one.",
+            )?;
+        }
         self.change(
             index,
             Task::Implementing,
@@ -627,12 +883,13 @@ impl Actor {
         )?;
         let prompt = format!(
             "{}\n## Orchestrator instructions\n{IMPLEMENT}\n",
-            self.build_passport(index, false)?.markdown
+            self.build_passport(index, false, fresh)?.markdown
         );
         let services = self.services.clone();
         let tx = self.sender.clone();
+        let timeout = self.current.mission.options.turn_timeout(1);
         self.spawn(key.clone(), async move {
-            worker::turn(services, tx, session, Some(key), prompt)
+            worker::turn(services, tx, session, Some(key), prompt, timeout)
                 .await
                 .map(Completion::Implement)
         });
@@ -646,9 +903,12 @@ impl Actor {
             .worktree_path
             .as_deref()
             .ok_or_else(|| RpcError::internal("Task worktree is missing"))?;
-        let adapter =
-            &m.crew.implementers[task.implementer_index.unwrap_or_default() as usize].adapter_id;
-        let name = self.services.deps.agents.descriptor(adapter)?.name;
+        let name = self
+            .services
+            .deps
+            .agents
+            .descriptor(&self.role(index).adapter_id)?
+            .name;
         let message = format!(
             "{}\n\nMission: {} Task: {} Agent: {}",
             task.title, m.id, task.key, name
@@ -657,16 +917,49 @@ impl Actor {
             .services
             .repo(cwd, |repo| repo.commit_all(&message))?
             .sha;
-        let Some(commit) = commit else {
+        let fresh = commit.is_some();
+        // A task continued after an interruption may have nothing left to change.
+        let Some(commit) = commit.or_else(|| task.commit_sha.clone()) else {
             return self.task_failure(index, "The agent made no changes");
         };
+        let base = task.base_sha.clone().unwrap_or_default();
+        // Every side of every change: a rename into the scope still deletes its source.
+        let changed = self
+            .services
+            .repo(cwd, |repo| repo.changed_paths(&base, &commit))?;
         let task = &mut self.current.tasks[index];
         task.commit_sha = Some(commit.clone());
         task.summary = Some(summary);
         task.error = None;
         let key = task.key.clone();
-        self.save(Some(&key), "commit", &format!("Committed {commit}."))?;
-        if let Some(options) = self.current.mission.options.validation.clone() {
+        self.save(
+            Some(&key),
+            "commit",
+            &if fresh {
+                format!("Committed {commit}.")
+            } else {
+                format!("No new changes; continuing with {commit}.")
+            },
+        )?;
+        let outside = contracts::out_of_scope(&self.current.tasks[index].spec.scope, &changed);
+        let task = &mut self.current.tasks[index];
+        if outside != task.out_of_scope {
+            task.out_of_scope_accepted = false;
+            task.out_of_scope = outside;
+            if !task.out_of_scope.is_empty() {
+                let text = format!(
+                    "Changed outside the task scope: {}. The merge waits until you accept these changes.",
+                    task.out_of_scope.join(", ")
+                );
+                self.save(Some(&key), "out_of_scope", &text)?;
+            }
+        }
+        let validation = match &self.current.tasks[index].spec.completion {
+            Some(MissionCompletion::Validation(v)) => Some(v.clone()),
+            Some(MissionCompletion::ReviewApproval) => None,
+            None => self.current.mission.options.validation.clone(),
+        };
+        if let Some(options) = validation {
             let cwd = self.current.tasks[index]
                 .worktree_path
                 .clone()
@@ -687,7 +980,12 @@ impl Actor {
     fn after_validation(&mut self, index: usize) -> Result<()> {
         let m = &self.current.mission;
         let Some(role) = &m.crew.reviewer else {
-            return self.merge_gate(index, false);
+            // "Review approval" without a reviewer: the user's merge approval is the review.
+            let review = matches!(
+                self.current.tasks[index].spec.completion,
+                Some(MissionCompletion::ReviewApproval)
+            );
+            return self.merge_gate(index, review);
         };
         let task = &self.current.tasks[index];
         let cwd = task
@@ -708,9 +1006,10 @@ impl Actor {
         )?;
         let prompt = format!(
             "{}\n## Orchestrator instructions\n{}\n",
-            self.build_passport(index, true)?.markdown,
+            self.build_passport(index, true, false)?.markdown,
             crate::review_contract::REVIEW
         );
+        let timeout = self.current.mission.options.turn_timeout(2);
         self.spawn(
             key.clone(),
             worker::review(
@@ -719,6 +1018,7 @@ impl Actor {
                 session,
                 key,
                 prompt,
+                timeout,
             ),
         );
         Ok(())
@@ -743,12 +1043,18 @@ impl Actor {
                 "Task conflicts with the current integration head.",
             );
         }
-        if force_gate || m.options.approve_merges {
+        let task = &self.current.tasks[index];
+        let unaccepted = !task.out_of_scope.is_empty() && !task.out_of_scope_accepted;
+        if force_gate || unaccepted || m.options.approve_merges {
             self.change(
                 index,
                 Task::AwaitingMergeApproval,
                 "awaiting_merge_approval",
-                "Merge is waiting for approval.",
+                if unaccepted {
+                    "Merge is waiting: accept the changes outside the task scope, then approve."
+                } else {
+                    "Merge is waiting for approval."
+                },
             )
         } else {
             self.merge(index)
@@ -800,8 +1106,23 @@ impl Actor {
                 self.replace_plan(steps);
                 self.save(None, "plan_updated", "Edited plan saved.")
             }
+            // audit-security: record the plan approval in audit_log (actor `user`).
             Action::ApprovePlan if status == Status::AwaitingPlanApproval => {
                 self.mission_status(Status::Running, "plan_approved", "Plan approved.")
+            }
+            Action::Replan
+                if matches!(status, Status::NeedsAttention | Status::Failed)
+                    && self.current.tasks.is_empty()
+                    && !finished =>
+            {
+                self.current.mission.error = None;
+                self.current.mission.plan_raw = None;
+                self.mission_status(Status::Planning, "replanning", "Planning again.")?;
+                if let Err(error) = self.start_plan() {
+                    self.mission_failure(error.clone());
+                    return Err(error);
+                }
+                Ok(())
             }
             Action::Pause if status == Status::Running => {
                 self.mission_status(Status::Paused, "paused", "New steps are paused.")
@@ -844,8 +1165,18 @@ impl Actor {
                 if matches!(status, Status::Running | Status::NeedsAttention) && !finished =>
             {
                 let i = self.index(&key)?;
-                if self.current.tasks[i].status != Task::AwaitingMergeApproval {
+                let task = &self.current.tasks[i];
+                if task.status != Task::AwaitingMergeApproval {
                     return Err(RpcError::conflict("Task is not waiting for merge approval"));
+                }
+                if !task.out_of_scope.is_empty() && !task.out_of_scope_accepted {
+                    return Err(RpcError::conflict(format!(
+                        "Accept or reject the changes outside the task scope first: {}",
+                        task.out_of_scope.join(", ")
+                    ))
+                    .with_details(
+                        serde_json::json!({"kind": "out_of_scope", "paths": task.out_of_scope}),
+                    ));
                 }
                 if status == Status::NeedsAttention {
                     self.mission_status(
@@ -854,7 +1185,30 @@ impl Actor {
                         "Merge approval resumed the mission.",
                     )?;
                 }
+                // audit-security: record the merge approval in audit_log (actor `user`).
+                self.save(Some(&key), "merge_approved", "Merge approved by the user.")?;
                 self.merge(i)
+            }
+            Action::AcceptScope(key)
+                if matches!(
+                    status,
+                    Status::Running | Status::NeedsAttention | Status::Paused
+                ) && !finished =>
+            {
+                let i = self.index(&key)?;
+                let task = &mut self.current.tasks[i];
+                if task.out_of_scope.is_empty() || task.out_of_scope_accepted {
+                    return Err(RpcError::conflict(
+                        "The task has no changes outside its scope waiting for a decision",
+                    ));
+                }
+                task.out_of_scope_accepted = true;
+                let text = format!(
+                    "The user accepted changes outside the task scope: {}",
+                    task.out_of_scope.join(", ")
+                );
+                // audit-security: record the scope decision in audit_log (actor `user`).
+                self.save(Some(&key), "scope_accepted", &text)
             }
             Action::Reject(key, feedback)
                 if matches!(status, Status::Running | Status::NeedsAttention) && !finished =>
@@ -880,18 +1234,68 @@ impl Actor {
             Action::Retry(key)
                 if matches!(status, Status::NeedsAttention | Status::Running) && !finished =>
             {
+                let i = self.stopped(&key)?;
+                self.resume_task(
+                    i,
+                    "retried",
+                    "Retrying in place: the worktree, branch, commits and session were kept.",
+                )
+            }
+            Action::Reassign(key, role, reason)
+                if matches!(status, Status::NeedsAttention | Status::Running) && !finished =>
+            {
+                let i = self.stopped(&key)?;
+                if reason.trim().is_empty() {
+                    return Err(RpcError::invalid_params(
+                        "Enter a reason for the reassignment",
+                    ));
+                }
+                let name = |role: &Role| -> Result<String> {
+                    let adapter = self.services.deps.agents.descriptor(&role.adapter_id)?.name;
+                    Ok(match &role.model {
+                        Some(model) => format!("{adapter} ({model})"),
+                        None => adapter,
+                    })
+                };
+                let from = name(self.role(i))?;
+                let to = name(&role)?;
+                let task = &mut self.current.tasks[i];
+                // The new agent gets its own session in the same worktree and branch; the
+                // previous one stays readable and feeds the handoff package.
+                if let Some(previous) = task.session_id.take() {
+                    task.previous_sessions.push(previous);
+                }
+                task.spec.assignee = Some(role);
+                task.auto_retries = 0;
+                self.resume_task(
+                    i,
+                    "reassigned",
+                    &format!("Reassigned from {from} to {to}: {}", reason.trim()),
+                )
+            }
+            Action::Rebuild(key, confirm)
+                if matches!(status, Status::NeedsAttention | Status::Running) && !finished =>
+            {
+                if !confirm {
+                    return Err(RpcError::invalid_params(
+                        "Confirm rebuilding the task: its worktree, branch, commits and uncommitted work are removed",
+                    ));
+                }
                 let i = self.index(&key)?;
                 let task = &self.current.tasks[i];
                 if !matches!(
                     task.status,
-                    Task::Failed | Task::Conflict | Task::Interrupted
+                    Task::Failed | Task::Conflict | Task::Interrupted | Task::Cancelled
                 ) {
                     return Err(RpcError::conflict(
-                        "Only a failed, conflicting, or interrupted task can be retried",
+                        "Only a failed, conflicting, interrupted or cancelled task can be rebuilt",
                     ));
                 }
                 if let (Some(path), Some(branch)) = (&task.worktree_path, &task.branch) {
-                    self.refuse_handed_off(path)?;
+                    self.refuse_handed_off(
+                        path,
+                        "this removes the worktree with any uncommitted work",
+                    )?;
                     self.services
                         .remove(&self.current.mission, path, branch, true, true)?;
                 }
@@ -900,8 +1304,8 @@ impl Actor {
                 self.current.mission.status = Status::Running;
                 self.save(
                     Some(&key),
-                    "retried",
-                    "Task reset to rebuild from the latest integration head.",
+                    "rebuilt",
+                    "Task removed and rebuilt from the latest integration head.",
                 )
             }
             Action::Finish(action, confirm) if !finished => self.finish(action, confirm),
@@ -985,9 +1389,44 @@ impl Actor {
         )
     }
 
+    /// A task that can continue: failed, interrupted or cancelled (a conflict is rebuilt).
+    /// No session handed off out of the mission may still work in its worktree: two agents
+    /// would edit the same files. Its changes stay in the worktree and the mission continues
+    /// them once that session is deleted.
+    fn stopped(&self, key: &str) -> Result<usize> {
+        let i = self.index(key)?;
+        let task = &self.current.tasks[i];
+        if !matches!(
+            task.status,
+            Task::Failed | Task::Interrupted | Task::Cancelled
+        ) {
+            return Err(RpcError::conflict(
+                "Only a failed, interrupted or cancelled task can continue; rebuild a conflicting task",
+            ));
+        }
+        if let Some(path) = &task.worktree_path {
+            self.refuse_handed_off(
+                path,
+                "the mission's agent would work in the same files; its changes stay in the worktree",
+            )?;
+        }
+        Ok(i)
+    }
+
+    /// Puts a stopped task back in the queue where it is: worktree, branch and commits stay.
+    fn resume_task(&mut self, index: usize, kind: &str, text: &str) -> Result<()> {
+        let task = &mut self.current.tasks[index];
+        task.finished_at = None;
+        self.current.mission.error = None;
+        if self.current.mission.status != Status::Running {
+            self.mission_status(Status::Running, "resumed", "Mission resumed.")?;
+        }
+        self.change(index, Task::Ready, kind, text)
+    }
+
     /// A session handed off out of the mission works in `path` for the user, and no
-    /// driver knows of it: a forced removal would delete its work.
-    fn refuse_handed_off(&self, path: &str) -> Result<()> {
+    /// driver knows of it: refused while it does (`why` says what the action would do).
+    fn refuse_handed_off(&self, path: &str, why: &str) -> Result<()> {
         if !std::path::Path::new(path).exists() {
             return Ok(());
         }
@@ -998,7 +1437,7 @@ impl Actor {
             return Ok(());
         }
         Err(RpcError::conflict(format!(
-            "{} works in {path} after a handoff. Delete that session, or keep its changes elsewhere, first: this removes the worktree with any uncommitted work.",
+            "{} works in {path} after a handoff. Delete that session first: {why}.",
             sessions.join(", ")
         ))
         .with_details(serde_json::json!({"kind": "handed_off_worktree", "sessions": sessions})))
@@ -1013,10 +1452,10 @@ impl Actor {
                 .iter()
                 .filter_map(|t| t.worktree_path.as_deref())
             {
-                self.refuse_handed_off(path)?;
+                self.refuse_handed_off(path, REMOVES)?;
             }
             // A handed-off planner works in the integration worktree.
-            self.refuse_handed_off(&mission.integration_worktree)?;
+            self.refuse_handed_off(&mission.integration_worktree, REMOVES)?;
         }
         for task in &self.current.tasks {
             if (discard || task.status == Task::Merged)

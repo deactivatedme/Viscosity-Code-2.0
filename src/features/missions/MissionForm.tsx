@@ -21,6 +21,9 @@ import { RoleEditor, missionRole } from "./RoleEditor";
 import { useMissionOptions } from "./MissionOptionsEditor";
 import { SaveWorkflowDialog } from "../workflows/SaveWorkflowDialog";
 import { createMission } from "./createMission";
+import type { MissionPlanStep } from "../../protocol/generated/MissionPlanStep";
+import { PlanEditor } from "./PlanEditor";
+import { cleanStep, emptySpec } from "./model";
 import styles from "./missions.module.css";
 
 export function MissionForm({ ui }: { ui: MissionUI }) {
@@ -36,6 +39,8 @@ export function MissionForm({ ui }: { ui: MissionUI }) {
   const [crewId, setCrewId] = useState("");
   const [requireAgentChoice, setRequireAgentChoice] = useState(false);
   const [draft, setDraft] = useState<Crew>();
+  // Tasks written by the user (no planner runs); undefined while a planner plans.
+  const [tasks, setTasks] = useState<MissionPlanStep[]>();
   const missionOptions = useMissionOptions();
   const [shareWorkflow, setShareWorkflow] = useState(false);
   const [preflight, setPreflight] = useState<string[]>([]);
@@ -118,7 +123,12 @@ export function MissionForm({ ui }: { ui: MissionUI }) {
     !branch ||
     missionOptions.invalid ||
     preflight.length > 0 ||
-    !crew.planner.adapterId ||
+    (!tasks && !crew.planner.adapterId) ||
+    (!!tasks &&
+      (!tasks.length ||
+        tasks.some(
+          (task) => !task.key || !task.title.trim() || !task.description.trim(),
+        ))) ||
     crew.implementers.some((role) => !role.adapterId) ||
     (!!crew.reviewer && !crew.reviewer.adapterId);
   async function start() {
@@ -131,6 +141,7 @@ export function MissionForm({ ui }: { ui: MissionUI }) {
         baseRef: branch,
         crew,
         options: missionOptions.options,
+        tasks: tasks?.map(cleanStep),
       };
       const mission = await createMission(ui.host, params);
       if (!mission) return;
@@ -272,12 +283,49 @@ export function MissionForm({ ui }: { ui: MissionUI }) {
                 disabled={!crewId}
               />
             </div>
-            <RoleEditor
-              label="Planner"
-              value={crew.planner}
-              adapters={adapters}
-              change={(planner) => update({ ...crew, planner })}
-            />
+            <div className={styles.option}>
+              <span>Write tasks myself</span>
+              <Switch
+                label="Write tasks myself"
+                checked={!!tasks}
+                onChange={(on) =>
+                  setTasks(
+                    on
+                      ? [
+                          {
+                            key: "t1",
+                            title: "",
+                            description: "",
+                            dependsOn: [],
+                            files: [],
+                            spec: emptySpec(),
+                          },
+                        ]
+                      : undefined,
+                  )
+                }
+              />
+            </div>
+            {tasks ? (
+              <section aria-label="Mission tasks">
+                <p className={styles.muted}>
+                  No planner runs: these tasks are the plan.
+                </p>
+                <PlanEditor
+                  id="missions.form"
+                  draft={tasks}
+                  setDraft={(change) => setTasks((old) => change(old ?? []))}
+                  adapters={adapters}
+                />
+              </section>
+            ) : (
+              <RoleEditor
+                label="Planner"
+                value={crew.planner}
+                adapters={adapters}
+                change={(planner) => update({ ...crew, planner })}
+              />
+            )}
             {crew.implementers.map((entry, index) => (
               <div key={index}>
                 <RoleEditor

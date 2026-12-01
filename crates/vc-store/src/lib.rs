@@ -113,6 +113,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "0018_handoffs.sql",
         include_str!("../migrations/0018_handoffs.sql"),
     ),
+    (
+        19,
+        "0019_mission_task_spec.sql",
+        include_str!("../migrations/0019_mission_task_spec.sql"),
+    ),
 ];
 
 #[derive(Debug, thiserror::Error)]

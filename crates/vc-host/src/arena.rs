@@ -203,8 +203,14 @@ impl Host {
         root: String,
         mut contestant: ArenaContestant,
     ) {
-        let start = Instant::now();
         let mut events = self.events.subscribe();
+        // Contestants count against the host-wide ceiling shared with missions.
+        let slots = self.missions.slots();
+        let _slot = tokio::select! {
+            slot = slots.acquire() => slot,
+            _ = wait_cancelled(&mut events, &arena.id) => return,
+        };
+        let start = Instant::now();
         let result = tokio::select! {
             result=self.contestant_result(&arena,&root,&mut contestant)=>result,
             _=wait_cancelled(&mut events,&arena.id)=>return,

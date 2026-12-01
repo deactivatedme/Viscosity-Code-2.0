@@ -139,6 +139,27 @@ impl Repo<'_> {
         self.diff(&[base.as_str(), head.as_str()], PATCH_LIMIT)
     }
 
+    /// Every path a change between two refs touches, whatever the kind of change: both
+    /// sides of a rename, type changes (a file replaced by a symlink) and mode changes.
+    pub fn changed_paths(&self, base: &str, head: &str) -> Result<Vec<String>> {
+        let base = self.resolve_ref(base)?;
+        let head = self.resolve_ref(head)?;
+        let output = self.output([
+            "diff",
+            "--no-ext-diff",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            base.as_str(),
+            head.as_str(),
+            "--",
+        ])?;
+        Ok(utf8(&output)?
+            .split_terminator('\0')
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// The working tree (staged and unstaged) against HEAD, with untracked files listed
     /// under status `?` and left out of the patch. A repository without commits lists its
     /// files only.

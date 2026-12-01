@@ -2,7 +2,7 @@ import { expect } from "@playwright/test";
 import { chooseOption } from "./select";
 import type { Page } from "@playwright/test";
 import { execFile } from "node:child_process";
-import { chmod, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { wsConnection } from "../src/host/wsConnection";
@@ -12,9 +12,16 @@ const exec = promisify(execFile);
 async function git(root: string, ...args: string[]) {
   return (await exec("git", ["-C", root, ...args])).stdout.trim();
 }
-function missionFixture(reviewChanges = false) {
+type Scenario = Record<string, unknown>;
+function missionFixture(
+  reviewChanges = false,
+  options: Scenario | ((root: string) => Scenario) = {},
+) {
   return workspaceTest(
     async (root) => {
+      const scenario = typeof options === "function" ? options(root) : options;
+      const single =
+        reviewChanges || "failAs" in scenario || "hold" in scenario;
       await git(root, "init", "-b", "main");
       await git(root, "config", "--local", "user.name", "Mission Fixture");
       await git(
@@ -29,6 +36,7 @@ function missionFixture(reviewChanges = false) {
       await writeFile(
         join(root, "mission-fixture.json"),
         JSON.stringify({
+          ...scenario,
           reviewChanges,
           tasks: [
             {
@@ -38,7 +46,7 @@ function missionFixture(reviewChanges = false) {
               files: ["one.txt"],
               dependsOn: [],
             },
-            ...(reviewChanges
+            ...(single
               ? []
               : [
                   {
@@ -54,6 +62,8 @@ function missionFixture(reviewChanges = false) {
       );
       await git(root, "add", "-A", "--");
       await git(root, "commit", "-m", "Fixture");
+      if (typeof scenario.markerDir === "string")
+        await mkdir(scenario.markerDir, { recursive: true });
     },
     async ({ endpoint, token, root }) => {
       const path = join(root, ".git", "claude-fixture");
@@ -64,12 +74,21 @@ function missionFixture(reviewChanges = false) {
         ),
       );
       await chmod(path, 0o755);
+      // The same stand-in named codex-* speaks the Codex CLI's stream.
+      const codex = join(root, ".git", "codex-fixture");
+      await writeFile(codex, await readFile(path));
+      await chmod(codex, 0o755);
       const host = wsConnection(endpoint, token);
       try {
         await host.call("settings.set", {
           scope: "user",
           key: "agents.claude.executable",
           value: path,
+        });
+        await host.call("settings.set", {
+          scope: "user",
+          key: "agents.codex.executable",
+          value: codex,
         });
       } finally {
         host.close();
@@ -79,6 +98,12 @@ function missionFixture(reviewChanges = false) {
 }
 const test = missionFixture();
 const reviewTest = missionFixture(true);
+const failingTest = missionFixture(false, { failAs: { t1: "claude" } });
+// t1's agent waits for a marker that never comes, until its turn is stopped.
+const heldTest = missionFixture(false, (root) => ({
+  hold: ["t1"],
+  markerDir: join(root, ".git", "mission-markers"),
+}));
 const nonRepo = workspaceTest(async (root) => {
   await writeFile(join(root, "README.md"), "No repository here\n");
 });
@@ -356,3 +381,173 @@ test("creates a workflow and starts a mission with its substituted goal", async 
     timeout: 20000,
   });
 });
+
+test("runs tasks written by the user without a planner and shows their contract", async ({
+  page,
+  workspace,
+}) => {
+  await openForm(page);
+  await page
+    .getByRole("textbox", { name: "Goal", exact: true })
+    .fill("Write the first result myself");
+  await page
+    .getByRole("switch", { name: "Write tasks myself", exact: true })
+    .click();
+  const tasks = page.getByRole("region", { name: "Mission tasks" });
+  await expect(
+    page.getByRole("button", { name: "Planner adapter" }),
+  ).toHaveCount(0);
+  await tasks
+    .getByRole("textbox", { name: "Task 1 title" })
+    .fill("Create first result");
+  await tasks
+    .getByRole("textbox", { name: "Task 1 description" })
+    .fill("Write one.txt");
+  await tasks.getByText("Task 1 details", { exact: true }).click();
+  await tasks.getByRole("textbox", { name: "Task 1 scope" }).fill("one.txt");
+  await tasks
+    .getByRole("textbox", { name: "Task 1 acceptance" })
+    .fill("one.txt names the task");
+  await page
+    .getByRole("button", { name: "Start Mission", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", {
+      name: "Write the first result myself",
+      exact: true,
+    }),
+  ).toBeVisible();
+  // No planner turn: the written task is the plan, waiting for approval.
+  await expect(
+    page.getByRole("region", { name: "Mission plan" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Open Planner Conversation" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Approve Plan", exact: true }).click();
+  const approve = detail(page).getByRole("button", {
+    name: "Approve Merge",
+    exact: true,
+  });
+  await expect(approve).toBeVisible({ timeout: 12000 });
+  const contract = detail(page).getByRole("definition");
+  await expect(
+    contract.filter({ hasText: "one.txt names the task" }),
+  ).toHaveCount(1);
+  await expect(
+    detail(page).getByRole("term").filter({ hasText: "Scope" }),
+  ).toBeVisible();
+  // The merge waits in the review queue too.
+  await expect(
+    page
+      .getByRole("region", { name: "Waiting on you" })
+      .getByRole("button", { name: /Merge approval/ }),
+  ).toBeVisible();
+  await page.screenshot({ path: "tmp/shots/3b-direct-assignment.png" });
+  await approve.click();
+  await expect(page.getByText("Completed", { exact: true })).toBeVisible();
+  await page.getByText("Finish ▾", { exact: true }).click();
+  await page.getByRole("button", { name: "Keep branch", exact: true }).click();
+  const branch = (
+    await git(
+      workspace,
+      "branch",
+      "--list",
+      "--format=%(refname:short)",
+      "viscosity/m-*",
+    )
+  )
+    .split("\n")
+    .find((name) => /^viscosity\/m-[0-9a-f]{8}$/.test(name));
+  expect(await git(workspace, "show", `${branch}:one.txt`)).toBe(
+    "first content t1",
+  );
+});
+
+failingTest(
+  "reassigns a failed task to another agent that continues in its worktree",
+  async ({ page, workspace }) => {
+    await openForm(page);
+    await start(page, "Recover the failing task");
+    await page
+      .getByRole("button", { name: "Approve Plan", exact: true })
+      .click();
+    await expect(detail(page).getByRole("alert")).toContainText(
+      "claude stand-in failed on t1",
+      { timeout: 12000 },
+    );
+    await detail(page)
+      .getByRole("button", { name: "Reassign…", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Reassign Task" });
+    await chooseOption(dialog.getByLabel("New agent adapter"), "Codex (CLI)");
+    await dialog
+      .getByRole("textbox", { name: "Reason" })
+      .fill("Claude Code failed on this task");
+    await page.screenshot({ path: "tmp/shots/3b-reassign.png" });
+    await dialog
+      .getByRole("button", { name: "Reassign Task", exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+    const approve = detail(page).getByRole("button", {
+      name: "Approve Merge",
+      exact: true,
+    });
+    await expect(approve).toBeVisible({ timeout: 12000 });
+    await expect(
+      detail(page).getByRole("button", { name: "Open Earlier Conversation 1" }),
+    ).toBeVisible();
+    const timeline = detail(page)
+      .locator("details")
+      .filter({ has: page.getByText("Step timeline", { exact: true }) });
+    await timeline.getByText("Step timeline", { exact: true }).click();
+    await expect(
+      timeline.getByText(
+        /^Reassigned from Claude Code \(CLI\) \(haiku\) to Codex \(CLI\).*: Claude Code failed on this task$/,
+      ),
+    ).toBeVisible();
+    await approve.click();
+    await expect(page.getByText("Completed", { exact: true })).toBeVisible();
+    const branch = (
+      await git(
+        workspace,
+        "branch",
+        "--list",
+        "--format=%(refname:short)",
+        "viscosity/m-*",
+      )
+    )
+      .split("\n")
+      .find((name) => /^viscosity\/m-[0-9a-f]{8}$/.test(name));
+    expect(await git(workspace, "show", `${branch}:one.txt`)).toBe(
+      "revised content t1",
+    );
+  },
+);
+
+heldTest(
+  "stops a running task's turn from the board and can retry it in place",
+  async ({ page, workspace }) => {
+    await openForm(page);
+    await start(page, "Stop the held task");
+    await page
+      .getByRole("button", { name: "Approve Plan", exact: true })
+      .click();
+    const stop = detail(page).getByRole("button", {
+      name: "Stop Turn",
+      exact: true,
+    });
+    await expect(stop).toBeVisible({ timeout: 12000 });
+    await stop.click();
+    await expect(detail(page).getByRole("alert")).toContainText(
+      "The agent turn was cancelled",
+      { timeout: 12000 },
+    );
+    await expect(stop).toHaveCount(0);
+    // Nothing reached the base branch.
+    expect(await git(workspace, "log", "-1", "--format=%s")).toBe("Fixture");
+    await expect(
+      detail(page).getByRole("button", { name: "Retry in Place", exact: true }),
+    ).toBeVisible();
+  },
+);

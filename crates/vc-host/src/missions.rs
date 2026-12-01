@@ -27,7 +27,27 @@ impl Host {
         Ok(Empty {})
     }
     pub(super) fn mission_update_plan(&self, p: MissionPlanParams) -> Result<Empty> {
-        self.move_mission(&p.mission_id, Action::Update(p.tasks))
+        self.missions.update_plan(&p.mission_id, p.tasks)?;
+        Ok(Empty {})
+    }
+    pub(super) fn mission_replan(&self, p: MissionId) -> Result<Empty> {
+        self.move_mission(&p.mission_id, Action::Replan)
+    }
+    pub(super) fn mission_rebuild_task(&self, p: MissionConfirmTaskParams) -> Result<Empty> {
+        self.move_mission(
+            &p.mission_id,
+            Action::Rebuild(p.key, p.confirm.unwrap_or(false)),
+        )
+    }
+    pub(super) fn mission_reassign_task(&self, p: MissionReassignParams) -> Result<Empty> {
+        self.missions.reassign(p)?;
+        Ok(Empty {})
+    }
+    pub(super) fn mission_accept_scope(&self, p: MissionTaskParams) -> Result<Empty> {
+        self.move_mission(&p.mission_id, Action::AcceptScope(p.key))
+    }
+    pub(super) fn mission_queue(&self, _: Empty) -> Result<MissionQueue> {
+        self.missions.queue()
     }
     pub(super) fn mission_approve_plan(&self, p: MissionId) -> Result<Empty> {
         self.move_mission(&p.mission_id, Action::ApprovePlan)

@@ -43,6 +43,7 @@ function setting<K extends string, E extends Entry>(
       keybindings: "Keyboard Shortcuts",
       checkpoints: "Checkpoints",
       share: "Codeshare",
+      orchestrator: "Agents",
     }[key.split(".")[0]] ?? "General";
   return { key, title, description, category, ...entry };
 }
@@ -453,6 +454,12 @@ export const registry = {
     "Agent Panel Visible",
     "Show the agent conversation panel",
     { hidden: true, type: "boolean", default: false },
+  ),
+  "orchestrator.maxConcurrentProcesses": setting(
+    "orchestrator.maxConcurrentProcesses",
+    "Concurrent Agent Processes",
+    "Agent turns and validation commands that missions and arenas run at once on this host, across all of them",
+    { type: "number", default: 4, min: 1, max: 64 },
   ),
   "agents.defaultPersona": setting(
     "agents.defaultPersona",

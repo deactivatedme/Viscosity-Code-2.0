@@ -12,7 +12,18 @@ export const defaultMissionOptions: MissionOptions = {
   approveMerges: true,
   maxReviewRounds: 1,
   validation: null,
+  plannerTimeoutSecs: 900,
+  implementerTimeoutSecs: 3600,
+  reviewerTimeoutSecs: 900,
+  maxAutoRetries: 0,
 };
+
+/** Per-role turn time limits, as the host applies them when a mission omits one. */
+const TIMEOUTS = [
+  ["plannerTimeoutSecs", "Planner turn limit (seconds)"],
+  ["implementerTimeoutSecs", "Implementer turn limit (seconds)"],
+  ["reviewerTimeoutSecs", "Reviewer turn limit (seconds)"],
+] as const;
 
 export function quote(argument: string) {
   return /^[a-z0-9_.:/-]+$/i.test(argument)
@@ -33,6 +44,16 @@ export function useMissionOptions(
     initial.validation?.timeoutSecs ?? 600,
   );
   const [rounds, setRounds] = useState(initial.maxReviewRounds);
+  const [timeouts, setTimeouts] = useState({
+    plannerTimeoutSecs:
+      initial.plannerTimeoutSecs ?? defaultMissionOptions.plannerTimeoutSecs,
+    implementerTimeoutSecs:
+      initial.implementerTimeoutSecs ??
+      defaultMissionOptions.implementerTimeoutSecs,
+    reviewerTimeoutSecs:
+      initial.reviewerTimeoutSecs ?? defaultMissionOptions.reviewerTimeoutSecs,
+  });
+  const [retries, setRetries] = useState(initial.maxAutoRetries ?? 0);
   const [numberErrors, setNumberErrors] = useState<
     Record<string, string | undefined>
   >({});
@@ -54,6 +75,8 @@ export function useMissionOptions(
       approveMerges,
       maxReviewRounds: rounds,
       validation: argv.length ? { argv, timeoutSecs: timeout } : null,
+      ...timeouts,
+      maxAutoRetries: retries,
     },
     invalid: !!parseError || Object.values(numberErrors).some(Boolean),
     fields: (
@@ -128,6 +151,37 @@ export function useMissionOptions(
             onError={numberError("rounds")}
           />
         </label>
+        {TIMEOUTS.map(([key, label]) => (
+          <label key={key}>
+            {label}
+            <NumberInput
+              label={label}
+              value={timeouts[key] ?? 1}
+              min={1}
+              max={86400}
+              onChange={(value) =>
+                setTimeouts((old) => ({ ...old, [key]: value }))
+              }
+              onError={numberError(key)}
+            />
+          </label>
+        ))}
+        <label>
+          Automatic retries
+          <NumberInput
+            label="Automatic retries"
+            value={retries}
+            min={0}
+            max={3}
+            onChange={setRetries}
+            onError={numberError("retries")}
+          />
+        </label>
+        <p className={styles.muted}>
+          A task is retried in its own worktree after its agent's process exits,
+          times out or cannot be reached; never after a failed validation or a
+          rejected review.
+        </p>
         {Object.values(numberErrors)
           .filter(Boolean)
           .map((message, index) => (

@@ -86,6 +86,13 @@ export function validOptions(value: unknown): value is MissionOptions {
     integer(value.maxReviewRounds, 0, 2) &&
     typeof value.approvePlan === "boolean" &&
     typeof value.approveMerges === "boolean" &&
+    // Absent in workflows saved before turn limits and retries existed.
+    [
+      "plannerTimeoutSecs",
+      "implementerTimeoutSecs",
+      "reviewerTimeoutSecs",
+    ].every((key) => value[key] == null || integer(value[key], 1, 86400)) &&
+    (value.maxAutoRetries == null || integer(value.maxAutoRetries, 0, 3)) &&
     (value.validation === null ||
       (object(value.validation) &&
         integer(value.validation.timeoutSecs, 1, 86400) &&

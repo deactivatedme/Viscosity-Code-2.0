@@ -113,7 +113,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | `recovery:{workspaceId}:{path}` | `recovery.put`, `recovery.delete`, `recovery.get` |
 | `file:{path}` | `fs.writeFile`, `fs.writeBinary`, `fs.createFile`, `fs.createDir`, `fs.delete` |
 | `repository:{root}` | `git.stage`, `git.unstage`, `git.discard`, `git.commit`, `git.checkout`, `git.worktreeAdd`, `git.worktreeRemove`, `git.merge`, `git.commitAll` |
-| `mission:{missionId}` | `missions.updatePlan`, `missions.approvePlan`, `missions.pause`, `missions.resume`, `missions.cancel`, `missions.approveMerge`, `missions.rejectTask`, `missions.retryTask`, `missions.finish`, `missions.delete` |
+| `mission:{missionId}` | `missions.updatePlan`, `missions.approvePlan`, `missions.pause`, `missions.resume`, `missions.cancel`, `missions.approveMerge`, `missions.rejectTask`, `missions.retryTask`, `missions.rebuildTask`, `missions.reassignTask`, `missions.acceptScope`, `missions.replan`, `missions.finish`, `missions.delete` |
 | `arena:{arenaId}` | `arena.cancel`, `arena.pick`, `arena.merge`, `arena.cleanup` |
 | `routing-policy:{scope}` | `routing.setPolicy` |
 | `server:{serverId}` | `servers.connect`, `servers.update`, `servers.delete` |
@@ -132,7 +132,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | Unordered (agents) | `agents.adapters`, `agents.createSession`, `agents.listSessions`, `agents.getSession`, `agents.deleteAllSessions`, `agents.exportSession`, `agents.searchSessions`, `agents.handoff`, `agents.handoffPreview`, `agents.handoffs` |
 | Unordered (git) | `git.info`, `git.status`, `git.diffFile`, `git.branches`, `git.log`, `git.diffRefs`, `git.fileAtRef`, `git.worktrees`, `git.mergeCheck` |
 | Unordered (crews) | `crews.list`, `crews.save`, `crews.delete` |
-| Unordered (missions) | `missions.create`, `missions.list`, `missions.get`, `missions.passport` |
+| Unordered (missions) | `missions.create`, `missions.list`, `missions.get`, `missions.passport`, `missions.queue` |
 | Unordered (accounts) | `accounts.providers`, `accounts.secretStore`, `accounts.list`, `accounts.create`, `accounts.update`, `accounts.delete`, `accounts.check`, `accounts.models`, `accounts.envVarPresent` |
 | Unordered (usage) | `usage.summary`, `usage.daily`, `usage.activeSessions`, `usage.limits`, `usage.clear`, `usage.codexAccount`, `usage.availability` |
 | Unordered (routing) | `routing.getPolicy`, `routing.recommend` |
@@ -686,10 +686,55 @@ package in `handoffs` (migration 0018: source, target, package, time, initiator 
 `fallback`), listed by `agents.handoffs` for either session and shown in both timelines. The receiving
 session is not linked to the source's mission or arena: no driver sends its prompts, so it is
 the user's session (with before-turn checkpoints); the link is read through the handoff record's
-source session. Until a mission or arena can adopt it (3b), mission retry, a discarding mission
-finish or delete, and arena cleanup refuse (`conflict`, `kind: handed_off_worktree`) while a
-handed-off session works in the worktree they would force-remove. A review session continues
-read-only: the receiving agent runs in its reviewer mode, or the handoff is refused.
+source session. A mission does not adopt the session; it adopts its work. Inside a mission the
+move to another agent is `missions.reassignTask` (below). While a handed-off session works in a
+mission worktree, retrying or reassigning that task refuses (`conflict`, `kind:
+handed_off_worktree`), because two agents would edit the same files; once the session is
+deleted its changes are still in the worktree and the mission's next agent continues them.
+Rebuilding the task, a discarding mission finish or delete, and arena cleanup refuse the same
+way, because they would force-remove the worktree. A review session continues read-only: the
+receiving agent runs in its reviewer mode, or the handoff is refused.
+
+**Mission scheduling.** A mission's tasks come from its planner's contract (at most twelve; the
+planner cannot choose an agent or a command: `spec.assignee` and `spec.completion` in its
+answer are dropped) or from the user (`MissionCreateParams.tasks`, no planner turn). No agent
+can create a task or a mission. Each task has a `spec` (`MissionTaskSpec`, migration 0019
+`mission_tasks.spec_json`): assignee (adapter, model, permission mode, checked like a crew
+implementer against the manifest, `invalid_params` with `kind: role_unsupported` for a gap),
+scope, required interfaces, acceptance criteria, documentation paths, completion (`validation`
+command or `review_approval`) and priority. Scope, interfaces and documentation are rendered
+in the package's requirements, acceptance and completion in its acceptance criteria. After each
+commit the paths changed outside a declared scope are recorded (`outOfScope`) and logged; the
+merge waits until `missions.acceptScope`. Ready tasks start by priority, then plan order, under
+the mission's `maxParallel` and a host-wide ceiling on agent turns and validation commands of
+all missions and arenas (`orchestrator.maxConcurrentProcesses`, default 4, applied when the
+setting changes). Slots are served first come, first served: a job's slot passes only to the same
+task's next step (validation, review), and otherwise to whoever waits longest, so one mission
+cannot keep the host's slots for its whole run. A task that cannot get a slot stays `ready` and
+the mission logs `host_limit`. Paths outside a scope are read from every side of the change
+(`git diff --no-renames --name-only`): a rename's source and a file turned into a symlink count. Every
+agent turn has a per-role limit (`plannerTimeoutSecs` 900, `implementerTimeoutSecs` 3600,
+`reviewerTimeoutSecs` 900 when a mission does not set them): on expiry the turn is cancelled,
+its process waited for, and the step fails with `timeout`. A turn the user cancels (from its
+conversation or the board's Stop Turn) stops its task as `cancelled`: nothing is committed,
+validated, reviewed or merged. A reviewer turn that is cancelled or times out stops the task the
+same way; only a reviewer answer that fails its contract goes to the merge gate as `review
+unavailable`. The planner's permission prompts are listed in `missions.queue`. `maxAutoRetries`
+(0–3, default 0) retries a task in place after its implementer's process exited, timed out or
+was unreachable, logged as `auto_retry`; never after a failed validation or a rejected review.
+`missions.retryTask` continues a failed, interrupted or cancelled task in place (same worktree,
+branch, commits and session, which resumes where the adapter supports it) with a new implementer
+turn, also for a task interrupted while validating, reviewing or merging; a conflict is
+rebuilt with `missions.rebuildTask`, which needs `confirm`. `missions.reassignTask` gives such a
+task to another adapter and model with a reason (logged as `reassigned`): the new session runs
+in the same worktree and branch, the earlier one is kept in `previousSessions`, and the package
+adds the worktree's uncommitted changes and, for the new session's first turn only, what the
+earlier session's events show (steps, commands, failures); if the user deleted that session, the
+package says its history is unavailable. A mission stopped while planning is `needs_attention` and
+`missions.replan` plans again. `missions.queue` lists what waits on the user across missions
+(plan approvals, merge approvals, out-of-scope changes, permission requests); the decisions are
+mission log entries (`plan_approved`, `merge_approved`, `scope_accepted`) until the audit log
+exists (marked `audit-security:` at each call site).
 
 **Rate-limit classification.** Claude Code: a failed result after a `rate_limit_event` whose
 status is `rejected`, or with `api_error_status` 429, is `rate_limit` (401/403 stay `auth`).

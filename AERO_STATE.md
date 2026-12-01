@@ -28,8 +28,8 @@ Cursor (optional). No force-push, no merge into `main`, no pull request without 
 | 2a OpenCode and Grok Build over ACP, capability manifest, lifecycle | Done, reviewed, repaired, confirmed | `b2fac20`, `c22fcff` |
 | 2b Devin REST v3 cloud adapter | Done, reviewed, repaired, confirmed | `a3bf3e2` |
 | 2c Codex account and limit reads, usage corrections | Done, reviewed, repaired, confirmed | `2c83e83` |
-| 3a Handoff package v2, rate-limit classification, fallback offer | Done, reviewed, repaired, confirmed | this commit |
-| 3b Orchestrator: cancelled turn, timeouts, reassignment, retry in place | Not started | |
+| 3a Handoff package v2, rate-limit classification, fallback offer | Done, reviewed, repaired, confirmed | `ca1d877` |
+| 3b Orchestrator: cancelled turn, timeouts, reassignment, retry in place | Done, reviewed, repaired, confirmed | this commit |
 | 3c Agents dashboard | Not started | |
 | 4a Audit log, approvals, environment filtering | Not started | |
 | 4b GitHub operations through the user's `gh` | Not started | |
@@ -76,7 +76,7 @@ is made at every package boundary.
 
 ## Next executable check
 
-Start 3b (`orchestrator`) with the package runner; it builds on `tmp/packages/out/handoff-final.json`
-(a handed-off mission session is unlinked and guarded, not adopted by the orchestrator yet). Open
-minor items from each package's verification are kept in `tmp/packages/out/<package>-final.json`
-and are assigned to package 4d.
+Start 3c (`dashboard`) with the package runner; it builds on `tmp/packages/out/orchestrator-final.json`
+(mission queue, direct assignment, reassignment, host-wide process limit). Open minor items from each
+package's verification are kept in `tmp/packages/out/<package>-final.json` and are assigned to
+package 4d.
