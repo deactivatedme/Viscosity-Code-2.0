@@ -23,7 +23,7 @@ Cursor (optional). No force-push, no merge into `main`, no pull request without 
 | Architecture §12 (audit, contracts, order) | Done | `62b13ee` |
 | 1a Persistent remote daemon, instance identity | Done, reviewed, repaired | `bf2b72d` |
 | 1b UI reconnection, `host.eventsLost`, cursor paging | Done, reviewed, repaired | `bf2b72d` |
-| 1c Server manager facts and diagnostics | In progress (interrupted once by a container restart; partial work was in the tree) | |
+| 1c Server manager facts and diagnostics | Done and reviewed; repair of 2 major and 3 minor review findings in progress | `ca46df4` |
 | 1d Server packaging, setup script, password auth test | Not started | |
 | 2a OpenCode and Grok Build over ACP, capability manifest, lifecycle | Not started | |
 | 2b Devin REST v3 cloud adapter | Not started | |
@@ -33,7 +33,8 @@ Cursor (optional). No force-push, no merge into `main`, no pull request without 
 | 3c Agents dashboard | Not started | |
 | 4a Audit log, approvals, environment filtering | Not started | |
 | 4b GitHub operations through the user's `gh` | Not started | |
-| 4c Tests for the brief's categories, documentation set | Not started | |
+| 4c Layout, bounded history, retention, terminal signals, remote missions | Not started | |
+| 4d Tests for the brief's categories, documentation set | Not started | |
 
 ## Decisions
 
@@ -58,8 +59,22 @@ Cursor (optional). No force-push, no merge into `main`, no pull request without 
   vendors' official GitHub repositories. No agent CLI other than `claude` is installed and no
   provider credentials exist here, so live provider turns cannot be run from this environment.
 
+## Verified at `ca46df4`
+
+Clean debug build, Linux x86_64: `cargo test --workspace --no-fail-fast` 618 passed, 0 failed,
+1 ignored; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check`
+clean; typecheck and lint clean; Vitest 156 / 156; `scripts/check-process-launches.mjs` exit 0.
+Playwright at this commit as reported by the package engineer: 87 passed, 2 skipped.
+
+## How packages are run
+
+One package at a time in the main tree: implement, adversarial review (runs the package's tests),
+repair, confirmation that each finding is fixed. Scopes are written before a package starts; each
+stage writes its report to a file, so a package can be restarted at the stage that was cut off.
+The container has restarted twice mid-package; the working tree survived both times, and a commit
+is made at every package boundary.
+
 ## Next executable check
 
-Finish package 1c, then: `cargo clippy --workspace --all-targets -- -D warnings`,
-`cargo test --workspace --no-fail-fast`, `npm run typecheck && npm run lint && npm test`, full
-Playwright run.
+After the 1c repair: `cargo test -p vc-ssh -p viscosityd -p vc-host`, the `remote` Playwright
+specs, then commit and start 1d.
