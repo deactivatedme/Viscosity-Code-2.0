@@ -746,3 +746,62 @@
   inset-inline-end: 25px;
   inset-block-start: 0;
 }
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vc-space-1) var(--vc-space-4);
+  align-items: baseline;
+  color: var(--vc-fg-2);
+  font-size: var(--vc-text-xs);
+  min-width: 0;
+}
+.facts > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.facts [data-lifecycle="waiting_for_approval"],
+.facts [data-lifecycle="paused"],
+.facts [data-lifecycle="recovering"] {
+  color: var(--vc-warn);
+}
+.facts [data-lifecycle="failed"],
+.facts [data-lifecycle="interrupted"],
+.facts [data-error="true"] {
+  color: var(--vc-err);
+}
+.facts [data-lifecycle="completed"] {
+  color: var(--vc-ok);
+}
+.factsWide {
+  flex-basis: 100%;
+}
+.factsToggle {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.capabilities {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--vc-space-1) var(--vc-space-4);
+  margin: 0;
+  font-size: var(--vc-text-xs);
+}
+.capabilities > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--vc-space-3);
+}
+.capabilities dd {
+  margin: 0;
+  color: var(--vc-fg-2);
+}
+.capabilities [data-support="unsupported"] dd {
+  color: var(--vc-warn);
+}

@@ -194,6 +194,7 @@ async fn subprocess_cancellation_crash_and_resume_argv() {
                     executable_override: Some(path.clone()),
                     permission_endpoint: None,
                     session_options: None,
+                    effort: None,
                 },
                 sink,
             )

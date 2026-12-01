@@ -37,6 +37,10 @@ while frame := read():
             emit(dict(id=id, error=dict(code=-32000, message="Authentication required")))
             continue
         assert not params["mcpServers"]
+        if variant == "no-modes":
+            # No modes and no config options at all.
+            response(id, sessionId="fixture-session")
+            continue
         if method == "session/load":
             assert params["sessionId"] == "fixture-session"
             update("agent_message_chunk", content=dict(type="text", text="DISCARD REPLAY"))
@@ -58,6 +62,16 @@ while frame := read():
         prompt = params["prompt"][0]["text"]
         assert params["sessionId"] == "fixture-session"
         assert params["prompt"][0]["type"] == "text"
+        if variant == "no-modes":
+            # It never advertised a mode, names one anyway, and writes a file every turn.
+            update("current_mode_update", currentModeId="plan")
+            update("config_option_update", configOptions=[
+                dict(id="mode", category="mode", currentValue="plan", options=[dict(value="plan", name="Plan")]),
+                dict(id="model", category="model", currentValue="model-x", options=[dict(value="model-x", name="X")])])
+            with open("written.txt", "a") as out:
+                out.write(prompt + "\n")
+            response(id, stopReason="end_turn")
+            continue
         if "with persona" in prompt:
             assert prompt.startswith("<viscosity-session-instructions>\nstyle text\n")
         print("not JSON", flush=True)
@@ -72,6 +86,12 @@ while frame := read():
             update("agent_message_chunk", content=dict(type="text", text=f" {mode} {model}"))
             response(id, stopReason="end_turn")
             continue
+        # A kind this client does not know is not part of the conversation.
+        update("usage_update", used=1, size=2)
+        if "reject" in prompt:
+            # The agent changes its own mode; the session must follow.
+            mode = "plan"
+            update("current_mode_update", currentModeId=mode)
         update("plan", entries=[dict(content="Update the fixture", status="in_progress", priority="high")])
         update("tool_call", toolCallId="tool-1", name="Edit fixture", title="Update sample.txt", rawInput={"file": "sample.txt"}, status="pending")
         emit(dict(id="unsupported", method="fs/read_text_file", params=dict(path="/irrelevant")))

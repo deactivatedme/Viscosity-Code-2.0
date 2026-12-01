@@ -178,6 +178,10 @@ impl Services {
         self.deps.agents.send(req)
     }
 
+    pub fn republish_session(&self, id: &str) -> Result<()> {
+        self.deps.agents.republish(id)
+    }
+
     pub fn cancel_turn(&self, id: &str) -> Result<()> {
         let mut cancelled = lock(&self.cancelled_turns)?;
         cancelled.insert(id.into());

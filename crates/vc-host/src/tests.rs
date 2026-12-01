@@ -447,11 +447,32 @@ async fn restarting_an_agent_host_interrupts_running_sessions() {
         .unwrap();
     let id = created["id"].as_str().unwrap();
     {
+        // The host stops while the agent waits for an answer to a permission request.
         let mut session = host.agents.session(id).unwrap();
+        let mut store = lock(&host.store).unwrap();
         session.status = AgentStatus::Running;
-        lock(&host.store)
-            .unwrap()
-            .agent_update(&mut session)
+        store
+            .agent_append(
+                &mut session,
+                &AgentEvent::UserMessage {
+                    text: "Edit the file".into(),
+                    context: vec![],
+                    proposed_by: None,
+                },
+            )
+            .unwrap();
+        session.status = AgentStatus::AwaitingPermission;
+        store
+            .agent_append(
+                &mut session,
+                &AgentEvent::PermissionRequested {
+                    request_id: "open".into(),
+                    tool_name: "Edit".into(),
+                    title: "Edit".into(),
+                    input: json!({}),
+                    options: vec![],
+                },
+            )
             .unwrap();
     }
     drop(host);
@@ -461,7 +482,27 @@ async fn restarting_an_agent_host_interrupts_running_sessions() {
         .await
         .unwrap();
     assert_eq!(session["session"]["status"], "interrupted");
-    assert_eq!(session["events"][0]["event"]["code"], "process_exit");
+    assert_eq!(session["session"]["lifecycle"], "interrupted");
+    assert_eq!(
+        session["session"]["lastError"],
+        "The host stopped while this turn was running."
+    );
+    // The request nobody can answer any more is closed, and the record says by whom.
+    let events = session["events"].as_array().unwrap();
+    assert_eq!(
+        events[2]["event"],
+        json!({"type":"permissionResolved","requestId":"open","decision":"deny","resolvedBy":"host"})
+    );
+    assert_eq!(events[3]["event"]["code"], "process_exit");
+    assert_eq!(events.len(), 4);
+    // A second restart finds nothing left to close.
+    drop(host);
+    let host = Host::new(config()).unwrap();
+    let session = host
+        .dispatch("agents.getSession", json!({"sessionId":id}))
+        .await
+        .unwrap();
+    assert_eq!(session["events"].as_array().unwrap().len(), 4);
 }
 
 #[test]

@@ -3,7 +3,11 @@ pub mod codex;
 pub mod http_api;
 use crate::process::{cap, scrub};
 use serde_json::Value;
-use vc_protocol::{AdapterCapabilities, AgentEvent, PermissionMode, PersonaInjection};
+use vc_protocol::{
+    AdapterCapabilities, AgentEvent, CapabilityManifest,
+    CapabilitySupport::{self, Supported, Unsupported},
+    PermissionMode, PersonaInjection,
+};
 
 pub fn str_at(value: &Value, key: &str) -> Option<String> {
     value
@@ -65,6 +69,34 @@ fn mode(id: &str, label: &str, description: &str, dangerous: bool) -> Permission
     }
 }
 
+pub(crate) fn support(on: bool) -> CapabilitySupport {
+    if on { Supported } else { Unsupported }
+}
+
+/// What an integration delivers when it runs a coding agent's own process in the working
+/// directory and keeps its events. Each adapter overrides what differs.
+fn process_manifest() -> CapabilityManifest {
+    CapabilityManifest {
+        authentication: Supported,
+        // The model names a native CLI offers are suggestions, not a list it reported.
+        model_discovery: Unsupported,
+        session_creation: Supported,
+        session_resumption: Supported,
+        streaming_responses: Supported,
+        tool_execution_events: Supported,
+        filesystem_operations: Supported,
+        terminal_commands: Supported,
+        approval_requests: Supported,
+        cancellation: Supported,
+        conversation_history: Supported,
+        usage_reporting: Supported,
+        remote_execution: Supported,
+        // Vendor subagents are not driven or told apart, and no MCP server is handed over.
+        subagents: Unsupported,
+        mcp_support: Unsupported,
+    }
+}
+
 fn capabilities(streaming: bool, permission_prompts: bool) -> AdapterCapabilities {
     AdapterCapabilities {
         streaming,
@@ -72,6 +104,11 @@ fn capabilities(streaming: bool, permission_prompts: bool) -> AdapterCapabilitie
         permission_prompts,
         model_selection: true,
         persona_injection: PersonaInjection::SystemAppend,
+        manifest: CapabilityManifest {
+            streaming_responses: support(streaming),
+            approval_requests: support(permission_prompts),
+            ..process_manifest()
+        },
     }
 }
 

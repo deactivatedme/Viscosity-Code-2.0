@@ -22,6 +22,19 @@ enum ProbeStrategy {
     ExecutableOnly,
 }
 
+/// Where an agent puts a turn's token usage in its `session/prompt` response. Only fields
+/// read in the vendor's own source are listed (`docs/INTEGRATIONS.md`); every other agent
+/// reports nothing this app may rely on.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum UsageField {
+    #[default]
+    None,
+    /// OpenCode: `usage` `{inputTokens, outputTokens, totalTokens}`.
+    Prompt,
+    /// Grok Build: `_meta.usage`, camelCase, with cost in ticks.
+    Meta,
+}
+
 #[derive(Clone)]
 pub struct AcpAdapter {
     id: String,
@@ -32,10 +45,17 @@ pub struct AcpAdapter {
     note: Option<&'static str>,
     npm_package: Option<&'static str>,
     reuse_auth: bool,
+    env: &'static [(&'static str, &'static str)],
+    usage: UsageField,
+    /// The oldest major version of the agent this integration was written against.
+    min_major: Option<u32>,
+    /// Configuration problems found when the stored settings were read; reported with
+    /// the probe.
+    problems: Vec<String>,
 }
 
 impl AcpAdapter {
-    pub fn builtins() -> [Self; 5] {
+    pub fn builtins() -> [Self; 7] {
         [
             Self::builtin(
                 "cursor-acp",
@@ -91,6 +111,40 @@ impl AcpAdapter {
                 Some("@agentclientprotocol/codex-acp"),
                 false,
             ),
+            // `opencode acp` is the whole launch line of OpenCode 2; OpenCode 1 shares the
+            // command name and is told apart by the version it reports.
+            Self {
+                usage: UsageField::Prompt,
+                min_major: Some(2),
+                ..Self::builtin(
+                    "opencode-acp",
+                    "OpenCode",
+                    "opencode",
+                    &["acp"],
+                    ProbeStrategy::VersionOnly,
+                    Some(
+                        "Runs OpenCode's own CLI in ACP mode with the providers it is signed in to. Not affiliated with OpenCode.",
+                    ),
+                    None,
+                    false,
+                )
+            },
+            // Without `--no-leader` the process proxies a shared leader that writes messages
+            // outside ACP. The variable keeps a turn from starting a self-update.
+            Self {
+                usage: UsageField::Meta,
+                env: &[("GROK_DISABLE_AUTOUPDATER", "1")],
+                ..Self::builtin(
+                    "grok-acp",
+                    "Grok Build",
+                    "grok",
+                    &["agent", "--no-leader", "stdio"],
+                    ProbeStrategy::VersionOnly,
+                    Some("Runs xAI's own grok CLI in ACP mode with its own sign-in."),
+                    None,
+                    false,
+                )
+            },
         ]
     }
 
@@ -114,6 +168,31 @@ impl AcpAdapter {
             note,
             npm_package,
             reuse_auth,
+            env: &[],
+            usage: UsageField::None,
+            min_major: None,
+            problems: Vec::new(),
+        }
+    }
+
+    fn manifest(&self) -> CapabilityManifest {
+        use CapabilitySupport::{PerSession, Supported, Unsupported};
+        CapabilityManifest {
+            // Only a status command tells before a session; otherwise the agent answers
+            // `auth_required` or accepts when a session starts.
+            authentication: match self.probe_strategy {
+                ProbeStrategy::Status(_) => Supported,
+                _ => PerSession,
+            },
+            // `session/new` carries the model list, `initialize` says whether sessions load.
+            model_discovery: PerSession,
+            session_resumption: PerSession,
+            usage_reporting: if self.usage == UsageField::None {
+                Unsupported
+            } else {
+                Supported
+            },
+            ..super::process_manifest()
         }
     }
 
@@ -143,6 +222,91 @@ impl AcpAdapter {
     fn executable(&self) -> Option<PathBuf> {
         let command = std::path::Path::new(&self.command);
         process::executable(&self.command, command.is_absolute().then_some(command))
+    }
+
+    async fn status(&self) -> AdapterStatus {
+        let path = self.executable();
+        match self.probe_strategy {
+            ProbeStrategy::Status(args) => {
+                process::probe(path, &self.name, args, self.env, |output, _| {
+                    let output = output.to_ascii_lowercase();
+                    let state = if [
+                        "not logged in",
+                        "not signed in",
+                        "not authenticated",
+                        "unauthenticated",
+                    ]
+                    .into_iter()
+                    .any(|text| output.contains(text))
+                    {
+                        AuthState::Unauthenticated
+                    } else if ["logged in", "signed in", "authenticated"]
+                        .into_iter()
+                        .any(|text| output.contains(text))
+                    {
+                        AuthState::Authenticated
+                    } else {
+                        AuthState::Unknown
+                    };
+                    AgentAuth {
+                        state,
+                        method: None,
+                        plan: None,
+                    }
+                })
+                .await
+            }
+            ProbeStrategy::Npm => {
+                let Some(path) = path else {
+                    let package = self.npm_package.unwrap_or_default();
+                    let problems = vec![format!("npm install -g {package}")];
+                    let node_required = process::executable("npm", None).is_none();
+                    return AdapterStatus {
+                        install_hint: Some(InstallHint::NpmPackage {
+                            package: package.to_owned(),
+                            node_required,
+                        }),
+                        installed: false,
+                        executable_path: None,
+                        version: None,
+                        auth: process::unknown_auth(),
+                        problems,
+                    };
+                };
+                let mut status =
+                    process::probe(Some(path.clone()), &self.name, &[], self.env, |_, _| {
+                        process::unknown_auth()
+                    })
+                    .await;
+                if status.version.as_deref().is_none_or(str::is_empty) {
+                    status.version = transport::initialize_version(&path, &self.args).await;
+                    if status.version.is_some() {
+                        status.problems.clear();
+                    }
+                }
+                status
+            }
+            ProbeStrategy::VersionOnly => {
+                // The agent's launch environment applies to every start of its binary,
+                // the version probe included (Grok Build's auto-update guard).
+                process::probe(path, &self.name, &[], self.env, |_, _| {
+                    process::unknown_auth()
+                })
+                .await
+            }
+            ProbeStrategy::ExecutableOnly => AdapterStatus {
+                install_hint: None,
+                installed: path.is_some(),
+                executable_path: path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                version: None,
+                auth: process::unknown_auth(),
+                problems: if path.is_none() {
+                    vec![format!("{} executable was not found", self.name)]
+                } else {
+                    vec![]
+                },
+            },
+        }
     }
 }
 
@@ -198,9 +362,42 @@ pub fn custom_agents(value: &Value) -> Result<Vec<AcpAdapter>, RpcError> {
                 note: None,
                 npm_package: None,
                 reuse_auth: false,
+                env: &[],
+                usage: UsageField::None,
+                min_major: None,
+                problems: Vec::new(),
             })
         })
         .collect()
+}
+
+/// Agents read from stored settings (`origin` says which). A build before a built-in
+/// existed accepted its ID for a custom agent: such an entry is left out and reported as
+/// a problem of that built-in, instead of failing every adapter lookup. `settings.set`
+/// keeps the strict check of `custom_agents`.
+pub fn stored_agents(
+    builtins: &mut [AcpAdapter],
+    value: &Value,
+    origin: &str,
+) -> Result<Vec<AcpAdapter>, RpcError> {
+    let mut kept = value.clone();
+    if let Some(list) = kept.as_array_mut() {
+        list.retain(|item| {
+            let taken = builtins
+                .iter_mut()
+                .find(|builtin| item["id"] == builtin.id.as_str());
+            if let Some(builtin) = taken {
+                builtin.problems.push(format!(
+                    "{origin} also defines an ACP agent with the ID {}. That ID now belongs to the built-in {} agent, so the entry is ignored. Rename or remove it.",
+                    builtin.id, builtin.name
+                ));
+                false
+            } else {
+                true
+            }
+        });
+    }
+    custom_agents(&kept)
 }
 
 #[async_trait]
@@ -214,94 +411,23 @@ impl AgentAdapter for AcpAdapter {
             kind: "acp".into(),
             permission_modes: vec![config::managed()],
             default_mode: MANAGED.into(),
+            // The two flags say the client can; the manifest says the agent decides per session.
             capabilities: AdapterCapabilities {
                 streaming: true,
-                resume: false,
+                resume: true,
                 permission_prompts: true,
-                model_selection: false,
+                model_selection: true,
                 persona_injection: PersonaInjection::PromptPrefix,
+                manifest: self.manifest(),
             },
             model_suggestions: vec![],
         }
     }
 
     async fn probe(&self) -> AdapterStatus {
-        let path = self.executable();
-        match self.probe_strategy {
-            ProbeStrategy::Status(args) => {
-                process::probe(path, &self.name, args, |output, _| {
-                    let output = output.to_ascii_lowercase();
-                    let state = if [
-                        "not logged in",
-                        "not signed in",
-                        "not authenticated",
-                        "unauthenticated",
-                    ]
-                    .into_iter()
-                    .any(|text| output.contains(text))
-                    {
-                        AuthState::Unauthenticated
-                    } else if ["logged in", "signed in", "authenticated"]
-                        .into_iter()
-                        .any(|text| output.contains(text))
-                    {
-                        AuthState::Authenticated
-                    } else {
-                        AuthState::Unknown
-                    };
-                    AgentAuth {
-                        state,
-                        method: None,
-                        plan: None,
-                    }
-                })
-                .await
-            }
-            ProbeStrategy::Npm => {
-                let Some(path) = path else {
-                    let package = self.npm_package.unwrap_or_default();
-                    let problems = vec![format!("npm install -g {package}")];
-                    let node_required = process::executable("npm", None).is_none();
-                    return AdapterStatus {
-                        install_hint: Some(InstallHint::NpmPackage {
-                            package: package.to_owned(),
-                            node_required,
-                        }),
-                        installed: false,
-                        executable_path: None,
-                        version: None,
-                        auth: process::unknown_auth(),
-                        problems,
-                    };
-                };
-                let mut status = process::probe(Some(path.clone()), &self.name, &[], |_, _| {
-                    process::unknown_auth()
-                })
-                .await;
-                if status.version.as_deref().is_none_or(str::is_empty) {
-                    status.version = transport::initialize_version(&path, &self.args).await;
-                    if status.version.is_some() {
-                        status.problems.clear();
-                    }
-                }
-                status
-            }
-            ProbeStrategy::VersionOnly => {
-                process::probe(path, &self.name, &[], |_, _| process::unknown_auth()).await
-            }
-            ProbeStrategy::ExecutableOnly => AdapterStatus {
-                install_hint: None,
-                installed: path.is_some(),
-                executable_path: path.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                version: None,
-                auth: process::unknown_auth(),
-                problems: if path.is_none() {
-                    vec![format!("{} executable was not found", self.name)]
-                } else {
-                    vec![]
-                },
-            },
-        }
+        let mut status = self.status().await;
+        status.problems.extend(self.problems.iter().cloned());
+        status
     }
 
     async fn start_turn(
@@ -316,13 +442,6 @@ impl AgentAdapter for AcpAdapter {
             .ok_or_else(|| {
                 RpcError::not_found(format!("{} executable was not found", self.name))
             })?;
-        transport::start(
-            path,
-            &self.args,
-            self.name.clone(),
-            self.reuse_auth,
-            req,
-            sink,
-        )
+        transport::start(path, self.clone(), req, sink)
     }
 }

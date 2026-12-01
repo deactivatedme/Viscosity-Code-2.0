@@ -1,7 +1,7 @@
 use crate::{
     AgentAdapter, EventSink, Outcome, TurnHandle, TurnRequest,
     adapters::{
-        acp::{AcpAdapter, CUSTOM_KEY, custom_agents},
+        acp::{AcpAdapter, CUSTOM_KEY, stored_agents},
         claude_code::ClaudeCode,
         codex::Codex,
         http_api::HttpApi,
@@ -113,11 +113,13 @@ fn acp_adapters(
     settings: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<Vec<AcpAdapter>> {
     let mut adapters = AcpAdapter::builtins().to_vec();
+    let builtins = adapters.len();
     if let Some(overrides) = settings.get(crate::adapters::acp::OVERRIDES_KEY) {
         AcpAdapter::apply_overrides(&mut adapters, overrides)?;
     }
     if let Some(custom) = settings.get(CUSTOM_KEY) {
-        adapters.extend(custom_agents(custom)?);
+        let custom = stored_agents(&mut adapters, custom, "The custom agent list in Settings")?;
+        adapters.extend(custom);
     }
     if let Some(registry) = settings
         .get("extensions.registry")
@@ -128,7 +130,12 @@ fn acp_adapters(
                 .as_array()
                 .is_some_and(|values| values.iter().any(|value| value == "process"));
             if allowed {
-                for candidate in custom_agents(&entry["acpAgents"])? {
+                let contributed = stored_agents(
+                    &mut adapters[..builtins],
+                    &entry["acpAgents"],
+                    "An enabled extension",
+                )?;
+                for candidate in contributed {
                     if !adapters
                         .iter()
                         .any(|item| item.descriptor().id == candidate.descriptor().id)
@@ -167,6 +174,33 @@ impl SessionManager {
             let mut store = mutex(&store)?;
             for mut session in store.active_agents().map_err(db)? {
                 session.status = AgentStatus::Interrupted;
+                // Nobody can answer a request whose turn is gone: the host closes it, so
+                // no client offers an answer that would fail.
+                let mut open = Vec::new();
+                for entry in store
+                    .agent_events(&session.id, Some(0), None, u32::MAX)
+                    .map_err(db)?
+                {
+                    match entry.event {
+                        AgentEvent::PermissionRequested { request_id, .. } => open.push(request_id),
+                        AgentEvent::PermissionResolved { request_id, .. } => {
+                            open.retain(|id| *id != request_id);
+                        }
+                        _ => {}
+                    }
+                }
+                for request_id in open {
+                    store
+                        .agent_append(
+                            &mut session,
+                            &AgentEvent::PermissionResolved {
+                                request_id,
+                                decision: Decision::Deny,
+                                resolved_by: Some("host".into()),
+                            },
+                        )
+                        .map_err(db)?;
+                }
                 store
                     .agent_append(
                         &mut session,
@@ -282,6 +316,13 @@ impl SessionManager {
             arena_id: None,
             handoff_from: Some(source.id),
             handoff: Some(Box::new(handoff)),
+            effort: None,
+            lifecycle: SessionLifecycle::Created,
+            environment: None,
+            branch: None,
+            worktree: None,
+            task: None,
+            last_error: None,
         };
         store.agent_insert(&session).map_err(db)?;
         drop(store);
@@ -455,6 +496,13 @@ impl SessionManager {
             task_kind: req.task_kind.unwrap_or_default(),
             handoff_from: None,
             handoff: None,
+            effort: None,
+            lifecycle: SessionLifecycle::Created,
+            environment: None,
+            branch: None,
+            worktree: None,
+            task: None,
+            last_error: None,
         };
         store.agent_insert(&session).map_err(db)?;
         drop(store);
@@ -550,6 +598,20 @@ impl SessionManager {
                 }
                 session.model = model;
             }
+        }
+        if let Some(effort) = req.effort {
+            let effort = clean(Some(effort));
+            if let Some(choice) = &effort
+                && !store
+                    .agent_session_options(&session.id)
+                    .map_err(db)?
+                    .is_some_and(|options| options.efforts.iter().any(|item| item.id == *choice))
+            {
+                return Err(RpcError::invalid_params(
+                    "This agent did not offer that reasoning effort",
+                ));
+            }
+            session.effort = effort;
         }
         if let Some(persona) = req.persona_id {
             session.persona_id = clean(Some(persona));
@@ -799,6 +861,7 @@ impl SessionManager {
             prompt,
             model: session.model.clone(),
             permission_mode: session.permission_mode.clone(),
+            effort: session.effort.clone(),
             instructions: session.instructions.clone(),
             vendor_session_id: session.vendor_session_id.clone(),
             first_turn: session.vendor_session_id.is_none(),
@@ -813,7 +876,10 @@ impl SessionManager {
             && session.review_of.is_none()
             && session.arena_id.is_none()
             && selected.descriptor().kind != "http-api"
-            && !matches!(session.permission_mode.as_str(), "plan" | "read-only")
+            // Only a native CLI's read-only mode skips the checkpoint: the host itself
+            // launches it in that mode. An ACP mode id is the agent's own word, whoever
+            // chose it, and proves nothing about writes.
+            && (selected_acp || !matches!(session.permission_mode.as_str(), "plan" | "read-only"))
             && let Some(before) = self.before_turn.get()
         {
             before(&session).err()
@@ -1062,6 +1128,12 @@ impl SessionManager {
 
     fn changed(&self, session: &AgentSession) {
         (self.emit)(Event::Session(Box::new(session.clone())));
+    }
+    /// Publishes a session as the store derives it now. For a change no session event
+    /// carries: its mission was paused or resumed, which changes its lifecycle.
+    pub fn republish(&self, id: &str) -> Result<()> {
+        self.changed(&self.session(id)?);
+        Ok(())
     }
     pub fn record_event(&self, id: &str, event: AgentEvent) -> Result<()> {
         let _jobs = mutex(&self.jobs)?;

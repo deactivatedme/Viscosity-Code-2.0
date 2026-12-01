@@ -25,11 +25,13 @@ export function defaultAdapter(
     );
   if (explicit) return adapters.find((item) => item.descriptor.id === explicit);
   const id = resolveAdapterId(preferred || "claude-acp", showCli);
+  // Cursor is optional: it is used when the user chose it, never as a fallback.
+  const fallback = pool.filter((item) => item.descriptor.id !== "cursor-acp");
   return (
     find(id) ??
-    pool.find((item) => item.status.installed) ??
+    fallback.find((item) => item.status.installed) ??
     find(id, false) ??
-    pool[0]
+    fallback[0]
   );
 }
 

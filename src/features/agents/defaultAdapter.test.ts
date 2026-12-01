@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
 import type { AgentAdapterInfo } from "../../protocol/generated/AgentAdapterInfo";
+import { capabilityLabels } from "./sessionFacts";
+import type { CapabilityManifest } from "../../protocol/generated/CapabilityManifest";
 import { arenaDefaults, defaultAdapter } from "./defaultAdapter";
 
 function adapter(id: string, installed = true): AgentAdapterInfo {
@@ -17,6 +19,9 @@ function adapter(id: string, installed = true): AgentAdapterInfo {
         permissionPrompts: false,
         modelSelection: false,
         personaInjection: "none",
+        manifest: Object.fromEntries(
+          Object.keys(capabilityLabels).map((key) => [key, "supported"]),
+        ) as CapabilityManifest,
       },
     },
     status: {
@@ -69,4 +74,28 @@ test("unset starts with Claude Code over ACP and Arena prefers distinct tool fam
       .slice(0, 2)
       .map(({ descriptor }) => descriptor.id),
   ).toEqual(["codex", "claude-acp"]);
+});
+
+test("Cursor is optional: it is never the default unless the user chose it", () => {
+  // The host lists Cursor first. Claude Code's adapter is not installed here.
+  const items = [
+    adapter("cursor-acp"),
+    adapter("claude-acp", false),
+    adapter("opencode-acp"),
+    adapter("grok-acp"),
+  ];
+  expect(defaultAdapter(items, "", false)?.descriptor.id).toBe("opencode-acp");
+  // With nothing else installed the preferred agent is offered, not Cursor.
+  const onlyCursor = [adapter("cursor-acp"), adapter("claude-acp", false)];
+  expect(defaultAdapter(onlyCursor, "", false)?.descriptor.id).toBe(
+    "claude-acp",
+  );
+  expect(defaultAdapter([adapter("cursor-acp")], "", false)).toBeUndefined();
+  expect(
+    arenaDefaults(items, "", false).map(({ descriptor }) => descriptor.id)[0],
+  ).toBe("opencode-acp");
+  // The user's own choice is honoured.
+  expect(defaultAdapter(items, "cursor-acp", false)?.descriptor.id).toBe(
+    "cursor-acp",
+  );
 });

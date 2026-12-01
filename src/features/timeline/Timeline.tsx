@@ -22,6 +22,7 @@ import { gitPath } from "../git/status";
 import { showError } from "../../shell/toasts";
 import { useAction } from "../../shell/useAction";
 import styles from "./timeline.module.css";
+import { lifecycleText } from "../agents/sessionFacts";
 
 const labels: Record<string, string> = {
   message: "Message",
@@ -254,7 +255,12 @@ export function Timeline({
               entry={entry}
               index={index}
               active={active === index}
-              secondary={[adapter, mission, entry.taskKey]
+              secondary={[
+                adapter,
+                session && lifecycleText(session, false),
+                mission,
+                entry.taskKey,
+              ]
                 .filter(Boolean)
                 .join(" · ")}
               open={() => open(entry)}

@@ -22,6 +22,7 @@ import type { AgentUI } from "./AgentUI";
 import { codeshareStore } from "../codeshare/store";
 import { ProposalBadge } from "../codeshare/SharedSessions";
 import styles from "./agents.module.css";
+import { lifecycleText } from "./sessionFacts";
 
 function relative(timestamp: string) {
   const minutes = Math.max(
@@ -44,7 +45,8 @@ export function AgentSidebar({
   ui: AgentUI;
   chat?: boolean;
 }) {
-  const { adapters, sessions, selected, probing, query } = agentStore();
+  const { adapters, sessions, selected, probing, query, recovering } =
+    agentStore();
   const [showMissionSessions, setShowMissionSessions] = useState(false);
   const [showArenaSessions, setShowArenaSessions] = useState(false);
   const missions = missionStore((state) => state.missions);
@@ -346,7 +348,12 @@ export function AgentSidebar({
                 )}
                 {!chat && (
                   <small>
-                    {label} · {relative(session.updatedAt)}
+                    {label} ·{" "}
+                    {lifecycleText(
+                      session,
+                      recovering && selected?.id === session.id,
+                    )}{" "}
+                    · {relative(session.updatedAt)}
                     {mission && ` · ${mission.title}`}
                   </small>
                 )}

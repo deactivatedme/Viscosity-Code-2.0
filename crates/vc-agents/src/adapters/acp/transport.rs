@@ -1,6 +1,6 @@
 use super::{
-    MANAGED,
-    config::{self, Setup},
+    AcpAdapter, MANAGED, UsageField,
+    config::{self, EFFORT, Setup},
     updates::Updates,
 };
 use crate::{EventSink, Outcome, TurnHandle, TurnRequest, adapters::safe_value, process};
@@ -33,6 +33,12 @@ struct Initialize {
     agent_capabilities: Capabilities,
     #[serde(default)]
     auth_methods: Vec<AuthMethod>,
+    agent_info: Option<AgentInfo>,
+}
+
+#[derive(Deserialize)]
+struct AgentInfo {
+    version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -57,6 +63,9 @@ struct ResponseError {
 #[serde(rename_all = "camelCase")]
 struct PromptResult {
     stop_reason: String,
+    usage: Option<Value>,
+    #[serde(rename = "_meta")]
+    meta: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +149,13 @@ struct Connection {
     cancelled: bool,
     sink: EventSink,
     updates: Updates,
+    /// The model and mode the agent last reported, to notice when it changes them itself.
+    model: Option<String>,
+    mode: Option<String>,
+    /// The choices of the session's model and mode selectors: the only values an
+    /// agent-initiated change is followed to.
+    models: Vec<String>,
+    modes: Vec<String>,
 }
 
 impl Connection {
@@ -200,7 +216,7 @@ impl Connection {
                 Some((request_id, decision, option_id)) = self.replies.recv() => {
                     if let Some(wire_id) = self.requests.remove(&request_id) {
                         self.write(json!({"jsonrpc":"2.0","id":wire_id,"result":{"outcome":{"outcome":"selected","optionId":option_id}}})).await?;
-                        self.sink.event(AgentEvent::PermissionResolved { request_id, decision });
+                        self.sink.event(AgentEvent::PermissionResolved { request_id, decision, resolved_by: None });
                     }
                 }
                 line = self.output.next_line() => {
@@ -279,13 +295,68 @@ impl Connection {
         } else {
             if method == "session/update" {
                 if prompting && frame["params"]["sessionId"].as_str() == self.session.as_deref() {
-                    self.updates
-                        .handle(frame["params"]["update"].clone(), &self.sink);
+                    let update = &frame["params"]["update"];
+                    // OpenCode projects a child session's updates onto the parent. A
+                    // child's mode, model and reply text are not the session's; its tool
+                    // calls are shown.
+                    let child = update["_meta"]["opencode/child-session"].is_object();
+                    let tool = update["sessionUpdate"]
+                        .as_str()
+                        .is_some_and(|kind| kind.starts_with("tool_call"));
+                    if !child {
+                        self.selection_changed(update);
+                    }
+                    if !child || tool {
+                        self.updates.handle(update.clone(), &self.sink);
+                    }
                 }
             } else {
-                self.diagnostic("Unrecognized ACP notification");
+                // Agents send notifications outside ACP (Grok Build's `_x.ai/...` and the
+                // leader's bare `x.ai/leader_reconnected`). They are not part of the turn.
+                tracing::debug!(method, "Ignored a notification outside ACP");
             }
             Ok(())
+        }
+    }
+
+    /// The agent changed the session's mode or model itself: the session follows, so the
+    /// next turn does not set the old value again. Only a choice of the session's own
+    /// selector is followed: an agent that advertised no modes cannot name one.
+    fn selection_changed(&mut self, update: &Value) {
+        let (mut model, mut mode) = (None, None);
+        match update["sessionUpdate"].as_str() {
+            Some("current_mode_update") => mode = update["currentModeId"].as_str(),
+            Some("config_option_update") => {
+                for option in update["configOptions"].as_array().into_iter().flatten() {
+                    let value = option["currentValue"].as_str();
+                    match option["category"].as_str() {
+                        Some("mode") => mode = value,
+                        Some("model") => model = value,
+                        _ => {}
+                    }
+                }
+            }
+            _ => return,
+        }
+        let mut changed = false;
+        for (current, new, choices) in [
+            (&mut self.model, model, &self.models),
+            (&mut self.mode, mode, &self.modes),
+        ] {
+            if let Some(new) = new
+                && current.as_deref() != Some(new)
+                && choices.iter().any(|choice| choice == new)
+            {
+                *current = Some(process::filtered(new));
+                changed = true;
+            }
+        }
+        if changed && let Some(session) = &self.session {
+            self.sink.event(AgentEvent::SessionStarted {
+                vendor_session_id: session.clone(),
+                model: self.model.clone(),
+                permission_mode: self.mode.clone(),
+            });
         }
     }
 
@@ -297,18 +368,15 @@ impl Connection {
             self.sink.event(AgentEvent::PermissionResolved {
                 request_id,
                 decision: Decision::Deny,
+                resolved_by: Some("host".into()),
             });
             self.write(cancelled_permission(&wire_id)).await?;
         }
         Ok(())
     }
 
-    async fn run(
-        &mut self,
-        req: TurnRequest,
-        vendor: &str,
-        cursor: bool,
-    ) -> Result<String, Failure> {
+    async fn run(&mut self, req: TurnRequest, agent: &AcpAdapter) -> Result<String, Failure> {
+        let (vendor, cursor) = (agent.name.as_str(), agent.reuse_auth);
         let initialized: Initialize = self.request("initialize", json!({
             "protocolVersion": VERSION,
             "clientCapabilities": {"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
@@ -318,6 +386,23 @@ impl Connection {
             return Err(Failure::Protocol(format!(
                 "ACP protocol version mismatch: client {VERSION}, {vendor} {}",
                 initialized.protocol_version
+            )));
+        }
+        if let Some(minimum) = agent.min_major
+            && let Some(version) = initialized
+                .agent_info
+                .as_ref()
+                .and_then(|info| info.version.as_deref())
+            && let Some(major) = version
+                .trim_start_matches('v')
+                .split('.')
+                .next()
+                .and_then(|major| major.parse::<u32>().ok())
+            && major < minimum
+        {
+            return Err(Failure::Protocol(format!(
+                "{vendor} {} is not supported. Install {vendor} {minimum} or newer.",
+                process::filtered(version)
             )));
         }
         let resume = initialized.agent_capabilities.load_session;
@@ -333,7 +418,10 @@ impl Connection {
             "session/new"
         };
         // Cursor's advertised cursor_login method reuses previously cached CLI auth.
-        // Retry only when Cursor explicitly requests authentication.
+        // Retry only when Cursor explicitly requests authentication. No other agent is ever
+        // sent `authenticate`: a key or token method would write the user's key into the
+        // vendor's own files (Grok Build's `xai.api_key` does). An agent that answers
+        // `auth_required` is reported as not signed in.
         let setup: Setup = match self.request(method, params.clone()).await {
             Err(Failure::Vendor(e))
                 if e.code == -32000
@@ -364,9 +452,11 @@ impl Connection {
             .filter(|_| method == "session/load");
         let mut model_selector = setup.selector("model", prior);
         let mut mode_selector = setup.selector("mode", prior);
+        let mut effort_selector = setup.selector(EFFORT, prior);
         for (selector, desired) in [
             (&mut model_selector, req.model.as_deref()),
             (&mut mode_selector, Some(req.permission_mode.as_str())),
+            (&mut effort_selector, req.effort.as_deref()),
         ] {
             if let Some(selector) = selector
                 && let Some(desired) = desired
@@ -383,14 +473,30 @@ impl Connection {
             .as_ref()
             .and_then(|selector| selector.current.clone())
             .unwrap_or_else(|| MANAGED.into());
+        self.model.clone_from(&model);
+        self.mode = Some(mode.clone());
+        self.models = model_selector
+            .as_ref()
+            .map(config::Selector::ids)
+            .unwrap_or_default();
+        self.modes = mode_selector
+            .as_ref()
+            .map(config::Selector::ids)
+            .unwrap_or_default();
         self.sink.event(AgentEvent::SessionStarted {
             vendor_session_id: session.clone(),
             model,
             permission_mode: Some(mode),
         });
-        self.sink.event(AgentEvent::SessionOptions {
-            options: config::options(resume, model_selector, mode_selector),
-        });
+        // What the manifest left to the session is known now: the agent accepted the
+        // session, said whether it loads sessions, and listed its models or did not.
+        let mut capabilities = agent.manifest();
+        capabilities.authentication = CapabilitySupport::Supported;
+        capabilities.session_resumption = crate::adapters::support(resume);
+        capabilities.model_discovery = crate::adapters::support(model_selector.is_some());
+        let mut options = config::options(resume, model_selector, mode_selector, effort_selector);
+        options.capabilities = Some(capabilities);
+        self.sink.event(AgentEvent::SessionOptions { options });
         let prompt = match req.instructions.filter(|_| req.first_turn) {
             Some(instructions) => format!(
                 "<viscosity-session-instructions>\n{instructions}\n</viscosity-session-instructions>\n\n{}",
@@ -404,8 +510,53 @@ impl Connection {
                 json!({"sessionId":session,"prompt":[{"type":"text","text":prompt}]}),
             )
             .await?;
+        if let Some(usage) = reported_usage(agent.usage, &result) {
+            self.sink.event(usage);
+        }
         Ok(result.stop_reason)
     }
+}
+
+/// The turn's usage where the agent reports it in a field read in its own source. Nothing
+/// is derived: a missing field stays unknown.
+fn reported_usage(field: UsageField, result: &PromptResult) -> Option<AgentEvent> {
+    let usage = match field {
+        UsageField::None => return None,
+        UsageField::Prompt => result.usage.as_ref()?,
+        UsageField::Meta => result.meta.as_ref()?.get("usage")?,
+    };
+    let count = |key: &str| usage.get(key).and_then(Value::as_u64);
+    let (input_tokens, output_tokens) = (count("inputTokens"), count("outputTokens"));
+    // Grok Build marks totals it could not complete; a partial total is not a report.
+    if (input_tokens.is_none() && output_tokens.is_none()) || usage["usageIsIncomplete"] == true {
+        return None;
+    }
+    let cached = count("cachedReadTokens");
+    // Cached input is already inside the input count when the agent's own total adds up
+    // without it; otherwise the two are kept apart.
+    let sum = input_tokens.unwrap_or(0) + output_tokens.unwrap_or(0);
+    let inside = cached.is_some()
+        && count("totalTokens").is_some_and(|total| {
+            total == sum || total == sum + count("reasoningTokens").unwrap_or(0)
+        });
+    // 1e10 ticks are one US dollar. A partial cost is not a cost.
+    let cost_usd = (usage["costIsPartial"] != true)
+        .then(|| count("costUsdTicks"))
+        .flatten()
+        .map(|ticks| ticks as f64 / 1e10);
+    Some(AgentEvent::Usage {
+        provenance: Provenance::Reported,
+        input_tokens,
+        input_tokens_include_cache: inside.then_some(true),
+        output_tokens,
+        cache_read_tokens: cached,
+        cache_write_tokens: count("cacheCreationTokens"),
+        cost_usd,
+        cost_provenance: None,
+        account_attribution: None,
+        context_window: None,
+        share: None,
+    })
 }
 
 fn cancelled_permission(id: &Value) -> Value {
@@ -414,15 +565,15 @@ fn cancelled_permission(id: &Value) -> Value {
 
 pub fn start(
     path: PathBuf,
-    args: &[String],
-    vendor: String,
-    cursor: bool,
+    agent: AcpAdapter,
     req: TurnRequest,
     sink: EventSink,
 ) -> Result<Box<dyn TurnHandle>, RpcError> {
+    let vendor = agent.name.clone();
     let mut command = process::command(&path)?;
     command
-        .args(args)
+        .args(&agent.args)
+        .envs(agent.env.iter().copied())
         .current_dir(&req.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -459,6 +610,10 @@ pub fn start(
         cancelled: false,
         sink: sink.clone(),
         updates: Updates::default(),
+        model: None,
+        mode: None,
+        models: Vec::new(),
+        modes: Vec::new(),
     };
     tokio::spawn(async move {
         let stderr = tokio::spawn(async move {
@@ -471,7 +626,7 @@ pub fn start(
             process::scrub(String::from_utf8_lossy(&tail).trim())
         });
         let start = Instant::now();
-        let result = connection.run(req, &vendor, cursor).await;
+        let result = connection.run(req, &agent).await;
         connection.updates.flush(&sink);
         let _ =
             tokio::time::timeout(Duration::from_millis(200), connection.resolve_pending()).await;

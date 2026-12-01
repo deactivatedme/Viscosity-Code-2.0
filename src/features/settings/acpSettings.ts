@@ -15,6 +15,8 @@ export function validCustomAgents(value: unknown): value is CustomAgent[] {
     "codex-acp",
     "cursor-acp",
     "antigravity-acp",
+    "opencode-acp",
+    "grok-acp",
   ]);
   for (const item of value as unknown[]) {
     if (

@@ -69,7 +69,12 @@ impl Host {
             .iter()
             .find(|mode| matches!(mode.id.as_str(), "plan" | "read-only" | "read_only"))
             .map(|mode| mode.id.clone())
-            .unwrap_or(adapter.default_mode);
+            .unwrap_or_else(|| adapter.default_mode.clone());
+        if let Some(gap) =
+            vc_orchestrator::role_gap(&adapter, vc_orchestrator::RoleKind::Reviewer, &mode)
+        {
+            return Err(RpcError::invalid_params(gap));
+        }
         let root = self.agents.root(&source.workspace_id)?;
         let cwd = lock(&self.paths)?
             .resolve(root)?

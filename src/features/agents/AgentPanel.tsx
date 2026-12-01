@@ -41,17 +41,11 @@ import {
   SessionShareToggle,
 } from "../codeshare/SharedSessions";
 import styles from "./agents.module.css";
-
-const statusLabels = {
-  idle: "Idle",
-  running: "Running",
-  awaitingPermission: "Awaiting permission",
-  interrupted: "Interrupted",
-  error: "Error",
-};
+import { SessionFacts } from "./SessionDetails";
+import { lifecycleText, usageNote } from "./sessionFacts";
 
 export function AgentStatusBar() {
-  const { selected, adapters, events } = agentStore();
+  const { selected, adapters, events, recovering } = agentStore();
   const limit = stackStore((state) =>
     state.limits.find((item) => item.adapterId === selected?.adapterId),
   );
@@ -60,17 +54,17 @@ export function AgentStatusBar() {
     ({ descriptor }) => descriptor.id === selected.adapterId,
   )?.descriptor;
   const label = descriptor?.name ?? selected.adapterId;
-  // ACP adapters report no usage or limits; never show another adapter's numbers.
+  // ACP adapters report no limits; never show another adapter's numbers.
   const acp = descriptor?.kind === "acp";
   return (
     <>
       <span>
         {label} · {selected.model || "Default"}
       </span>
-      <span>{statusLabels[selected.status]}</span>
+      <span>{lifecycleText(selected, recovering)}</span>
       <span>ctx {contextUsage(events)}</span>
       {acp ? (
-        <span>Usage unavailable for this agent</span>
+        <span>{usageNote(descriptor?.capabilities.manifest)}</span>
       ) : (
         limit && (
           <span
@@ -87,9 +81,12 @@ export function AgentStatusBar() {
 export function AgentPanel({
   ui,
   chat = false,
+  server,
 }: {
   ui: AgentUI;
   chat?: boolean;
+  /** The name of the attached server this panel's sessions run on; absent when local. */
+  server?: string;
 }) {
   const {
     selected,
@@ -99,6 +96,7 @@ export function AgentPanel({
     fetching,
     sessionOptions,
     policy,
+    recovering,
   } = agentStore();
   const editorLayout = editorStore((state) => state.layout);
   const guest = codeshareStore((state) => state.controller?.guest === true);
@@ -444,6 +442,23 @@ export function AgentPanel({
           </datalist>
         </>
       )}
+      {!!sessionOptions?.efforts?.length && (
+        <div className={styles.headerMode}>
+          <Select
+            disabled={running}
+            label="Reasoning effort"
+            value={selected.effort ?? sessionOptions.effort ?? ""}
+            options={sessionOptions.efforts.map(({ id }) => id)}
+            format={(id) =>
+              sessionOptions.efforts.find((effort) => effort.id === id)?.name ??
+              "Agent default"
+            }
+            onChange={(effort) =>
+              void update({ sessionId: selected.id, effort })
+            }
+          />
+        </div>
+      )}
       {adapter && (
         <div className={styles.headerMode}>
           <Select
@@ -735,6 +750,15 @@ export function AgentPanel({
               )}
             </div>
             {!chat && !guest && options}
+            {!guest && (
+              <SessionFacts
+                session={selected}
+                server={server}
+                recovering={recovering}
+                manifest={adapter?.capabilities.manifest}
+                settled={sessionOptions?.capabilities}
+              />
+            )}
             {!chat && !guest && selected.lastSeq === 0 && !running && (
               <RoutingHint key={selected.id} ui={ui} session={selected} />
             )}

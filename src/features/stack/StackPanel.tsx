@@ -145,9 +145,13 @@ function Tools({ ui }: { ui: StackUI }) {
                   )}
                   {status.installed &&
                     (descriptor.kind === "native-cli" ||
-                      ["cursor-acp", "antigravity-acp", "devin-acp"].includes(
-                        descriptor.id,
-                      )) && (
+                      [
+                        "cursor-acp",
+                        "antigravity-acp",
+                        "devin-acp",
+                        "opencode-acp",
+                        "grok-acp",
+                      ].includes(descriptor.id)) && (
                       <Action
                         command={`stack.signin.${descriptor.id}`}
                         label="Sign In in Terminal"

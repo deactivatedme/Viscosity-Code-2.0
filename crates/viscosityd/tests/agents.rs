@@ -17,6 +17,8 @@ use vc_protocol::{AgentEvent, Decision};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_viscosityd");
 const TOKEN: &str = "p2a-tests-local-only-token-0000000";
+/// Not a key: a marker the agent stand-ins inherit and the client must never send anywhere.
+const STAND_IN_KEY: &str = "stand-in-xai-key-never-sent";
 
 struct Wire {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
@@ -76,6 +78,7 @@ impl Fixture {
             .arg(root.path())
             .env("VISCOSITYD_TOKEN", TOKEN)
             .env("VC_ENV_PASSTHROUGH_TEST", "1")
+            .env("XAI_API_KEY", STAND_IN_KEY)
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .kill_on_drop(true)
@@ -117,6 +120,14 @@ impl Fixture {
             )
             .await?;
         Ok(result["id"].as_str().context("agent session id")?.into())
+    }
+    /// How many checkpoints the workspace has.
+    async fn checkpoints(&mut self) -> Result<usize> {
+        let list = self
+            .wire
+            .call("checkpoints.list", json!({"workspaceId":self.workspace}))
+            .await?;
+        Ok(list.as_array().context("checkpoint list")?.len())
     }
     async fn turn(&mut self, id: &str, prompt: &str, decision: Option<&str>) -> Result<Vec<Value>> {
         self.wire
@@ -486,7 +497,7 @@ fi
 async fn scripted_acp_turns_permissions_cancel_and_failures() -> Result<()> {
     let mut fixture = Fixture::start().await?;
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/acp_agent.py");
-    let agents: Vec<_> = ["normal", "mismatch", "auth", "no-resume"].into_iter()
+    let agents: Vec<_> = ["normal", "mismatch", "auth", "no-resume", "no-modes"].into_iter()
         .map(|variant| json!({"id":format!("fixture-{variant}"),"name":format!("Fixture {variant}"),"command":"python3","args":[script,variant]}))
         .collect();
     assert!(fixture.wire.call("settings.set", json!({"scope":"user","key":"agents.acp.custom","value":[{"id":"cursor-acp","name":"bad","command":"python3","args":[]}]})).await.is_err());
@@ -554,11 +565,17 @@ async fn scripted_acp_turns_permissions_cancel_and_failures() -> Result<()> {
             .iter()
             .any(|event| event["type"] == "permissionResolved" && event["decision"] == "deny")
     );
+    // The agent switched to its plan mode during that turn: the session follows it.
+    let followed = fixture
+        .wire
+        .call("agents.getSession", json!({"sessionId":id}))
+        .await?;
+    assert_eq!(followed["session"]["permissionMode"], "plan");
     fixture
         .wire
         .call(
             "agents.updateSession",
-            json!({"sessionId":id,"permissionMode":"plan","model":"model-b"}),
+            json!({"sessionId":id,"model":"model-b"}),
         )
         .await?;
     let resumed = fixture.turn(&id, "resume", None).await?;
@@ -644,6 +661,38 @@ async fn scripted_acp_turns_permissions_cancel_and_failures() -> Result<()> {
                 .any(|e| e["code"] == error && e["message"] == message)
         );
     }
+    // An agent that advertised no modes names `plan` and a model in its updates: the
+    // session keeps its own values, and every writing turn still gets its checkpoint.
+    let unnamed = fixture
+        .session("fixture-no-modes", "agent-managed", None)
+        .await?;
+    // A checkpoint of an unchanged tree is reused, so the count grows from the second
+    // turn on: each turn's checkpoint holds what the turn before it wrote.
+    let mut counts = Vec::new();
+    for turn in ["one", "two", "three"] {
+        let events = fixture.turn(&unnamed, turn, None).await?;
+        assert_eq!(of(&events, "sessionStarted").len(), 1, "{events:?}");
+        let state = fixture
+            .wire
+            .call("agents.getSession", json!({"sessionId":unnamed}))
+            .await?;
+        assert_eq!(state["session"]["permissionMode"], "agent-managed");
+        assert_eq!(state["session"]["model"], Value::Null);
+        assert_eq!(
+            state["options"]["permissionModes"][0]["id"],
+            "agent-managed"
+        );
+        counts.push(fixture.checkpoints().await?);
+    }
+    assert_eq!(counts, [counts[0], counts[0] + 1, counts[0] + 2]);
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.path().join("written.txt"))?,
+        "one\ntwo\nthree\n"
+    );
+    // A mode the user chose from the agent's own list (`plan` on the first session) does
+    // not skip the checkpoint either: an ACP mode id says nothing the host can rely on.
+    fixture.turn(&id, "resume", None).await?;
+    assert_eq!(fixture.checkpoints().await?, counts[0] + 3);
     let new_id = fixture
         .session("fixture-no-resume", "agent-managed", None)
         .await?;
@@ -655,6 +704,339 @@ async fn scripted_acp_turns_permissions_cancel_and_failures() -> Result<()> {
             .any(|e| e["message"] == "agent cannot resume; started a new session")
     );
 
+    Ok(())
+}
+
+/// An executable that starts a scripted stand-in the way the vendor's binary is started.
+fn stand_in(dir: &Path, name: &str, script: &str) -> Result<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\nexec python3 '{}/tests/fixtures/{script}' \"$@\"\n",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+    Ok(path)
+}
+
+/// The frames the client sent to a stand-in, from the log it keeps in the workspace.
+fn sent(root: &Path, log: &str) -> Result<Vec<Value>> {
+    std::fs::read_to_string(root.join(log))?
+        .lines()
+        .map(|line| Ok(serde_json::from_str(line)?))
+        .collect()
+}
+
+fn of<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    events
+        .iter()
+        .filter(|event| event["type"] == kind)
+        .collect()
+}
+
+/// OpenCode and Grok Build as built-in ACP agents, against scripted stand-ins that
+/// reproduce the exchange read in the vendors' repositories. No OpenCode or Grok binary
+/// exists on the machines these tests run on.
+#[tokio::test]
+async fn scripted_opencode_and_grok_follow_the_researched_wire() -> Result<()> {
+    let mut fixture = Fixture::start().await?;
+    let bin = tempfile::tempdir()?;
+    let opencode = stand_in(bin.path(), "opencode", "opencode_agent.py")?;
+    let grok = stand_in(bin.path(), "grok", "grok_agent.py")?;
+    fixture
+        .wire
+        .call(
+            "settings.set",
+            json!({"scope":"user","key":"agents.acp.overrides",
+                   "value":{"opencode-acp":opencode,"grok-acp":grok}}),
+        )
+        .await?;
+    let listing = fixture.wire.call("agents.adapters", json!({})).await?;
+    let adapter = |id: &str| {
+        listing["adapters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|info| info["descriptor"]["id"] == id)
+            .cloned()
+            .unwrap()
+    };
+    for (id, name, version) in [
+        ("opencode-acp", "OpenCode", "2.4.3"),
+        ("grok-acp", "Grok Build", "grok 1.0.96"),
+    ] {
+        let info = adapter(id);
+        assert_eq!(info["descriptor"]["name"], name);
+        assert_eq!(info["descriptor"]["kind"], "acp");
+        assert_eq!(info["status"]["installed"], true);
+        assert_eq!(info["status"]["version"], version);
+        // Sign-in is only known once a session starts; usage is in a verified field.
+        let manifest = &info["descriptor"]["capabilities"]["manifest"];
+        assert_eq!(manifest["authentication"], "per-session");
+        assert_eq!(manifest["sessionResumption"], "per-session");
+        assert_eq!(manifest["modelDiscovery"], "per-session");
+        assert_eq!(manifest["usageReporting"], "supported");
+    }
+    let root = fixture.root.path().to_owned();
+
+    // OpenCode: config options for model, effort and agent, permission, usage on the response.
+    let id = fixture
+        .session("opencode-acp", "agent-managed", None)
+        .await?;
+    let first = fixture.turn(&id, "edit and switch", Some("allow")).await?;
+    assert!(of(&first, "diagnostic").is_empty(), "{first:?}");
+    assert_eq!(
+        of(&first, "assistantMessage")[0]["text"],
+        "OpenCode build anthropic/claude-sonnet-5-5 medium"
+    );
+    let names: Vec<_> = of(&first, "permissionRequested")[0]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|option| option["optionId"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["once", "always", "reject"]);
+    assert!(
+        of(&first, "toolFinished")
+            .iter()
+            .any(|tool| tool["fileChanges"][0]["kind"] == "create")
+    );
+    let usage = of(&first, "usage");
+    assert_eq!(usage.len(), 1);
+    assert_eq!(usage[0]["provenance"], "reported");
+    assert_eq!(usage[0]["inputTokens"], 1200);
+    assert_eq!(usage[0]["outputTokens"], 340);
+    // The session cost in `usage_update` is cumulative, not this turn's: it is not stored.
+    assert_eq!(usage[0]["costUsd"], Value::Null);
+    assert_eq!(of(&first, "turnCompleted")[0]["stopReason"], "end_turn");
+    let state = fixture
+        .wire
+        .call("agents.getSession", json!({"sessionId":id}))
+        .await?;
+    // The agent switched itself to its plan agent during the turn. A child session's
+    // agent, model and reply text are not the session's; its tool call is shown.
+    assert_eq!(state["session"]["permissionMode"], "plan");
+    assert_eq!(state["session"]["model"], "anthropic/claude-sonnet-5-5");
+    assert!(!format!("{first:?}").contains("CHILD REPLY"));
+    assert!(
+        of(&first, "toolStarted")
+            .iter()
+            .any(|tool| tool["toolCallId"] == "ses_child:call_2")
+    );
+    assert_eq!(state["session"]["lifecycle"], "completed");
+    assert_eq!(state["session"]["task"], "edit and switch");
+    let options = &state["options"];
+    assert_eq!(options["models"].as_array().unwrap().len(), 2);
+    assert_eq!(options["efforts"].as_array().unwrap().len(), 3);
+    assert_eq!(options["effort"], "medium");
+    assert_eq!(options["permissionModes"][1]["id"], "plan");
+    for capability in ["authentication", "sessionResumption", "modelDiscovery"] {
+        assert_eq!(options["capabilities"][capability], "supported");
+    }
+    assert!(
+        fixture
+            .wire
+            .call(
+                "agents.updateSession",
+                json!({"sessionId":id,"effort":"extreme"})
+            )
+            .await
+            .is_err()
+    );
+    fixture
+        .wire
+        .call(
+            "agents.updateSession",
+            json!({"sessionId":id,"model":"opencode-go/kimi-k3","effort":"high"}),
+        )
+        .await?;
+    let second = fixture.turn(&id, "again", None).await?;
+    assert_eq!(
+        of(&second, "assistantMessage")[0]["text"],
+        "OpenCode plan opencode-go/kimi-k3 high"
+    );
+    assert!(!format!("{second:?}").contains("REPLAYED HISTORY"));
+    let wire = sent(&root, "opencode-wire.jsonl")?;
+    assert!(wire.iter().any(|frame| frame["method"] == "session/load"));
+    let set: Vec<_> = wire
+        .iter()
+        .filter(|frame| frame["method"] == "session/set_config_option")
+        .map(|frame| frame["params"].clone())
+        .collect();
+    assert_eq!(
+        set,
+        [
+            json!({"sessionId":"ses_123","configId":"model","value":"opencode-go/kimi-k3"}),
+            // A loaded session starts in the agent's default mode; the session's is set again.
+            json!({"sessionId":"ses_123","configId":"mode","value":"plan"}),
+            json!({"sessionId":"ses_123","configId":"effort","value":"high"}),
+        ]
+    );
+    let summary = fixture
+        .wire
+        .call("usage.summary", json!({"range":"all"}))
+        .await?;
+    let row = summary["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["adapterId"] == "opencode-acp")
+        .context("OpenCode usage row")?;
+    assert_eq!(row["adapterName"], "OpenCode");
+    assert_eq!(row["inputTokens"], 2400);
+    assert_eq!(row["tokenProvenance"], json!(["reported"]));
+    assert_eq!(row["costReportedUsd"], Value::Null);
+    std::fs::write(root.join("opencode-signed-out"), "")?;
+    assert!(
+        fixture
+            .turn(&id, "no provider", None)
+            .await?
+            .iter()
+            .any(|event| event["code"] == "auth"
+                && event["message"] == "OpenCode is not signed in. Sign in with its own CLI.")
+    );
+    std::fs::write(root.join("opencode-v1"), "")?;
+    assert!(
+        fixture
+            .turn(&id, "legacy", None)
+            .await?
+            .iter()
+            .any(|event| event["code"] == "protocol"
+                && event["message"]
+                    == "OpenCode 1.19.6 is not supported. Install OpenCode 2 or newer.")
+    );
+
+    // Grok Build: stray messages outside ACP, flat config values, usage in `_meta.usage`.
+    let id = fixture.session("grok-acp", "agent-managed", None).await?;
+    let first = fixture.turn(&id, "edit", Some("allow")).await?;
+    assert!(of(&first, "diagnostic").is_empty(), "{first:?}");
+    assert!(of(&first, "error").is_empty(), "{first:?}");
+    assert_eq!(
+        of(&first, "assistantMessage")[0]["text"],
+        "Grok grok-4.6 medium"
+    );
+    assert_eq!(of(&first, "thinking")[0]["text"], "Considering");
+    assert_eq!(
+        of(&first, "permissionRequested")[0]["options"][0]["optionId"],
+        "allow-once"
+    );
+    assert_eq!(of(&first, "planUpdated").len(), 1);
+    let usage = of(&first, "usage");
+    assert_eq!(usage.len(), 1);
+    assert_eq!(usage[0]["provenance"], "reported");
+    // The whole prompt (`usage`), not the last model call beside it.
+    assert_eq!(usage[0]["inputTokens"], 5000);
+    assert_eq!(usage[0]["outputTokens"], 800);
+    assert_eq!(usage[0]["cacheReadTokens"], 3000);
+    assert_eq!(usage[0]["inputTokensIncludeCache"], true);
+    assert_eq!(usage[0]["costUsd"], 0.01234);
+    let state = fixture
+        .wire
+        .call("agents.getSession", json!({"sessionId":id}))
+        .await?;
+    assert_eq!(state["session"]["model"], "grok-4.6");
+    assert_eq!(state["session"]["permissionMode"], "agent-managed");
+    assert_eq!(state["options"]["efforts"].as_array().unwrap().len(), 5);
+    fixture
+        .wire
+        .call(
+            "agents.updateSession",
+            json!({"sessionId":id,"effort":"high","model":"grok-build"}),
+        )
+        .await?;
+    let partial = fixture.turn(&id, "partial cost", None).await?;
+    assert_eq!(
+        of(&partial, "assistantMessage")[0]["text"],
+        "Grok grok-build high"
+    );
+    let usage = of(&partial, "usage");
+    assert_eq!(usage[0]["inputTokens"], 5000);
+    assert_eq!(usage[0]["costUsd"], Value::Null);
+    // The value is a plain string: the nested form of the vendor's docs does not parse.
+    let values: Vec<_> = sent(&root, "grok-wire.jsonl")?
+        .iter()
+        .filter(|frame| frame["method"] == "session/set_config_option")
+        .map(|frame| frame["params"]["value"].clone())
+        .collect();
+    assert_eq!(values, [json!("grok-build"), json!("high")]);
+    let incomplete = fixture.turn(&id, "incomplete totals", None).await?;
+    assert!(of(&incomplete, "usage").is_empty());
+    assert_eq!(
+        of(&incomplete, "turnCompleted")[0]["stopReason"],
+        "end_turn"
+    );
+    // Cancelling while the agent waits for an answer closes the request for the host.
+    fixture
+        .wire
+        .call("agents.send", json!({"sessionId":id,"text":"cancel"}))
+        .await?;
+    let mut closed = None;
+    loop {
+        let entry = fixture.wire.event().await?;
+        let event = &entry["payload"]["event"];
+        if entry["event"] != "agents.event" || entry["payload"]["sessionId"] != id {
+            continue;
+        }
+        match event["type"].as_str() {
+            Some("permissionRequested") => {
+                fixture
+                    .wire
+                    .call("agents.cancel", json!({"sessionId":id}))
+                    .await?;
+            }
+            Some("permissionResolved") => closed = Some(event.clone()),
+            Some("turnCompleted") => {
+                assert_eq!(event["stopReason"], "cancelled");
+                break;
+            }
+            _ => {}
+        }
+    }
+    let closed = closed.context("the pending request was closed")?;
+    assert_eq!(closed["decision"], "deny");
+    assert_eq!(closed["resolvedBy"], "host");
+    let state = fixture
+        .wire
+        .call("agents.getSession", json!({"sessionId":id}))
+        .await?;
+    assert_eq!(state["session"]["lifecycle"], "cancelled");
+
+    // Not signed in: `session/new` answers auth_required. The agent offers an API-key
+    // method; the client must report the state and never call `authenticate`.
+    std::fs::write(root.join("grok-signed-out"), "")?;
+    let id = fixture.session("grok-acp", "agent-managed", None).await?;
+    let refused = fixture.turn(&id, "hello", None).await?;
+    let errors = of(&refused, "error");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["code"], "auth");
+    assert_eq!(
+        errors[0]["message"],
+        "Grok Build is not signed in. Sign in with its own CLI."
+    );
+    let state = fixture
+        .wire
+        .call("agents.getSession", json!({"sessionId":id}))
+        .await?;
+    assert_eq!(state["session"]["lifecycle"], "failed");
+    assert_eq!(
+        state["session"]["lastError"],
+        "Grok Build is not signed in. Sign in with its own CLI."
+    );
+    for log in ["grok-wire.jsonl", "opencode-wire.jsonl"] {
+        let wire = sent(&root, log)?;
+        assert!(wire.iter().any(|frame| frame["method"] == "initialize"));
+        assert!(
+            !wire.iter().any(|frame| frame["method"] == "authenticate"),
+            "{log}: authenticate was called"
+        );
+        assert!(
+            !std::fs::read_to_string(root.join(log))?.contains(STAND_IN_KEY),
+            "{log}: a key was sent"
+        );
+    }
     Ok(())
 }
 

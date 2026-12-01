@@ -10,6 +10,7 @@ import { showToast } from "../../shell/toasts";
 import { useAction } from "../../shell/useAction";
 import { agentStore } from "../agents/AgentUI";
 import type { AgentUI } from "../agents/AgentUI";
+import { ON_TRUST, onTrust } from "../agents/sessionFacts";
 import { confirmMetered, meteredRequest } from "../stack/metered";
 import { gitPath } from "../git/status";
 import styles from "./review.module.css";
@@ -167,6 +168,10 @@ function ReviewDialog({
             }
             onChange={setReviewer}
           />
+          {onTrust(
+            options.find(({ descriptor }) => descriptor.id === reviewer)
+              ?.descriptor,
+          ) && <small>{ON_TRUST}</small>}
         </div>
         <label>
           Model

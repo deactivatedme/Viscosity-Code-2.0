@@ -92,6 +92,7 @@ impl Bridge {
         self.sink.event(AgentEvent::PermissionResolved {
             request_id: id.into(),
             decision,
+            resolved_by: None,
         });
         sender
             .send(Answer { decision, message })
@@ -107,6 +108,7 @@ impl Bridge {
             self.sink.event(AgentEvent::PermissionResolved {
                 request_id,
                 decision: Decision::Deny,
+                resolved_by: Some("host".into()),
             });
             let _ = sender.send(Answer {
                 decision: Decision::Deny,

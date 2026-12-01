@@ -294,12 +294,17 @@ test("chat streams with serif replies and opens, resizes and restores the workbe
   const picker = page.getByRole("menu", { name: "Agent options" });
   await expect(picker).toBeVisible();
   await expect(picker.getByText("Agent", { exact: true })).toBeVisible();
-  await expect(picker.getByText("Model", { exact: true })).toBeVisible();
+  // The session's agent is a native CLI: its model names are suggestions, not a reported list.
+  await expect(
+    picker.getByText("Suggested models", { exact: true }),
+  ).toBeVisible();
   await expect(picker.getByText("Mode", { exact: true })).toBeVisible();
   await expect(
     picker.getByRole("menuitemradio", { name: /Claude Code \(CLI\)/ }),
   ).toHaveAttribute("aria-checked", "true");
-  await expect(picker.getByText("Model", { exact: true })).toBeInViewport();
+  await expect(
+    picker.getByText("Suggested models", { exact: true }),
+  ).toBeInViewport();
   await page.waitForTimeout(250);
   await screenshot(page, "mono-dark-agent-picker.png");
   const more = picker.getByRole("button", { name: /More agents/ });

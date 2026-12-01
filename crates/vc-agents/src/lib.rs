@@ -25,6 +25,8 @@ pub struct TurnRequest {
     pub prompt: String,
     pub model: Option<String>,
     pub permission_mode: String,
+    /// The reasoning effort to select, for agents that advertise one.
+    pub effort: Option<String>,
     pub instructions: Option<String>,
     pub vendor_session_id: Option<String>,
     pub first_turn: bool,

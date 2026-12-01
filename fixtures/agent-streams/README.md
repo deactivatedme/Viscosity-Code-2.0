@@ -14,3 +14,7 @@ event structure.
 | `codex-tool.ndjson` | `codex exec --json -s workspace-write "<prompt>"`, includes `file_change` items (the write failed inside that sandbox; the failure shape is intentional test input) |
 | `acp-init-cursor.json` | response to ACP `initialize` (protocolVersion 1) from `cursor-agent acp` |
 | `acp-init-agy.json` | response to ACP `initialize` (protocolVersion 1) from `agy acp` |
+
+There is no captured `initialize` response for OpenCode or Grok Build: neither binary was available.
+Their exchanges are reproduced by scripted stand-ins written from the vendors' repositories
+(`crates/viscosityd/tests/fixtures/opencode_agent.py`, `grok_agent.py`), which are not captures.

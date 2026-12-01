@@ -533,3 +533,167 @@ async fn missions_conflict_retry_cancel_and_restart() {
     assert_eq!(state.mission.status, MissionStatus::Cancelled);
     assert!(Path::new(state.tasks[0].worktree_path.as_ref().unwrap()).exists());
 }
+
+/// Waits for `agents.sessionChanged` of `session` with the given lifecycle.
+async fn published(
+    events: &mut tokio::sync::broadcast::Receiver<EventEnvelope>,
+    session: &str,
+    lifecycle: &str,
+) {
+    crate::share_tests::wait_event(
+        events,
+        "agents.sessionChanged",
+        Duration::from_secs(10),
+        |payload| {
+            payload["session"]["id"] == session && payload["session"]["lifecycle"] == lifecycle
+        },
+    )
+    .await;
+}
+
+/// Pausing and resuming a mission changes the lifecycle of its task sessions without any
+/// event of their own: open clients must be told both times.
+#[tokio::test]
+async fn pausing_and_resuming_a_mission_publishes_its_task_sessions() {
+    let f = Fixture::new(Some(
+        json!({"hold":true,"tasks":[step("t1","slow.txt",&[])]}),
+    ))
+    .await;
+    let m = f
+        .start(
+            json!({"approvePlan":false,"approveMerges":false}),
+            false,
+            false,
+        )
+        .await;
+    f.wait_for_marker("t1.started").await;
+    let session = f.get(&m.id).await.tasks[0].session_id.clone().unwrap();
+    let mut events = f.host.subscribe();
+    f.host
+        .dispatch("missions.pause", json!({"missionId":m.id}))
+        .await
+        .unwrap();
+    // Its turn is still running: published at the pause, as running.
+    published(&mut events, &session, "running").await;
+    // The turn ends during the pause: the session is paused with its mission.
+    fs::File::create(f.marker("release")).unwrap();
+    published(&mut events, &session, "paused").await;
+    f.host
+        .dispatch("missions.resume", json!({"missionId":m.id}))
+        .await
+        .unwrap();
+    // Without a new event of its own, the session is published again as no longer paused.
+    published(&mut events, &session, "completed").await;
+    assert_eq!(
+        f.wait(&m.id, terminal).await.mission.status,
+        MissionStatus::Completed
+    );
+}
+
+#[tokio::test]
+async fn sessions_report_where_they_run_and_what_is_checked_out() {
+    let fixture = Fixture::new(None).await;
+    let host = &fixture.host;
+    let created = host
+        .dispatch(
+            "agents.createSession",
+            json!({"workspaceId":fixture.workspace,"adapterId":"claude-code"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created["branch"], "main");
+    assert_eq!(created["worktree"], Value::Null);
+    assert_eq!(created["lifecycle"], "created");
+    assert_eq!(
+        created["environment"],
+        hostname::get().unwrap().to_str().unwrap()
+    );
+    // A session whose working directory is a linked worktree names it and its branch.
+    let side = fixture._temp.path().join("side");
+    git(
+        &fixture.root,
+        &["worktree", "add", "-b", "side", side.to_str().unwrap()],
+    );
+    let side = vc_platform::canonicalize(&side).unwrap();
+    let in_side = serde_json::from_value::<AgentCreateParams>(
+        json!({"workspaceId":fixture.workspace,"adapterId":"claude-code","title":"Unregistered"}),
+    )
+    .unwrap();
+    let unregistered = host
+        .agents
+        .create(in_side, side.to_str().unwrap().to_owned())
+        .unwrap();
+    // A checkout outside the registered roots is not reported (PathPolicy).
+    let read = host
+        .dispatch("agents.getSession", json!({"sessionId":unregistered.id}))
+        .await
+        .unwrap();
+    assert_eq!(read["session"]["branch"], Value::Null);
+    assert_eq!(read["session"]["worktree"], Value::Null);
+    lock(&host.paths).unwrap().add_root(&side).unwrap();
+    let params = serde_json::from_value(
+        json!({"workspaceId":fixture.workspace,"adapterId":"claude-code","title":"In a worktree"}),
+    )
+    .unwrap();
+    let session = host
+        .agents
+        .create(params, side.to_str().unwrap().to_owned())
+        .unwrap();
+    let listed = host
+        .dispatch(
+            "agents.listSessions",
+            json!({"workspaceId":fixture.workspace}),
+        )
+        .await
+        .unwrap();
+    let listed = listed["sessions"].as_array().unwrap();
+    let in_worktree = listed
+        .iter()
+        .find(|item| item["id"] == session.id.as_str())
+        .unwrap();
+    assert_eq!(in_worktree["branch"], "side");
+    assert_eq!(in_worktree["worktree"], side.to_str().unwrap());
+    let main = listed
+        .iter()
+        .find(|item| item["id"] == created["id"])
+        .unwrap();
+    assert_eq!(main["branch"], "main");
+    assert_eq!(main["worktree"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_mission_refuses_a_reviewer_that_could_write_without_asking() {
+    let fixture = Fixture::new(Some(json!({}))).await;
+    let host = &fixture.host;
+    // Any executable makes the Codex CLI adapter count as installed; no turn is started.
+    host.dispatch(
+        "settings.set",
+        json!({"scope":"user","key":"agents.codex.executable","value":"/bin/sh"}),
+    )
+    .await
+    .unwrap();
+    let claude = |mode: &str| json!({"adapterId":"claude-code","permissionMode":mode});
+    let create = |reviewer: Value| {
+        host.dispatch(
+            "missions.create",
+            json!({"workspaceId":fixture.workspace,"goal":"Implement the fixture tasks.","options":{},
+                   "crew":{"planner":claude("plan"),"implementers":[claude("acceptEdits")],"reviewer":reviewer}}),
+        )
+    };
+    let refused = create(json!({"adapterId":"codex","permissionMode":"workspace-write"}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidParams);
+    assert_eq!(
+        refused.message,
+        "Codex (CLI) cannot be a reviewer in permission mode workspace-write: it could change files without asking and cannot run read-only that way. Choose a read-only mode or another adapter."
+    );
+    assert!(
+        host.dispatch("missions.list", json!({"workspaceId":fixture.workspace}))
+            .await
+            .unwrap()["missions"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}

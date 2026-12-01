@@ -606,17 +606,34 @@ read again; task output, which has no cursor, gets a line saying part of it is m
 
 **Adapters.** Integration kinds: `native-cli`, `acp`, `http-api`, and `cloud-api` (a vendor's
 cloud agent driven through its documented REST API; the work does not run on this machine).
-`AdapterCapabilities` covers the brief's fifteen capabilities, each `supported`, `unsupported`,
-or `per-session` (negotiated when a session starts). The orchestrator reads the manifest and
-refuses a role an adapter cannot fill. A new agent that speaks ACP is added as data (an
-argument vector), not code.
+`AdapterCapabilities.manifest` covers the brief's fifteen capabilities, each `supported`,
+`unsupported`, or `per-session` (negotiated when a session starts). It states what the
+integration delivers through this app, not what the vendor's product can do. For an ACP agent
+the `per-session` entries (sign-in, model list, resumption) are settled from its `initialize`
+and `session/new` answers and reported on the session (`AgentSessionOptions.capabilities`).
+The orchestrator reads the manifest and refuses a role an adapter cannot fill
+(`vc_orchestrator::role_gap`): an implementer needs filesystem operations; a reviewer must be
+unable to write, run in a read-only mode, or ask before each change. An ACP agent in
+`agent-managed` mode is accepted as a reviewer on trust: it supports approval requests, but the
+host cannot check that the agent's own configuration asks before each change, and the role
+editor and the shadow review dialog say so. A new agent that speaks
+ACP is added as data (an argument vector), not code. The ACP client never sends `authenticate`
+with a key or token method: an agent that answers `auth_required` is reported as not signed in.
 
 **Session lifecycle.** `AgentStatus` (the runtime state used by the scheduler) is unchanged. A
 session also reports `lifecycle`, derived from stored facts, with the brief's values: `created`
 (no turn yet), `connecting` (turn started, vendor session not yet confirmed), `running`,
 `waiting_for_approval`, `paused` (only a mission can pause), `interrupted`, `recovering` (the
 client is resynchronising after a reconnect), `completed`, `failed`, `cancelled`. The field is
-additive on the wire.
+additive on the wire. The store derives it whenever a session is read or written, from the
+status and the newest turn's events (`vc-store/src/agents.rs`, index from migration 0015);
+`paused` means the session's mission is paused and its task is unfinished; a host never sends
+`recovering`, a client shows it while it reads the events it missed. A session also carries
+`environment` (the host's name), `branch` and `worktree` (observed from the working directory
+when the session is read, not on change events), `task` (the mission task's title, otherwise
+the first prompt), `lastError` and, for agents that advertise one, `effort`. A permission
+request left open by a host that stopped is closed at the next start with a
+`permissionResolved` whose `resolvedBy` is `host`.
 
 **Handoff package (version 2).** One structure for standalone and mission handoffs: objective,
 original requirements, acceptance criteria, relevant files, Git diff (capped), worktree and

@@ -50,6 +50,8 @@ export const adapterNames: Record<string, string> = {
   "codex-acp": "Codex",
   "cursor-acp": "Cursor",
   "antigravity-acp": "Antigravity",
+  "opencode-acp": "OpenCode",
+  "grok-acp": "Grok Build",
 };
 const nativeIds = new Set(["claude-code", "codex"]);
 const acpIds = new Set([
@@ -58,6 +60,8 @@ const acpIds = new Set([
   "devin-acp",
   "claude-acp",
   "codex-acp",
+  "opencode-acp",
+  "grok-acp",
 ]);
 const providers = new Set([
   "openai",

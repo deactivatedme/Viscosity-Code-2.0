@@ -220,3 +220,91 @@ test("the timeline reaches an event older than the newest page", async () => {
     { sessionId: "s", beforeSeq: 5001, limit: 20000 },
   ]);
 });
+
+test("the view is recovering while it reads the events it missed, and only then", async () => {
+  const log = [user(1), message(2, "m", "one")];
+  const view = open(log);
+  await view.ui.select("s");
+  expect(agentStore.getState().recovering).toBe(false);
+  let release = () => {};
+  view.hold.at = new Promise((resolve) => (release = resolve));
+  log.push(message(3, "n", "two"));
+  view.emit("host.eventsLost", { count: 1 });
+  expect(agentStore.getState().recovering).toBe(true);
+  release();
+  await vi.waitFor(() => expect(agentStore.getState().recovering).toBe(false));
+  expect(seqs()).toEqual([1, 2, 3]);
+  view.ui.dispose();
+});
+
+test("a change event keeps the branch that was read with the session", async () => {
+  const view = open([]);
+  await view.ui.list("");
+  // The list learned of the session from an event; the opened session was read with Git.
+  agentStore.setState({
+    sessions: [session],
+    selected: { ...session, branch: "main", worktree: "/work/side" },
+  });
+  view.emit("agents.sessionChanged", {
+    session: { ...session, lifecycle: "running" },
+  });
+  expect(agentStore.getState().sessions[0]).toMatchObject({
+    lifecycle: "running",
+    branch: "main",
+    worktree: "/work/side",
+  });
+  view.ui.dispose();
+});
+
+test("a new chat waits for an adapter probe that is in flight", async () => {
+  const handlers = new Map<string, (payload: unknown) => void>();
+  const calls: string[] = [];
+  const cli = {
+    descriptor: { id: "claude-acp", kind: "acp", capabilities: {} },
+    status: { installed: true },
+  };
+  let release = () => {};
+  let probes = 0;
+  const host = {
+    kind: "ws",
+    call: (method: string) => {
+      calls.push(method);
+      if (method !== "agents.adapters")
+        return Promise.resolve({
+          ...session,
+          session,
+          events: [],
+          sessions: [],
+          values: {},
+        });
+      // The second probe (an account was added) answers only when released.
+      return ++probes === 1
+        ? Promise.resolve({ adapters: [cli] })
+        : new Promise((resolve) => {
+            release = () => resolve({ adapters: [cli] });
+          });
+    },
+    on: (event: string, handler: (payload: unknown) => void) => {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    },
+    close() {},
+  } as unknown as HostConnection;
+  ui = new AgentUI(
+    host,
+    {
+      workspace: { id: "w", state: { agents: {} } },
+    } as unknown as EditorSession,
+    () => undefined,
+  );
+  await vi.waitFor(() =>
+    expect(agentStore.getState().adapters).toHaveLength(1),
+  );
+  handlers.get("accounts.changed")?.({});
+  const created = ui.create();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(calls).not.toContain("agents.createSession");
+  release();
+  await created;
+  expect(calls).toContain("agents.createSession");
+});

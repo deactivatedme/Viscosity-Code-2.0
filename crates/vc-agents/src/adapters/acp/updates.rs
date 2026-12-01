@@ -242,9 +242,9 @@ impl Updates {
                 }
                 AgentEvent::PlanUpdated { entries }
             }
-            _ => AgentEvent::Diagnostic {
-                message: "Unrecognized ACP session update".into(),
-            },
+            // Kinds outside this client's ACP version (usage, commands, compaction and
+            // whatever comes next) are not part of the conversation and are not stored.
+            _ => return,
         };
         sink.event(result);
     }

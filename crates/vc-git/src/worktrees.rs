@@ -2,39 +2,63 @@ use super::{Repo, Result, failure, path_text, require_message, utf8};
 use std::path::Path;
 use vc_protocol::*;
 
+const LIST: [&str; 4] = ["worktree", "list", "--porcelain", "-z"];
+
+impl super::Git {
+    /// The checkout that holds `dir`: its branch, and whether it is the main one or a
+    /// linked worktree. `None` when `dir` is not inside a repository, Git cannot say, or
+    /// the checkout lies outside the registered roots (as `discover` answers).
+    pub fn checkout(&self, dir: &Path, policy: &vc_fs::PathPolicy) -> Option<GitWorktree> {
+        let dir = policy.resolve(dir).ok()?;
+        let output = self.run(&dir, LIST).ok()?;
+        let listing = output.status.success().then_some(output.stdout)?;
+        parse(&listing)
+            .ok()?
+            .into_iter()
+            .filter(|tree| dir.starts_with(&tree.path))
+            .max_by_key(|tree| tree.path.len())
+            .filter(|tree| policy.resolve(&tree.path).is_ok())
+    }
+}
+
+fn parse(data: &[u8]) -> Result<Vec<GitWorktree>> {
+    let mut worktrees = Vec::new();
+    for record in utf8(data)?
+        .split("\0\0")
+        .filter(|record| !record.is_empty())
+    {
+        let mut tree = GitWorktree {
+            path: String::new(),
+            branch: None,
+            head: String::new(),
+            is_main: worktrees.is_empty(),
+            locked: false,
+            prunable: false,
+        };
+        for field in record.split_terminator('\0') {
+            let (key, value) = field.split_once(' ').unwrap_or((field, ""));
+            match key {
+                "worktree" => tree.path = worktree_path(Path::new(value))?,
+                "HEAD" => tree.head = value.into(),
+                "branch" => tree.branch = value.strip_prefix("refs/heads/").map(str::to_owned),
+                "locked" => tree.locked = true,
+                "prunable" => tree.prunable = true,
+                _ => {}
+            }
+        }
+        if tree.path.is_empty() {
+            return Err(RpcError::io("Invalid Git worktree listing"));
+        }
+        worktrees.push(tree);
+    }
+    Ok(worktrees)
+}
+
 impl Repo<'_> {
     pub fn worktrees(&self) -> Result<GitWorktrees> {
-        let data = self.output(["worktree", "list", "--porcelain", "-z"])?;
-        let mut worktrees = Vec::new();
-        for record in utf8(&data)?
-            .split("\0\0")
-            .filter(|record| !record.is_empty())
-        {
-            let mut tree = GitWorktree {
-                path: String::new(),
-                branch: None,
-                head: String::new(),
-                is_main: worktrees.is_empty(),
-                locked: false,
-                prunable: false,
-            };
-            for field in record.split_terminator('\0') {
-                let (key, value) = field.split_once(' ').unwrap_or((field, ""));
-                match key {
-                    "worktree" => tree.path = worktree_path(Path::new(value))?,
-                    "HEAD" => tree.head = value.into(),
-                    "branch" => tree.branch = value.strip_prefix("refs/heads/").map(str::to_owned),
-                    "locked" => tree.locked = true,
-                    "prunable" => tree.prunable = true,
-                    _ => {}
-                }
-            }
-            if tree.path.is_empty() {
-                return Err(RpcError::io("Invalid Git worktree listing"));
-            }
-            worktrees.push(tree);
-        }
-        Ok(GitWorktrees { worktrees })
+        Ok(GitWorktrees {
+            worktrees: parse(&self.output(LIST)?)?,
+        })
     }
 
     pub fn worktree_add(

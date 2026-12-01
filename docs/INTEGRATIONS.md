@@ -29,7 +29,8 @@ is implemented; implementation status is tracked in `docs/ROADMAP.md`.
 | Cursor | `cursor-agent acp` (ACP stdio server); fallback `cursor-agent -p --output-format stream-json`; `cursor-agent models` | acp / native-cli | the `cursor-agent` binary | Local: 2026.11.22-e9042b2 help, CLI status and ACP session setup. See Phase 2b. |
 | Gemini CLI | ACP mode of `gemini` (still supported for API-key and enterprise users) | acp | the `gemini` binary | Docs only (ACP agents page). Not installed locally; flags must be re-checked at implementation time |
 | Antigravity CLI (Gemini CLI successor) | `agy acp` (ACP stdio server); `agy -p --output-format stream-json`; `agy models` | acp / native-cli | the `agy` binary | Local: `agy` 1.5.18 help and ACP initialization. See Phase 2b. |
-| OpenCode | ACP mode (`opencode acp`) | acp | the `opencode` binary and its configured providers | Docs only (ACP agents page). Not installed locally |
+| OpenCode | `opencode acp` (OpenCode 2), built-in `opencode-acp` | acp | the `opencode` binary and its configured providers (`opencode auth login`) | Vendor repository read on 2026-11-30; exercised only against a scripted stand-in (`crates/viscosityd/tests/fixtures/opencode_agent.py`). No binary was run |
+| Grok Build | `grok agent --no-leader stdio` with `GROK_DISABLE_AUTOUPDATER=1`, built-in `grok-acp` | acp | the `grok` binary (`grok login`) | Vendor repository and pinned ACP crates read on 2026-11-30; exercised only against a scripted stand-in (`grok_agent.py`). No binary was run |
 | OpenAI API | Chat/Responses HTTP API with streaming; `GET /v1/models` | http-api | user's API key | To verify at implementation time against current API reference |
 | Anthropic API | Messages API with streaming; models endpoint | http-api | user's API key | To verify at implementation time |
 | Google Gemini API | `generateContent` streaming; models list | http-api | user's API key | To verify at implementation time |
@@ -274,6 +275,26 @@ restricting a third-party app driving Codex under a user's ChatGPT sign-in. From
 inside Codex, the app never holds ChatGPT credentials, plan limits are read-only data. The owner
 should read OpenAI's current terms and the Codex auth and pricing pages before distribution.
 
+**As implemented (2026-12-01).** Both agents are rows of `AcpAdapter::builtins()` and use the
+generic ACP v1 client. The client never sends `authenticate` to them: an agent that answers
+`auth_required` is reported as "<Agent> is not signed in. Sign in with its own CLI.", and sign-in
+runs the vendor's own command in a terminal. Messages outside ACP (`_x.ai/...`, the bare
+`x.ai/leader_reconnected`) and unknown `sessionUpdate` kinds are ignored, unknown requests are
+answered with method-not-found. Usage is stored as `reported` from OpenCode's `usage` on the prompt
+response (tokens only: the `usage_update` cost is the session's running total, not a turn's) and
+from Grok Build's `_meta.usage` (tokens; cost only when present and not partial; nothing when
+`usageIsIncomplete`). Cached input is counted inside the input total when the agent's own
+`totalTokens` adds up without it, which was not checked against a live agent. `agentInfo.version`
+below 2 from `opencode` is refused. A mode or model the agent reports on its own
+(`current_mode_update`, `config_option_update`) is followed only when it is a choice of the
+selector the session advertised; an update carrying `_meta["opencode/child-session"]` changes
+neither, and a child's reply text is left out (its tool calls are shown). An ACP mode id never
+skips the automatic checkpoint before a turn: the id is the agent's own word. A custom or
+extension agent stored with the ID `opencode-acp` or `grok-acp` by an earlier build is left out
+and reported as a problem of the built-in. No OpenCode or Grok binary and no account was
+available: every statement here was exercised against scripted stand-ins that follow the notes
+below.
+
 ### OpenCode
 
 Evidence: `anomalyco/opencode` (the repository `sst/opencode` now resolves to), branch `dev` at
@@ -438,8 +459,10 @@ process exists.
 **Terms.** `x.ai/legal/terms-of-service` was not read. The ACP registry marks the distributed
 binary `proprietary`; the source repository states first-party code is Apache-2.0. The user guide
 lists third-party ACP clients, so embedding over ACP is a documented use. This project launches the
-official binary, leaves `~/.grok/auth.json` alone, and does not call the private endpoints seen in
-source; it uses `_x.ai/billing` instead. Whether the terms restrict third-party use of a
+official binary (every start, the version probe included, with `GROK_DISABLE_AUTOUPDATER=1`),
+leaves `~/.grok/auth.json` alone, and does not call the private endpoints seen in source. Neither
+`_x.ai/billing` nor `_x.ai/session/usage` is called: plan and allowance read "Unavailable", and
+the only usage stored is a turn's `_meta.usage`. Whether the terms restrict third-party use of a
 subscription sign-in is unknown.
 
 ### xAI: three separate products

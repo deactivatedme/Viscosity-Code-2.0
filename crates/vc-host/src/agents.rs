@@ -2,6 +2,38 @@ use super::{Host, Result, emit, lock};
 use std::{collections::HashMap, io::Read, path::Path};
 use vc_protocol::*;
 
+/// The machine this host's sessions run on.
+pub(super) fn environment() -> Option<String> {
+    hostname::get().ok()?.into_string().ok()
+}
+
+impl Host {
+    /// Adds what is observed when sessions are read, not stored: the host's name and the
+    /// checkout of each working directory (asked of Git once per directory, and only
+    /// inside the registered roots).
+    fn observed(&self, mut sessions: Vec<AgentSession>) -> Vec<AgentSession> {
+        let environment = environment();
+        // A poisoned lock leaves the Git facts unobserved; the sessions are still returned.
+        let paths = lock(&self.paths).ok().map(|paths| paths.clone());
+        let mut checkouts = HashMap::new();
+        for session in &mut sessions {
+            session.environment.clone_from(&environment);
+            let checkout = checkouts.entry(session.cwd.clone()).or_insert_with(|| {
+                vc_git::Git::default().checkout(Path::new(&session.cwd), paths.as_ref()?)
+            });
+            if let Some(tree) = checkout {
+                session.branch.clone_from(&tree.branch);
+                session.worktree = (!tree.is_main).then(|| tree.path.clone());
+            }
+        }
+        sessions
+    }
+
+    fn observe(&self, session: AgentSession) -> AgentSession {
+        self.observed(vec![session]).remove(0)
+    }
+}
+
 impl Host {
     pub(super) fn agents_adapters(&self, _: Empty) -> Result<AgentAdaptersResult> {
         tokio::runtime::Handle::current().block_on(self.agents.adapters())
@@ -20,7 +52,7 @@ impl Host {
             .map_err(|_| RpcError::invalid_params("Workspace path is not valid UTF-8"))?;
         let session = self.agents.create(params, cwd)?;
         self.share_new_session(&session);
-        Ok(session)
+        Ok(self.observe(session))
     }
     pub(super) fn agents_handoff(&self, req: AgentHandoffParams) -> Result<AgentSession> {
         let session = self.agents.session(&req.session_id)?;
@@ -30,13 +62,19 @@ impl Host {
             .into_os_string()
             .into_string()
             .map_err(|_| RpcError::unsupported("Workspace path is not UTF-8"))?;
-        self.agents.handoff(req, path)
+        self.agents
+            .handoff(req, path)
+            .map(|session| self.observe(session))
     }
     pub(super) fn agents_list(&self, params: AgentWorkspaceParams) -> Result<AgentListResult> {
-        self.agents.list(&params.workspace_id)
+        let mut result = self.agents.list(&params.workspace_id)?;
+        result.sessions = self.observed(result.sessions);
+        Ok(result)
     }
     pub(super) fn agents_get(&self, params: AgentGetParams) -> Result<AgentGetResult> {
-        self.agents.get(params)
+        let mut result = self.agents.get(params)?;
+        result.session = self.observe(result.session);
+        Ok(result)
     }
     pub(super) fn agents_send(&self, mut params: AgentSendParams) -> Result<Empty> {
         let files = self.agents_context(&mut params)?;
@@ -151,7 +189,9 @@ impl Host {
         Ok(Empty {})
     }
     pub(super) fn agents_update(&self, params: AgentUpdateParams) -> Result<AgentSession> {
-        self.agents.update(params)
+        self.agents
+            .update(params)
+            .map(|session| self.observe(session))
     }
     pub(super) fn agents_delete(&self, params: AgentSessionId) -> Result<Empty> {
         self.agents.delete(&params.session_id)?;
@@ -178,6 +218,8 @@ impl Host {
         self.agents.export(params)
     }
     pub(super) fn agents_search(&self, params: AgentSearchParams) -> Result<AgentListResult> {
-        self.agents.search(params)
+        let mut result = self.agents.search(params)?;
+        result.sessions = self.observed(result.sessions);
+        Ok(result)
     }
 }

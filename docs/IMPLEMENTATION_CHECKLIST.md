@@ -45,7 +45,7 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | 1b | UI reconnection, `host.eventsLost`, cursor paging | Done, reviewed, repaired (`bf2b72d`) |
 | 1c | Server manager facts and diagnostics | Done, reviewed, repaired (`ca46df4`); the five minor items left open by its verification are fixed in 1d |
 | 1d | Server packaging, setup script, password auth test | Done, reviewed, repaired (not yet committed) |
-| 2a | OpenCode and Grok Build over ACP, capability manifest, lifecycle | Not started |
+| 2a | OpenCode and Grok Build over ACP, capability manifest, lifecycle | Implemented, not yet reviewed (not yet committed). OpenCode and Grok Build are verified against scripted stand-ins only: no vendor binary or account exists here |
 | 2b | Devin REST v3 cloud adapter | Not started |
 | 2c | Codex account and limit reads, usage corrections | Not started |
 | 3a | Handoff package v2, rate-limit classification, fallback offer | Not started |
@@ -76,8 +76,8 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | --- | --- | --- | --- | --- |
 | Claude Code as primary development agent | Implemented | `crates/vc-agents/src/adapters/claude_code.rs`; `viscosityd/tests/agents.rs:338` | — | Live turns last run 2026-11-28 (`docs/ROADMAP.md` P2a); unverified in this container (no credentials) |
 | OpenAI Codex | Implemented | `crates/vc-agents/src/adapters/codex.rs`; ACP built-in `codex-acp` | 2c | Live on 2026-11-28. File edits under `workspace-write` are Blocked on a host where the Codex sandbox starts |
-| OpenCode | Partial | `agents.acp.custom` (`crates/vc-host/src/lib.rs:776-782`) | 2a | Usable only as a user-defined ACP agent; no built-in, fixture or test |
-| Grok Build | Planned | — | 2a | No adapter, fixture or doc entry before 2026-11-30 |
+| OpenCode | Partial | Built-in `opencode-acp` (`acp/mod.rs`); `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here); no live turn |
+| Grok Build | Partial | Built-in `grok-acp` (`acp/mod.rs`); `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here); no live turn |
 | Devin | Partial | `crates/vc-agents/src/adapters/acp/mod.rs:60-69` | 2b | Local CLI over ACP only, handshake verified; the cloud API is absent |
 | Cursor optional, must not be required | Implemented | `e2e/workspace-fixture.ts` (ACP built-ins overridden to absent paths) | — | Built-in `cursor-agent acp`; turn stops at the vendor's payment gate |
 | Additional providers through a plugin architecture | Partial | `crates/vc-agents/src/adapters/acp/mod.rs:149-204`; extension `acpAgents` | 2a | ACP agents and OpenAI-compatible endpoints are data; other kinds need code |
@@ -160,28 +160,28 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 
 ### Capability manifest
 
-`AdapterCapabilities` has five fields today (`crates/vc-protocol/src/agents.rs:305-311`). Package 2a
-replaces it with the fifteen capabilities, each `supported`, `unsupported` or `per-session`.
+`AdapterCapabilities.manifest` (`CapabilityManifest`, `crates/vc-protocol/src/agents.rs`) holds the fifteen
+capabilities, each `supported`, `unsupported` or `per-session`; the five older flags stay for older clients. A session's settled values are in `AgentSessionOptions.capabilities`.
 
 | Capability in the manifest | Status | Evidence | Package | Notes |
 | --- | --- | --- | --- | --- |
-| Authentication | Partial | `AdapterStatus.auth` | 2a | Probe result only, not a manifest field |
-| Model discovery | Planned | — | 2a | `model_selection` expresses switching, not discovery |
-| Session creation | Planned | — | 2a | |
-| Session resumption | Partial | field `resume` | 2a | ACP value is hard-coded `false` although `session/load` works |
-| Streaming responses | Partial | field `streaming` | 2a | |
-| Tool execution events | Planned | — | 2a | |
-| Filesystem operations | Planned | — | 2a | |
-| Terminal commands | Planned | — | 2a | |
-| Approval requests | Partial | field `permission_prompts` | 2a | |
-| Cancellation | Planned | — | 2a | |
-| Conversation history | Planned | — | 2a | |
-| Usage reporting | Planned | — | 2a | |
-| Remote execution | Planned | — | 2a | |
-| Subagents | Planned | — | 2a | |
-| MCP support | Planned | — | 2a | |
-| Orchestrator does not assume every capability | Planned | — | 2a | The only consumer today is `src/features/agents/AgentPanel.tsx:469` |
-| Unsupported capabilities marked unavailable | Partial | `src/features/agents/conversation.ts` ("Unavailable") | 2a | No "unsupported" value; an adapter that cannot report looks like one that has not reported yet |
+| Authentication | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | Probe for the CLIs and for ACP agents with a status command; otherwise settled when a session starts |
+| Model discovery | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | ACP: the list `session/new` carries; API accounts: the provider's list; the native CLIs: unsupported (their names are suggestions) |
+| Session creation | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a |  |
+| Session resumption | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | ACP: `loadSession` of `initialize` |
+| Streaming responses | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | Unsupported for the Codex CLI |
+| Tool execution events | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | Unsupported for API chats |
+| Filesystem operations | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | The agent's own tools; unsupported for API chats. The contract test requires a reported file change from each stand-in. Declared for user-defined ACP agents too, which cannot be checked |
+| Terminal commands | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | The agent's own tools; unsupported for API chats. Value only: no stand-in runs a command tool |
+| Approval requests | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | Unsupported for the Codex CLI and API chats. Claude Code: the contract test checks only that the CLI is handed the approval tool |
+| Cancellation | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a |  |
+| Conversation history | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | The host's own event log |
+| Usage reporting | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | ACP: only OpenCode (`usage`) and Grok Build (`_meta.usage`); every other ACP agent is unsupported |
+| Remote execution | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | Declared supported for all (the same host runs on a server); value only, no remote turn of the new agents was run |
+| Subagents | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | Unsupported for all: vendor subagents are not driven or told apart |
+| MCP support | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | Unsupported for all: the host hands no MCP servers to any agent |
+| Orchestrator does not assume every capability | Implemented | `role_gap` (`vc-orchestrator/src/lib.rs`); `a_role_is_refused_to_an_adapter_that_cannot_fill_it` | 2a | Checked when a mission is created and when a shadow review starts; implementer needs filesystem operations, reviewer must be read-only or ask. An ACP reviewer in `agent-managed` mode is accepted on trust (the UI says so): that it asks before each change cannot be checked |
+| Unsupported capabilities marked unavailable | Implemented | `src/features/agents/SessionDetails.tsx`; `sessionFacts.test.tsx`; `e2e/capabilities.spec.ts` | 2a | Session header and agent picker |
 
 ### Claude Code
 
@@ -191,14 +191,14 @@ replaces it with the fifteen capabilities, each `supported`, `unsupported` or `p
 | No extracting or relaying subscription tokens | Implemented | `docs/INTEGRATIONS.md` (Anthropic boundary) | — | |
 | CLI install detection | Implemented | `crates/vc-agents/src/sessions.rs:336-373` | — | |
 | Authentication status | Implemented | `claude_code.rs:16-39` | 4c | Parser has no test on captured output; the ACP variant reports sign-in as unknown |
-| Session discovery where supported | Partial | — | 2a | Only sessions created by this app are known; to be marked unsupported |
+| Session discovery where supported | Partial | — | None | Only sessions created by this app are known; the manifest has no entry for it |
 | Prompt submission | Implemented | `viscosityd/tests/agents.rs:338-482` | — | |
 | Event streaming | Implemented | `crates/vc-agents/src/tests.rs:18-131` (captured real streams) | — | |
 | Tool-call display | Implemented | `src/features/agents/conversation.test.ts` | — | |
 | Permission requests | Implemented | `crates/vc-agents/src/permission_mcp.rs`; `agents.rs:166` | — | |
 | Cancellation | Implemented | `agents.rs:420-480` | — | |
 | Session recovery | Implemented | `vc-host/src/tests.rs:427`; `agents.rs:338-418` (resume argv) | — | |
-| Model selection where supported | Partial | `claude_code.rs:73` | 2a | A hard-coded list of names, not discovery |
+| Model selection where supported | Implemented | `AgentPicker.tsx` ("Suggested models"); `e2e/capabilities.spec.ts` | 2a | Free text with suggested names; `modelDiscovery` is `unsupported` for the CLI |
 
 ### OpenAI Codex
 
@@ -225,34 +225,34 @@ hand as a custom ACP agent.
 
 | Requirement | Status | Evidence | Package | Notes |
 | --- | --- | --- | --- | --- |
-| Current official SDK or client/server architecture | Planned | — | 2a | ACP chosen; V2 HTTP API not used |
-| Go Plus entitlements where officially available | Planned | — | 2a | The plan exists; ACP exposes no allowance, so it will read "Unavailable" unless the usage endpoint is added |
-| Model discovery | Planned | — | 2a | ACP config option `model` |
-| Sessions | Planned | — | 2a | |
-| Streaming | Planned | — | 2a | |
-| Tool events | Planned | — | 2a | |
-| Project context | Planned | — | 2a | Absolute `cwd` per session |
-| Resumption | Planned | — | 2a | `session/load` |
-| Model switching | Planned | — | 2a | `session/set_config_option` |
+| Current official SDK or client/server architecture | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | `opencode acp`; V2 HTTP API not used. Scripted stand-in only (no vendor binary here) |
+| Go Plus entitlements where officially available | Planned | — | 2a | ACP exposes no allowance: nothing is stored and the views read "Unavailable". Scripted stand-in only (no vendor binary here) |
+| Model discovery | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Config option `model`. Scripted stand-in only (no vendor binary here) |
+| Sessions | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here) |
+| Streaming | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here) |
+| Tool events | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here) |
+| Project context | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Absolute `cwd`. Scripted stand-in only (no vendor binary here) |
+| Resumption | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | `session/load`. Scripted stand-in only (no vendor binary here) |
+| Model switching | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | `session/set_config_option`, also effort and agent (mode). Scripted stand-in only (no vendor binary here) |
 | Supported plugins | Planned | — | None | V1 plugins do not load in V2; not in any package |
-| Local and remote | Planned | — | 2a | |
-| Verify SDK versions; do not mix legacy and current | Partial | `docs/INTEGRATIONS.md` (2026-11-30) | 2a | Researched in the vendor repository; the `agentInfo.version` check is not written |
+| Local and remote | Partial | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Local path only; no remote run. Scripted stand-in only (no vendor binary here) |
+| Verify SDK versions; do not mix legacy and current | Implemented | `min_major` (`acp/mod.rs`); `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | `agentInfo.version` below 2 is refused with a specific error. Scripted stand-in only (no vendor binary here) |
 
 ### Grok Build
 
 | Requirement | Status | Evidence | Package | Notes |
 | --- | --- | --- | --- | --- |
-| Integration through the Agent Client Protocol | Planned | — | 2a | `grok agent --no-leader stdio` |
-| Real sessions | Planned | — | 2a | |
-| Supported authentication | Planned | — | 2a | Sign-in stays with `grok` |
-| Prompt submission | Planned | — | 2a | |
-| Streaming | Planned | — | 2a | |
-| Tool calls | Planned | — | 2a | |
-| Approvals | Planned | — | 2a | |
-| Cancellation | Planned | — | 2a | |
-| Session state | Planned | — | 2a | |
-| Remote execution where supported | Planned | — | 2a | |
-| Grok Build, Grok API models and Grok Bot are separate integrations | Partial | `docs/INTEGRATIONS.md` ("xAI: three separate products") | 2a | Documented as separate; none is implemented; no xAI entry in the API catalogue |
+| Integration through the Agent Client Protocol | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here) |
+| Real sessions | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here) |
+| Supported authentication | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here) |
+| Prompt submission | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here) |
+| Streaming | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here) |
+| Tool calls | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here) |
+| Approvals | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here) |
+| Cancellation | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here) |
+| Session state | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here) |
+| Remote execution where supported | Implemented | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Scripted stand-in only (no vendor binary here); no remote run |
+| Grok Build, Grok API models and Grok Bot are separate integrations | Partial | `docs/INTEGRATIONS.md` ("xAI: three separate products") | 2a | Grok Build is the built-in `grok-acp`; no xAI entry in the API catalogue; nothing for Grok Bot |
 | No Grok Bot claim without an official control interface | Implemented | `docs/INTEGRATIONS.md` | — | None was found; nothing is claimed or built |
 
 ### Devin
@@ -287,28 +287,28 @@ hand as a custom ACP agent.
 | Field: provider | Implemented | same (`adapter`) | — | |
 | Field: model | Implemented | same | — | |
 | Field: project | Implemented | same (`workspace`) | — | |
-| Field: execution environment | Partial | `cwd`; `host.hello` | 3c | No field; the client knows which host it called |
+| Field: execution environment | Implemented | `AgentSession.environment`; `sessions_report_where_they_run_and_what_is_checked_out` | 2a | The host's name; the UI shows "Local" or the server profile's name beside it |
 | Field: creation timestamp | Implemented | same | — | |
-| Field: current status | Implemented | `agents.rs:46-52` | 2a | Five runtime values |
-| Field: associated Git branch or worktree | Partial | `cwd` | 3c | Worktree implied by `cwd`; no branch field |
-| Field: task description | Partial | `title` | 3c | |
+| Field: current status | Implemented | `AgentSession.lifecycle`; `session_facts_migration_keeps_v14_sessions_and_derives_every_lifecycle` (`vc-store`) | 2a | `AgentStatus` unchanged; `lifecycle` is derived when a session is read or written |
+| Field: associated Git branch or worktree | Implemented | `AgentSession.branch`, `.worktree`; same host test | 2a | Observed when a session is read, only for a checkout inside the registered roots (`checkout_is_reported_only_inside_the_registered_roots`); change events keep the last value. Codeshare guests get the branch but not the worktree path or the host name |
+| Field: task description | Implemented | `AgentSession.task` | 2a | The mission task's title, otherwise the first prompt (300 characters) |
 | Field: streamed events | Implemented | `crates/vc-store/src/agents.rs:203-235` | — | Deltas are live only, by design |
 | Field: tool activity | Implemented | `src/features/agents/conversation.test.ts` | — | |
 | Field: artifacts | Partial | file changes on tool events | 3c | No separate artifact list; the audit did not assess this field |
 | Field: checkpoints | Implemented | `crates/vc-checkpoints/src/tests.rs`; table `checkpoint_turns` | — | |
 | Field: approval state | Implemented | status `AwaitingPermission`; permission events | — | |
-| Field: error information | Partial | error events | 3c | No last-error field on the session |
-| Field: usage where available | Partial | `crates/vc-store/src/usage.rs` | 2c | Claude Code, Codex CLI and API accounts; nothing for ACP sessions |
-| State: Created | Partial | collapses into `Idle` | 2a | |
-| State: Connecting | Planned | — | 2a | |
+| Field: error information | Implemented | `AgentSession.lastError` | 2a | The error of the newest turn |
+| Field: usage where available | Partial | `crates/vc-store/src/usage.rs` | 2c | Claude Code, Codex CLI, API accounts, and OpenCode and Grok Build where they report it; nothing for other ACP agents |
+| State: Created | Implemented | `vc-store` lifecycle test; `sessionFacts.test.tsx` | 2a | No turn yet |
+| State: Connecting | Implemented | `vc-store` lifecycle test; `sessionFacts.test.tsx` | 2a | Turn started, vendor session not confirmed |
 | State: Running | Implemented | `agents.rs:46-52` | — | |
 | State: Waiting for approval | Implemented | `AwaitingPermission` | — | |
-| State: Paused | Planned | — | 2a | Only a mission can pause today |
+| State: Paused | Implemented | `vc-store` lifecycle test; `sessionFacts.test.tsx` | 2a | The session's mission is paused and its task is not finished; the mission's task sessions are published again on pause and resume (`pausing_and_resuming_a_mission_publishes_its_task_sessions`) |
 | State: Interrupted | Implemented | `vc-host/src/tests.rs:427` | — | |
-| State: Recovering | Planned | — | 2a | |
-| State: Completed | Partial | collapses into `Idle` | 2a | |
+| State: Recovering | Implemented | `vc-store` lifecycle test; `sessionFacts.test.tsx` | 2a | Client only: shown while the view reads the events it missed (`AgentUI.test.ts`) |
+| State: Completed | Implemented | `vc-store` lifecycle test; `sessionFacts.test.tsx` | 2a |  |
 | State: Failed | Implemented | `Error` | — | |
-| State: Cancelled | Partial | collapses into `Idle` | 2a | Cancel ends the turn with stop reason `cancelled`, not an error |
+| State: Cancelled | Implemented | `vc-store` lifecycle test; `sessionFacts.test.tsx` | 2a | Stop reason `cancelled` |
 | Persist metadata locally and remotely | Implemented | `crates/vc-store/src/lib.rs`; `viscosityd/tests/remote.rs` | 1a | Each host keeps its own store; the remote one is authoritative for remote sessions |
 | SQLite with reliable migrations | Implemented | `crates/vc-store/src/tests.rs` (`newer_schema_is_untouched`, upgrade tests) | 4c | Upgrade tests exist from v1, v2, v3, v5, v6, v7 and v12; none from v8 to v11 |
 | Crashes must not corrupt history | Implemented | `crates/vc-store/src/agents.rs:146-183` (IMMEDIATE transaction, WAL) | — | |
@@ -399,8 +399,8 @@ Standalone handoff today is `HandoffPassport` (`crates/vc-protocol/src/agents.rs
 | --- | --- | --- | --- | --- |
 | Unified dashboard: Claude | Implemented | `src/features/stack/UsagePanel.tsx`; `e2e/routing.spec.ts` | — | |
 | Unified dashboard: Codex | Partial | `crates/vc-store/src/usage.rs` | 2c | Tokens only, and totals are inflated (see defects) |
-| Unified dashboard: OpenCode | Planned | — | 2a | Appears once the adapter is registered |
-| Unified dashboard: Grok Build | Planned | — | 2a | |
+| Unified dashboard: OpenCode | Partial | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Reported tokens per turn; no cost, plan or allowance over ACP. Scripted stand-in only (no vendor binary here) |
+| Unified dashboard: Grok Build | Partial | `scripted_opencode_and_grok_follow_the_researched_wire` (`viscosityd/tests/agents.rs`) | 2a | Reported tokens and cost per turn; no plan or allowance. Scripted stand-in only (no vendor binary here) |
 | Unified dashboard: Devin | Planned | — | 2b | |
 | Unified dashboard: future providers | Partial | `src/features/stack/StackPanel.tsx:63-70` | 2c | The tool list follows registered adapters; the quota card is tied to one adapter id |
 | Authenticated account | Partial | `claude_code.rs:30-38` | 2c | Sign-in method only; identity is not shown; ACP variants report unknown |
@@ -595,7 +595,7 @@ taste are Unverified until the owner reviews the application.
 
 | Category | Status | Evidence | Package | Notes |
 | --- | --- | --- | --- | --- |
-| Adapter contracts | Partial | `crates/vc-agents/src/tests.rs`; `agents.rs:338`, `:486` | 4c | Per adapter and uneven; no shared suite, no manifest check |
+| Adapter contracts | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | Every registered adapter against a stand-in; `remoteExecution`, `subagents`, `mcpSupport`, `terminalCommands` by value only |
 | Local and remote session creation | Implemented | `agents.rs:338`, `:486`; `e2e/remote.spec.ts` | 1b | Remote: a stand-in turn on the remote daemon, loopback only |
 | SSH connection failures | Implemented | `openssh.rs:200`, `:44`; `e2e/remote.spec.ts:196` | — | |
 | Connection recovery | Implemented | `viscosityd/tests/remote.rs`; `reconnect.test.ts`; `e2e/remote.spec.ts` | 1a, 1b | |
@@ -635,11 +635,11 @@ State is "Fixed in" a package, or "Open" with the package that will address it.
 | Helper install impossible from macOS and Windows desktops | `src-tauri/src/main.rs:123-137`, `scripts/dist.mjs:11-20` | Addressed in 1d, unverified: the desktop looks for the helper resource on every platform, `scripts/dist.mjs` bundles a supplied Linux x86_64 build (`scripts/dist.test.mjs`), `release.yml` builds it in a Linux job for all installers. The workflow and a macOS or Windows installer were not run. A build without the helper says so in the server view (`ServerView.test.tsx`) |
 | Password authentication has no test | `crates/vc-ssh/src/transport.rs:369-386` | Fixed in 1d (`vc-ssh/tests/openssh.rs`, `viscosityd/tests/remote.rs`) |
 | Attach from the real desktop shell is unverified | `e2e-desktop` | Open (no package; see Known limitations) |
-| ACP manifest hard-codes `resume: false`, `model_selection: false` | `crates/vc-agents/src/adapters/acp/mod.rs:217-223` | Open (2a) |
-| Native CLI model lists are hard-coded strings | `codex.rs:66`, `claude_code.rs:73` | Open (2a) |
-| Unknown ACP session updates stored as diagnostic rows; agent-initiated mode changes dropped | `acp/updates.rs:245-247` | Open (2a) |
+| ACP manifest hard-codes `resume: false`, `model_selection: false` | `crates/vc-agents/src/adapters/acp/mod.rs` | Fixed in 2a (per-session in the manifest, settled on the session) |
+| Native CLI model lists are hard-coded strings | `codex.rs`, `claude_code.rs` | Fixed in 2a: shown as "Suggested models" with free entry; `modelDiscovery` is `unsupported` |
+| Unknown ACP session updates stored as diagnostic rows; agent-initiated mode changes dropped | `acp/updates.rs`, `acp/transport.rs` | Fixed in 2a (`scripted_acp_turns_permissions_cancel_and_failures`) |
 | "Devin" built-in is the local CLI; Devin, Cursor and Antigravity are handshake-only | `acp/mod.rs:60-69` | Open (2b for the cloud API; live turns Blocked by account state) |
-| Permission request pending at a host crash is never closed | `sessions.rs:167-179` | Open (4a) |
+| Permission request pending at a host crash is never closed | `sessions.rs` | Fixed in 2a: closed on start with `resolvedBy: host` (`restarting_an_agent_host_interrupts_running_sessions`) |
 | Cancelled turn records a denial indistinguishable from the user's | `crates/vc-agents/src/permission_mcp.rs:103-116` | Open (4a) |
 | No owner-side audit log; the only one is Codeshare's, in memory | `crates/vc-host/src/share/mod.rs` | Open (4a) |
 | User-cancelled implementer turn is committed as if finished | `crates/vc-orchestrator/src/worker.rs:98-113` | Open (3b) |

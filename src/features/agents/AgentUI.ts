@@ -41,6 +41,8 @@ type State = {
   sessionOptions?: AgentSessionOptions;
   probing: boolean;
   fetching: boolean;
+  /** This view is reading the events it missed (after a reconnect or lost events). */
+  recovering: boolean;
   error?: string;
   query: string;
 };
@@ -53,6 +55,7 @@ const empty: State = {
   focusSeq: undefined,
   probing: false,
   fetching: false,
+  recovering: false,
   query: "",
   selected: undefined,
   sessionOptions: undefined,
@@ -75,6 +78,8 @@ export class AgentUI {
   private selection = 0;
   private listed = 0;
   private probed = 0;
+  /** The latest adapter probe, settled or not. */
+  private pending: Promise<unknown> = Promise.resolve();
   private displayed: string | undefined;
   private creating?: Promise<void>;
   private syncing = 0;
@@ -140,15 +145,26 @@ export class AgentUI {
       host.on("agents.sessionChanged", ({ session }) => {
         if (!this.alive || session.workspaceId !== this.editor.workspace.id)
           return;
-        agentStore.setState((state) => ({
-          sessions: [
-            ...(state.query ? [] : [session]),
-            ...state.sessions.flatMap((item) =>
-              item.id === session.id ? (state.query ? [session] : []) : [item],
-            ),
-          ],
-          ...(session.id === this.displayed ? { selected: session } : {}),
-        }));
+        agentStore.setState((state) => {
+          // A change event carries no Git observation: the branch read last is kept.
+          const known = [state.selected, ...state.sessions].find(
+            (item) => item?.id === session.id && item.branch,
+          );
+          const next = {
+            ...session,
+            branch: session.branch ?? known?.branch,
+            worktree: session.worktree ?? known?.worktree,
+          };
+          return {
+            sessions: [
+              ...(state.query ? [] : [next]),
+              ...state.sessions.flatMap((item) =>
+                item.id === session.id ? (state.query ? [next] : []) : [item],
+              ),
+            ],
+            ...(session.id === this.displayed ? { selected: next } : {}),
+          };
+        });
       }),
     ];
     void this.refresh().catch(showError);
@@ -182,7 +198,14 @@ export class AgentUI {
     for (const stop of this.stops) stop();
   }
 
-  async refresh() {
+  refresh() {
+    const run = this.probe();
+    // What a new chat waits for; a failed probe leaves the list as it was.
+    this.pending = run.catch(() => undefined);
+    return run;
+  }
+
+  private async probe() {
     // Codeshare guests do not see the host's installed agents.
     if (isCodeshareGuest()) return;
     const request = ++this.probed;
@@ -304,6 +327,7 @@ export class AgentUI {
     const listing = this.list(agentStore.getState().query);
     const limit = 20_000;
     this.syncing++;
+    agentStore.setState({ recovering: true });
     try {
       for (let more = !!sessionId; sessionId && more;) {
         const afterSeq = lastSeq(agentStore.getState().events);
@@ -327,6 +351,8 @@ export class AgentUI {
       }
     } finally {
       this.syncing--;
+      if (this.alive && !this.syncing)
+        agentStore.setState({ recovering: false });
     }
     await listing;
   }
@@ -362,7 +388,10 @@ export class AgentUI {
   }
 
   private async createSession() {
+    // A probe in flight (an account or agent was just added) decides which agents
+    // there are to choose from: the new chat waits for it instead of using the old list.
     if (!agentStore.getState().adapters.length) await this.refresh();
+    else await this.pending;
     const { adapters } = agentStore.getState();
     const preferred = getSetting("agents.defaultAdapter");
     const api = adapters.filter(
@@ -708,6 +737,9 @@ export class AgentUI {
       "devin-acp": { name: "devin", args: ["auth", "login"] },
       "cursor-acp": { name: "cursor-agent", args: ["login"] },
       "antigravity-acp": { name: "agy", args: ["acp", "--login"] },
+      // Sign-in belongs to the vendor's own CLI; these are its documented commands.
+      "opencode-acp": { name: "opencode", args: ["auth", "login"] },
+      "grok-acp": { name: "grok", args: ["login"] },
     };
     const command = commands[adapter.descriptor.id];
     if (!command) throw new Error("This tool handles sign-in in its own CLI.");

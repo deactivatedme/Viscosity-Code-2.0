@@ -277,6 +277,35 @@ impl Orchestrator {
                 )));
             }
         }
+        // A role is only given to an adapter whose manifest says it can fill it.
+        let descriptor = |role: &Role| {
+            adapters
+                .iter()
+                .find(|a| a.descriptor.id == role.adapter_id)
+                .map(|a| &a.descriptor)
+        };
+        for (kind, role) in std::iter::once((RoleKind::Planner, &params.crew.planner))
+            .chain(
+                params
+                    .crew
+                    .implementers
+                    .iter()
+                    .map(|role| (RoleKind::Implementer, role)),
+            )
+            .chain(
+                params
+                    .crew
+                    .reviewer
+                    .iter()
+                    .map(|role| (RoleKind::Reviewer, role)),
+            )
+        {
+            if let Some(gap) =
+                descriptor(role).and_then(|adapter| role_gap(adapter, kind, &role.permission_mode))
+            {
+                return Err(RpcError::invalid_params(gap));
+            }
+        }
         for role in std::iter::once(&params.crew.planner).chain(&params.crew.reviewer) {
             let confirmed = params
                 .confirm_metered
@@ -374,6 +403,48 @@ impl Orchestrator {
 
 fn short(id: &str) -> &str {
     id.split('-').next().unwrap_or(id)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoleKind {
+    Planner,
+    Implementer,
+    Reviewer,
+}
+
+/// Why an adapter cannot fill a role in the given permission mode, read from its capability
+/// manifest. `None` when it can.
+pub fn role_gap(adapter: &AdapterDescriptor, role: RoleKind, mode: &str) -> Option<String> {
+    use CapabilitySupport::{Supported, Unsupported};
+    let manifest = &adapter.capabilities.manifest;
+    let name = &adapter.name;
+    if manifest.session_creation == Unsupported {
+        return Some(format!("{name} cannot start sessions."));
+    }
+    match role {
+        RoleKind::Planner => None,
+        RoleKind::Implementer => (manifest.filesystem_operations == Unsupported)
+            .then(|| format!("{name} cannot be an implementer: it has no filesystem operations.")),
+        // A reviewer must not be able to change the files it reviews without the user:
+        // it cannot write at all, runs in a read-only mode, or asks before each change.
+        // `agent-managed` (every ACP agent before a session exists) is accepted on trust:
+        // the agent supports approval requests, but whether its own configuration asks
+        // before each change cannot be checked from here. The UI says so where such an
+        // agent is chosen as planner or reviewer.
+        RoleKind::Reviewer => {
+            let read_only = matches!(
+                mode,
+                "plan" | "read-only" | "read_only" | "ask" | "chat-only"
+            );
+            let asks = manifest.approval_requests == Supported
+                && matches!(mode, "manual" | "agent-managed");
+            (manifest.filesystem_operations != Unsupported && !read_only && !asks).then(|| {
+                format!(
+                    "{name} cannot be a reviewer in permission mode {mode}: it could change files without asking and cannot run read-only that way. Choose a read-only mode or another adapter."
+                )
+            })
+        }
+    }
 }
 
 fn validate_crew(crew: &Crew) -> Result<()> {

@@ -1,8 +1,103 @@
 use crate::{Result, Store, timestamp};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
-use vc_protocol::{AgentEvent, AgentEventEntry, AgentSession, AgentStatus};
+use vc_protocol::{AgentEvent, AgentEventEntry, AgentSession, AgentStatus, SessionLifecycle};
 
-const SESSION: &str = "SELECT id,workspace_id,adapter_id,title,model,permission_mode,persona_id,instructions,cwd,vendor_session_id,status,created_at,updated_at,last_seq,mission_id,handoff_from,handoff_json,task_kind,review_of,arena_id FROM agent_sessions";
+const SESSION: &str = "SELECT id,workspace_id,adapter_id,title,model,permission_mode,persona_id,instructions,cwd,vendor_session_id,status,created_at,updated_at,last_seq,mission_id,handoff_from,handoff_json,task_kind,review_of,arena_id,effort FROM agent_sessions";
+
+/// The stored facts a session's lifecycle is derived from.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Facts {
+    /// A prompt was sent.
+    pub turn: bool,
+    /// The vendor confirmed its session in the newest turn.
+    pub started: bool,
+    /// How the newest turn ended, when it did: `(cancelled, is_error)`.
+    pub ended: Option<(bool, bool)>,
+    /// The session's mission is paused and its task is not finished.
+    pub paused: bool,
+}
+
+/// `AgentStatus` says what the runtime is doing; the facts say what the idle states mean.
+/// `Recovering` is never derived here: only a client that is catching up shows it.
+pub fn lifecycle(status: AgentStatus, facts: Facts) -> SessionLifecycle {
+    match status {
+        AgentStatus::AwaitingPermission => SessionLifecycle::WaitingForApproval,
+        AgentStatus::Running if facts.started => SessionLifecycle::Running,
+        AgentStatus::Running => SessionLifecycle::Connecting,
+        AgentStatus::Interrupted => SessionLifecycle::Interrupted,
+        AgentStatus::Error => SessionLifecycle::Failed,
+        AgentStatus::Idle if facts.paused => SessionLifecycle::Paused,
+        AgentStatus::Idle if !facts.turn => SessionLifecycle::Created,
+        AgentStatus::Idle => match facts.ended {
+            Some((true, _)) => SessionLifecycle::Cancelled,
+            Some((_, true)) => SessionLifecycle::Failed,
+            _ => SessionLifecycle::Completed,
+        },
+    }
+}
+
+/// Fills the fields that are computed from the session's events and its mission.
+fn derive(conn: &Connection, session: &mut AgentSession) -> rusqlite::Result<()> {
+    let event = |kind: &str, after: i64, order: &str| {
+        conn.query_row(
+            &format!("SELECT seq,payload_json FROM agent_events WHERE session_id=?1 AND kind=?2 AND seq>?3 ORDER BY seq {order} LIMIT 1"),
+            params![session.id, kind, after],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map(|found| found.and_then(|(seq, json)| Some((seq, serde_json::from_str(&json).ok()?))))
+    };
+    let turn = event("userMessage", 0, "DESC")?.map_or(0, |(seq, _)| seq);
+    let mut facts = Facts {
+        turn: turn > 0,
+        started: event("sessionStarted", turn, "DESC")?.is_some(),
+        ..Facts::default()
+    };
+    if let Some((
+        _,
+        AgentEvent::TurnCompleted {
+            stop_reason,
+            is_error,
+            ..
+        },
+    )) = event("turnCompleted", turn, "DESC")?
+    {
+        facts.ended = Some((stop_reason.as_deref() == Some("cancelled"), is_error));
+    }
+    session.last_error = match event("error", turn, "DESC")? {
+        Some((_, AgentEvent::Error { message, .. })) => Some(message),
+        _ => None,
+    };
+    let mission_task: Option<(String, bool)> = match &session.mission_id {
+        Some(mission) => conn
+            .query_row(
+                "SELECT t.title, m.status='paused' AND t.status NOT IN ('merged','failed','cancelled')
+                 FROM mission_tasks t JOIN missions m ON m.id=t.mission_id
+                 WHERE t.mission_id=?1 AND (t.session_id=?2 OR t.review_session_id=?2) LIMIT 1",
+                params![mission, session.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?,
+        None => None,
+    };
+    facts.paused = mission_task.as_ref().is_some_and(|(_, paused)| *paused);
+    session.task = match mission_task {
+        Some((title, _)) => Some(title),
+        None => match event("userMessage", 0, "ASC")? {
+            Some((_, AgentEvent::UserMessage { text, .. })) => {
+                Some(text.chars().take(300).collect())
+            }
+            _ => None,
+        },
+    };
+    session.lifecycle = lifecycle(session.status, facts);
+    Ok(())
+}
+
+fn derived(conn: &Connection, mut session: AgentSession) -> rusqlite::Result<AgentSession> {
+    derive(conn, &mut session)?;
+    Ok(session)
+}
 
 pub fn row(row: &Row<'_>) -> rusqlite::Result<AgentSession> {
     let status: String = row.get(10)?;
@@ -49,6 +144,13 @@ pub fn row(row: &Row<'_>) -> rusqlite::Result<AgentSession> {
             "review" => vc_protocol::TaskKind::Review,
             _ => vc_protocol::TaskKind::Edit,
         },
+        effort: row.get(20)?,
+        lifecycle: SessionLifecycle::Created,
+        environment: None,
+        branch: None,
+        worktree: None,
+        task: None,
+        last_error: None,
     })
 }
 fn status(value: AgentStatus) -> &'static str {
@@ -70,9 +172,9 @@ fn task_kind(kind: vc_protocol::TaskKind) -> &'static str {
 }
 fn update(conn: &Connection, session: &AgentSession) -> Result<()> {
     conn.execute(
-        "UPDATE agent_sessions SET adapter_id=?2,title=?3,model=?4,permission_mode=?5,persona_id=?6,instructions=?7,vendor_session_id=?8,status=?9,updated_at=?10,last_seq=?11,task_kind=?12 WHERE id=?1",
+        "UPDATE agent_sessions SET adapter_id=?2,title=?3,model=?4,permission_mode=?5,persona_id=?6,instructions=?7,vendor_session_id=?8,status=?9,updated_at=?10,last_seq=?11,task_kind=?12,effort=?13 WHERE id=?1",
         params![session.id, session.adapter_id, session.title, session.model, session.permission_mode, session.persona_id,
-            session.instructions, session.vendor_session_id, status(session.status), session.updated_at, session.last_seq as i64,task_kind(session.task_kind)],
+            session.instructions, session.vendor_session_id, status(session.status), session.updated_at, session.last_seq as i64,task_kind(session.task_kind),session.effort],
     )?;
     Ok(())
 }
@@ -91,7 +193,7 @@ impl Store {
 
     pub fn agent_insert(&self, session: &AgentSession) -> Result<()> {
         self.connection.execute(
-            "INSERT INTO agent_sessions VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,0,?14,?15,?16,?17,?18,?19)",
+            "INSERT INTO agent_sessions VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,0,?14,?15,?16,?17,?18,?19,?20)",
             params![
                 session.id,
                 session.workspace_id,
@@ -107,17 +209,20 @@ impl Store {
                 session.created_at,
                 session.updated_at,
                 session.mission_id,session.handoff_from,session.handoff.as_ref().map(serde_json::to_string).transpose()?,
-                task_kind(session.task_kind), session.review_of, session.arena_id,
+                task_kind(session.task_kind), session.review_of, session.arena_id, session.effort,
             ],
         )?;
         Ok(())
     }
 
     pub fn agent_session(&self, id: &str) -> Result<Option<AgentSession>> {
-        Ok(self
+        let session = self
             .connection
             .query_row(&format!("{SESSION} WHERE id=?1"), [id], row)
-            .optional()?)
+            .optional()?;
+        Ok(session
+            .map(|session| derived(&self.connection, session))
+            .transpose()?)
     }
 
     pub fn agent_sessions(&self, workspace: &str) -> Result<Vec<AgentSession>> {
@@ -126,6 +231,7 @@ impl Store {
         ))?;
         Ok(stmt
             .query_map([workspace], row)?
+            .map(|session| derived(&self.connection, session?))
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -140,7 +246,8 @@ impl Store {
 
     pub fn agent_update(&self, session: &mut AgentSession) -> Result<()> {
         session.updated_at = timestamp();
-        update(&self.connection, session)
+        update(&self.connection, session)?;
+        Ok(derive(&self.connection, session)?)
     }
 
     pub fn agent_append(
@@ -172,6 +279,7 @@ impl Store {
             ],
         )?;
         update(&tx, &next_session)?;
+        derive(&tx, &mut next_session)?;
         crate::usage::record(&tx, &next_session, event, &ts)?;
         tx.commit()?;
         *session = next_session;

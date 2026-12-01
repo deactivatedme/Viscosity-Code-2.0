@@ -45,6 +45,15 @@ impl AgentAdapter for HttpApi {
                 permission_prompts: false,
                 model_selection: true,
                 persona_injection: PersonaInjection::System,
+                // A chat over the provider's API: no tools, files, commands or approvals.
+                manifest: CapabilityManifest {
+                    model_discovery: CapabilitySupport::Supported,
+                    tool_execution_events: CapabilitySupport::Unsupported,
+                    filesystem_operations: CapabilitySupport::Unsupported,
+                    terminal_commands: CapabilitySupport::Unsupported,
+                    approval_requests: CapabilitySupport::Unsupported,
+                    ..super::process_manifest()
+                },
             },
             model_suggestions: self
                 .models

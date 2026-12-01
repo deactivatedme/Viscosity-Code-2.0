@@ -140,8 +140,31 @@ impl Actor {
     }
 
     fn mission_status(&mut self, status: Status, kind: &str, text: &str) -> Result<()> {
+        let pause_changed =
+            (self.current.mission.status == Status::Paused) != (status == Status::Paused);
         self.current.mission.status = status;
-        self.save(None, kind, text)
+        self.save(None, kind, text)?;
+        if pause_changed {
+            // The task sessions' lifecycle (`paused`) follows the mission, and no session
+            // event says so: publish them again so open clients do not keep the old one.
+            for id in self
+                .current
+                .tasks
+                .iter()
+                .flat_map(|task| {
+                    [
+                        task.session_id.as_deref(),
+                        task.review_session_id.as_deref(),
+                    ]
+                })
+                .flatten()
+            {
+                if let Err(error) = self.services.republish_session(id) {
+                    tracing::warn!(%error, "Could not publish a mission session's lifecycle");
+                }
+            }
+        }
+        Ok(())
     }
 
     fn mission_failure(&mut self, error: RpcError) {

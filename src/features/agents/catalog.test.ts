@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
 import type { AgentAdapterInfo } from "../../protocol/generated/AgentAdapterInfo";
+import { capabilityLabels } from "./sessionFacts";
+import type { CapabilityManifest } from "../../protocol/generated/CapabilityManifest";
 import {
   availability,
   groupAgents,
@@ -27,6 +29,9 @@ function info(
         permissionPrompts: false,
         modelSelection: false,
         personaInjection: "none",
+        manifest: Object.fromEntries(
+          Object.keys(capabilityLabels).map((key) => [key, "supported"]),
+        ) as CapabilityManifest,
       },
     },
     status: {

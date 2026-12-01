@@ -1602,7 +1602,13 @@ export function AppShell({
             aria-label="Chat"
           >
             {workspace ? (
-              agentUI && <AgentPanel ui={agentUI} chat />
+              agentUI && (
+                <AgentPanel
+                  ui={agentUI}
+                  chat
+                  server={remote?.attached?.profile.options.name}
+                />
+              )
             ) : (
               <Welcome host={host} open={openRecent} chat />
             )}
@@ -1645,7 +1651,10 @@ export function AppShell({
                 agentDrag.current = null;
               }}
             />
-            <AgentPanel ui={agentUI} />
+            <AgentPanel
+              ui={agentUI}
+              server={remote?.attached?.profile.options.name}
+            />
           </aside>
         )}
         <footer className={styles.status}>

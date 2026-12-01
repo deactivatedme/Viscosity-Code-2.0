@@ -109,9 +109,12 @@ function ToolCard({
 function Permission({
   ui,
   item,
+  open,
 }: {
   ui: AgentUI;
   item: Extract<Item, { kind: "permission" }>;
+  /** The turn that asked is still running, so an answer can reach the agent. */
+  open: boolean;
 }) {
   const heading = useText("agents.permission.title");
   const allow = useText("agents.permission.allow");
@@ -127,7 +130,13 @@ function Permission({
         <pre>{JSON.stringify(item.request.input, null, 2)}</pre>
       </details>
       {item.decision ? (
-        <small>Decision: {item.decision}</small>
+        <small>
+          {item.resolvedBy === "host"
+            ? "Not answered: the host closed this request when its turn ended."
+            : `Decision: ${item.decision}`}
+        </small>
+      ) : !open ? (
+        <small>Not answered: the turn that asked has ended.</small>
       ) : (
         <div className={styles.actions}>
           {item.request.options?.length ? (
@@ -445,7 +454,11 @@ export function AgentConversation({
           case "permission":
             return (
               <div key={item.key} data-agent-event={item.key} tabIndex={-1}>
-                <Permission ui={ui} item={item} />
+                <Permission
+                  ui={ui}
+                  item={item}
+                  open={running && currentItems.includes(item)}
+                />
               </div>
             );
           case "plan":

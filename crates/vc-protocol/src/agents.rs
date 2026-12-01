@@ -125,6 +125,21 @@ dto!(AgentModelOption {
 });
 dto!(AgentSessionOptions {
     resume: bool, models: Vec<AgentModelOption>, permission_modes: Vec<PermissionMode>,
+    /// The adapter's manifest with every `per-session` entry settled by what the agent
+    /// answered when this session started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    capabilities: Option<CapabilityManifest>,
+    /// The reasoning efforts the agent advertises as an ACP config option, when it does.
+    #[serde(default)]
+    efforts: Vec<AgentModelOption>,
+    /// The effort the agent reported as current when the session started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    effort_config_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     model_config_id: Option<String>,
@@ -197,6 +212,11 @@ pub enum AgentEvent {
     PermissionResolved {
         request_id: String,
         decision: Decision,
+        /// `host` when the host closed the request itself (the turn was cancelled, or the
+        /// host stopped while it was open). Absent when the request was answered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        resolved_by: Option<String>,
     },
     Usage {
         provenance: Provenance,
@@ -302,13 +322,107 @@ pub enum PersonaInjection {
     PromptPrefix,
     None,
 }
+/// Whether an integration delivers one capability of the manifest. `per-session` means the
+/// agent only says so when a session starts; the settled value is on the session's options.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum CapabilitySupport {
+    Supported,
+    #[default]
+    Unsupported,
+    PerSession,
+}
+
+/// What an integration delivers through this app, not what the vendor's product can do.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CapabilityManifest {
+    /// The host can tell whether the agent is signed in.
+    pub authentication: CapabilitySupport,
+    /// The agent reports its own model list. Suggested names are not discovery.
+    pub model_discovery: CapabilitySupport,
+    pub session_creation: CapabilitySupport,
+    /// A later turn continues the vendor's session.
+    pub session_resumption: CapabilitySupport,
+    pub streaming_responses: CapabilitySupport,
+    pub tool_execution_events: CapabilitySupport,
+    /// The agent reads and changes files in the session's working directory.
+    pub filesystem_operations: CapabilitySupport,
+    /// The agent runs commands in the session's working directory.
+    pub terminal_commands: CapabilitySupport,
+    /// The agent asks through this app before it acts.
+    pub approval_requests: CapabilitySupport,
+    pub cancellation: CapabilitySupport,
+    /// The host keeps the session's events and can show them again.
+    pub conversation_history: CapabilitySupport,
+    /// The agent reports token usage for a turn.
+    pub usage_reporting: CapabilitySupport,
+    /// The integration runs unchanged on a remote host.
+    pub remote_execution: CapabilitySupport,
+    /// Subagents of the vendor are driven or shown apart from the session.
+    pub subagents: CapabilitySupport,
+    /// The host can hand MCP servers to the agent.
+    pub mcp_support: CapabilitySupport,
+}
+
+impl CapabilityManifest {
+    /// Every capability with its wire name, in the order of the owner's list.
+    pub fn entries(&self) -> [(&'static str, CapabilitySupport); 15] {
+        [
+            ("authentication", self.authentication),
+            ("modelDiscovery", self.model_discovery),
+            ("sessionCreation", self.session_creation),
+            ("sessionResumption", self.session_resumption),
+            ("streamingResponses", self.streaming_responses),
+            ("toolExecutionEvents", self.tool_execution_events),
+            ("filesystemOperations", self.filesystem_operations),
+            ("terminalCommands", self.terminal_commands),
+            ("approvalRequests", self.approval_requests),
+            ("cancellation", self.cancellation),
+            ("conversationHistory", self.conversation_history),
+            ("usageReporting", self.usage_reporting),
+            ("remoteExecution", self.remote_execution),
+            ("subagents", self.subagents),
+            ("mcpSupport", self.mcp_support),
+        ]
+    }
+}
+
 dto!(AdapterCapabilities {
     streaming: bool,
     resume: bool,
     permission_prompts: bool,
     model_selection: bool,
-    persona_injection: PersonaInjection
+    persona_injection: PersonaInjection,
+    /// The fifteen capabilities of the manifest. Absent from hosts that predate it.
+    #[serde(default)]
+    manifest: CapabilityManifest,
 });
+
+/// Where a session is in its life, derived from stored facts. `AgentStatus` stays the
+/// runtime state the scheduler uses.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SessionLifecycle {
+    /// No turn was sent yet.
+    #[default]
+    Created,
+    /// A turn started and the vendor has not confirmed its session.
+    Connecting,
+    Running,
+    WaitingForApproval,
+    /// The session's mission is paused and its task is not finished.
+    Paused,
+    Interrupted,
+    /// Never sent by a host: a client shows it while it reads the events it missed.
+    Recovering,
+    Completed,
+    Failed,
+    Cancelled,
+}
 dto!(AdapterDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")] #[ts(optional)] note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] #[ts(optional)] npm_package: Option<String>,
@@ -350,6 +464,20 @@ dto!(AgentSession {
     #[serde(skip_serializing_if="Option::is_none")] #[ts(optional)] handoff:Option<Box<HandoffPassport>>,
     #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)] review_of: Option<String>,
     #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)] arena_id: Option<String>,
+    /// The reasoning effort chosen for the session, for agents that advertise one.
+    #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)] effort: Option<String>,
+    /// Derived when the session is read; never written by a client.
+    #[serde(default)] lifecycle: SessionLifecycle,
+    /// The machine the session runs on (the host's name).
+    #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)] environment: Option<String>,
+    /// The branch checked out in the working directory, observed when the session is read.
+    #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)] branch: Option<String>,
+    /// Set when the working directory is a linked Git worktree: its root.
+    #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)] worktree: Option<String>,
+    /// The mission task's title, otherwise the first prompt.
+    #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)] task: Option<String>,
+    /// The error of the latest turn, when it had one.
+    #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)] last_error: Option<String>,
 });
 dto!(AgentEventEntry {
     #[ts(type = "number")]
@@ -403,6 +531,7 @@ dto!(AgentUpdateParams {
     #[ts(optional)] permission_mode: Option<String>, #[ts(optional)] persona_id: Option<String>, #[ts(optional)] instructions: Option<String>,
     #[ts(optional)] confirm_metered: Option<bool>,
     #[ts(optional)] task_kind:Option<super::TaskKind>,
+    #[serde(default)] #[ts(optional)] effort: Option<String>,
 });
 labels!(ExportFormat { Markdown, Json });
 dto!(AgentExportParams {

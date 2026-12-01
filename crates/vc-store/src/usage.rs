@@ -148,6 +148,8 @@ fn builtin(id: &str) -> &str {
         "devin-acp" => "Devin",
         "cursor-acp" => "Cursor",
         "antigravity-acp" => "Antigravity",
+        "opencode-acp" => "OpenCode",
+        "grok-acp" => "Grok Build",
         _ => id,
     }
 }

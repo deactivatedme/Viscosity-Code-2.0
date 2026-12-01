@@ -4,6 +4,7 @@ import { confirm } from "../../design/primitives/Dialog";
 import { Select } from "../../design/primitives/settingsControls";
 import type { AgentAdapterInfo } from "../../protocol/generated/AgentAdapterInfo";
 import type { Role } from "../../protocol/generated/Role";
+import { ON_TRUST, onTrust } from "../agents/sessionFacts";
 import { ACCEPT, CANCEL } from "./MissionUI";
 import styles from "./missions.module.css";
 
@@ -109,9 +110,10 @@ export function RoleEditor({
           value={value.model ?? ""}
           list={id}
           placeholder="Default"
+          // An ACP agent lists its models only once a session has started.
           disabled={
-            adapter?.descriptor.kind === "acp" &&
-            !adapter.descriptor.capabilities.modelSelection
+            adapter?.descriptor.capabilities.manifest?.modelDiscovery ===
+            "per-session"
           }
           onChange={(event) =>
             change({ ...value, model: event.target.value || null })
@@ -138,6 +140,9 @@ export function RoleEditor({
           disabled={!adapter}
           onChange={(id) => void permission(id)}
         />
+        {!editing && onTrust(adapter?.descriptor, value.permissionMode) && (
+          <small className={styles.muted}>{ON_TRUST}</small>
+        )}
       </div>
       <label className={styles.instructions}>
         Instructions

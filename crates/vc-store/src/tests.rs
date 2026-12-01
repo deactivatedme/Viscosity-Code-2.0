@@ -188,6 +188,13 @@ fn agent_v2_upgrade_sequence_and_workspace_cascade() {
         handoff_from: None,
         handoff: None,
         task_kind: vc_protocol::TaskKind::Edit,
+        effort: None,
+        lifecycle: vc_protocol::SessionLifecycle::Created,
+        environment: None,
+        branch: None,
+        worktree: None,
+        task: None,
+        last_error: None,
     };
     store.agent_insert(&session).unwrap();
     for seq in 1..=3 {
@@ -335,6 +342,13 @@ fn usage_preserves_null_zero_provenance_and_prunes_local_days() {
         arena_id: None,
         handoff_from: None,
         handoff: None,
+        effort: None,
+        lifecycle: vc_protocol::SessionLifecycle::Created,
+        environment: None,
+        branch: None,
+        worktree: None,
+        task: None,
+        last_error: None,
     };
     let mut session = start;
     store.agent_insert(&session).unwrap();
@@ -612,7 +626,10 @@ fn project_migration_keeps_v13_profiles_and_stores_directories_per_server() {
     earlier.execute("INSERT INTO servers (id,name,host,username,auth_method,default_dir,helper_mode,created_at,updated_at) VALUES ('old','Remote','localhost','fixture','agent','/srv/app','persistent','old','old')",[]).unwrap();
     drop(earlier);
     let store = Store::open(file).unwrap();
-    assert_eq!(check_version(&store.connection).unwrap(), 14);
+    assert_eq!(
+        check_version(&store.connection).unwrap(),
+        MIGRATIONS.last().unwrap().0
+    );
     let old = store.server("old").unwrap().unwrap();
     assert_eq!(old.options.default_dir.as_deref(), Some("/srv/app"));
     assert!(store.server_projects("old").unwrap().is_empty());
@@ -644,4 +661,174 @@ fn project_migration_keeps_v13_profiles_and_stores_directories_per_server() {
     assert_eq!(paths(&store).len(), 50);
     store.server_delete("old").unwrap();
     assert!(store.server_projects("old").unwrap().is_empty());
+}
+
+#[test]
+fn session_facts_migration_keeps_v14_sessions_and_derives_every_lifecycle() {
+    use vc_protocol::{
+        AgentErrorCode, AgentEvent, AgentStatus, Decision, SessionLifecycle as Life,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("state.db");
+    let earlier = Connection::open(&file).unwrap();
+    earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    for (version, name, sql) in &MIGRATIONS[..14] {
+        earlier.execute_batch(sql).unwrap();
+        earlier
+            .execute(
+                "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                params![version, name],
+            )
+            .unwrap();
+    }
+    earlier.execute_batch(r#"
+        INSERT INTO workspaces VALUES ('w','/fixture','fixture','old','{}');
+        INSERT INTO agent_sessions VALUES ('old','w','claude-code','Old',NULL,'plan',NULL,NULL,'/fixture','vendor','idle','old','old',2,NULL,NULL,NULL,'edit',NULL,NULL);
+        INSERT INTO agent_events VALUES ('old',1,'old','userMessage','{"type":"userMessage","text":"Fix the parser","context":[]}');
+        INSERT INTO agent_events VALUES ('old',2,'old','turnCompleted','{"type":"turnCompleted","stopReason":"end_turn","durationMs":null,"isError":false}');
+    "#).unwrap();
+    drop(earlier);
+    let mut store = Store::open(file).unwrap();
+    assert_eq!(check_version(&store.connection).unwrap(), 15);
+    // A session stored before the migration keeps its row and gets its derived fields.
+    let old = store.agent_session("old").unwrap().unwrap();
+    assert_eq!(old.effort, None);
+    assert_eq!(old.lifecycle, Life::Completed);
+    assert_eq!(old.task.as_deref(), Some("Fix the parser"));
+    assert_eq!(old.last_error, None);
+
+    let mut session = old.clone();
+    session.id = "new".into();
+    session.vendor_session_id = None;
+    session.effort = Some("high".into());
+    store.agent_insert(&session).unwrap();
+    let mut session = store.agent_session("new").unwrap().unwrap();
+    assert_eq!(session.effort.as_deref(), Some("high"));
+    assert_eq!(session.lifecycle, Life::Created);
+    assert_eq!(session.task, None);
+    let mut step = |status, event: AgentEvent| {
+        session.status = status;
+        store.agent_append(&mut session, &event).unwrap();
+        // What a writer holds and what a reader gets agree.
+        let read = store.agent_session("new").unwrap().unwrap();
+        assert_eq!(read.lifecycle, session.lifecycle);
+        (session.lifecycle, session.last_error.clone())
+    };
+    let user = |text: &str| AgentEvent::UserMessage {
+        text: text.into(),
+        context: vec![],
+        proposed_by: None,
+    };
+    let started = || AgentEvent::SessionStarted {
+        vendor_session_id: "vendor".into(),
+        model: None,
+        permission_mode: None,
+    };
+    let ended = |reason: &str, is_error| AgentEvent::TurnCompleted {
+        stop_reason: Some(reason.into()),
+        duration_ms: None,
+        is_error,
+    };
+    assert_eq!(
+        step(AgentStatus::Running, user("First")).0,
+        Life::Connecting
+    );
+    assert_eq!(step(AgentStatus::Running, started()).0, Life::Running);
+    let request = AgentEvent::PermissionRequested {
+        request_id: "r".into(),
+        tool_name: "Edit".into(),
+        title: "Edit".into(),
+        input: json!({}),
+        options: vec![],
+    };
+    assert_eq!(
+        step(AgentStatus::AwaitingPermission, request).0,
+        Life::WaitingForApproval
+    );
+    let resolved = AgentEvent::PermissionResolved {
+        request_id: "r".into(),
+        decision: Decision::Allow,
+        resolved_by: None,
+    };
+    assert_eq!(step(AgentStatus::Running, resolved).0, Life::Running);
+    assert_eq!(
+        step(AgentStatus::Idle, ended("end_turn", false)).0,
+        Life::Completed
+    );
+    // A new turn starts over: the vendor has not confirmed this one yet.
+    assert_eq!(
+        step(AgentStatus::Running, user("Second")).0,
+        Life::Connecting
+    );
+    assert_eq!(
+        step(AgentStatus::Idle, ended("cancelled", false)).0,
+        Life::Cancelled
+    );
+    step(AgentStatus::Running, user("Third"));
+    let error = |message: &str| AgentEvent::Error {
+        code: AgentErrorCode::VendorError,
+        message: message.into(),
+        recoverable: true,
+    };
+    assert_eq!(
+        step(AgentStatus::Error, error("The vendor refused")),
+        (Life::Failed, Some("The vendor refused".into()))
+    );
+    assert_eq!(
+        step(AgentStatus::Idle, ended("error", true)).0,
+        Life::Failed
+    );
+    step(AgentStatus::Running, user("Fourth"));
+    assert_eq!(
+        step(AgentStatus::Interrupted, error("The host stopped")),
+        (Life::Interrupted, Some("The host stopped".into()))
+    );
+    // The error belongs to the turn it happened in.
+    assert_eq!(step(AgentStatus::Running, user("Fifth")).1, None);
+    step(AgentStatus::Idle, ended("end_turn", false));
+    assert_eq!(session.task.as_deref(), Some("First"));
+
+    // Paused is a mission's state: the task is unfinished and its mission is paused.
+    store.connection.execute_batch(r#"
+        INSERT INTO missions (id,workspace_id,title,goal,status,base_ref,base_sha,integration_branch,integration_worktree,crew_json,options_json,created_at,updated_at)
+            VALUES ('m','w','Mission','Goal','running','main','sha','b','/t','{}','{}','t','t');
+        INSERT INTO mission_tasks (mission_id,key,position,title,description,depends_on_json,files_json,status,session_id)
+            VALUES ('m','a',0,'Write the parser','d','[]','[]','reviewing','new');
+        UPDATE agent_sessions SET mission_id='m' WHERE id='new';
+    "#).unwrap();
+    let life = |store: &Store| {
+        let session = store.agent_session("new").unwrap().unwrap();
+        assert_eq!(session.task.as_deref(), Some("Write the parser"));
+        session.lifecycle
+    };
+    assert_eq!(life(&store), Life::Completed);
+    store
+        .connection
+        .execute("UPDATE missions SET status='paused'", [])
+        .unwrap();
+    assert_eq!(life(&store), Life::Paused);
+    store
+        .connection
+        .execute("UPDATE mission_tasks SET status='merged'", [])
+        .unwrap();
+    assert_eq!(life(&store), Life::Completed);
+
+    // Recovering belongs to a client that is catching up: no stored state yields it.
+    for status in [
+        AgentStatus::Idle,
+        AgentStatus::Running,
+        AgentStatus::AwaitingPermission,
+        AgentStatus::Interrupted,
+        AgentStatus::Error,
+    ] {
+        for bits in 0..32u8 {
+            let facts = crate::agents::Facts {
+                turn: bits & 1 != 0,
+                started: bits & 2 != 0,
+                paused: bits & 4 != 0,
+                ended: (bits & 8 != 0).then_some((bits & 16 != 0, bits & 1 != 0)),
+            };
+            assert_ne!(crate::agents::lifecycle(status, facts), Life::Recovering);
+        }
+    }
 }

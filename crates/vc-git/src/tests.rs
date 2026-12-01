@@ -254,6 +254,32 @@ fn discards_untracked_through_isolated_trash_or_refuses() {
 }
 
 #[test]
+fn checkout_is_reported_only_inside_the_registered_roots() {
+    let fixture = Fixture::new();
+    let _runtime = fixture._runtime.enter();
+    assert!(
+        fixture
+            .git
+            .checkout(&fixture.root, &fixture.policy)
+            .is_none()
+    );
+    fixture.init();
+    let nested = fixture.root.join("sub/ws");
+    fs::create_dir_all(&nested).unwrap();
+    let tree = fixture.git.checkout(&nested, &fixture.policy).unwrap();
+    assert_eq!(tree.branch.as_deref(), Some("main"));
+    assert!(tree.is_main);
+    // A workspace below the repository's top level: `discover` reports no repository
+    // there, and neither does this.
+    let mut narrow = PathPolicy::default();
+    let nested = narrow.add_root(&nested).unwrap();
+    assert!(fixture.git.discover(&nested, &narrow).unwrap().is_none());
+    assert!(fixture.git.checkout(&nested, &narrow).is_none());
+    // A directory outside every root is not looked at.
+    assert!(fixture.git.checkout(&fixture.root, &narrow).is_none());
+}
+
+#[test]
 fn branches_checkout_log_and_ref_diff() {
     let fixture = Fixture::new();
     let _runtime = fixture._runtime.enter();

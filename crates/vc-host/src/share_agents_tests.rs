@@ -10,7 +10,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// A loopback OpenAI-compatible provider. `priced-model` costs $500 per million input
 /// and output tokens, and every reply reports 1000 + 1000 tokens: $1.00 per send.
-async fn provider() -> String {
+pub(crate) async fn provider() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -45,6 +45,10 @@ async fn provider() -> String {
                     }
                 }
                 let text = String::from_utf8_lossy(&request).into_owned();
+                // A prompt that asks for it gets no answer, so a turn can be cancelled.
+                if text.contains("contract-hang") {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
                 let (status, kind, body) = if text.starts_with("GET /v1/models") {
                     (
                         "200 OK",
@@ -495,6 +499,83 @@ async fn funded_sends_respect_the_budget_price_and_revocation() {
     assert_eq!(error.details.unwrap()["permission"], "metered_direct");
     let session = idle(&f.host, &api.priced).await;
     assert!(!session.to_string().contains("\"revoked\""));
+}
+
+/// What a guest reads about a shared session: not the owner's machine name and not the
+/// absolute path of a linked worktree; the branch, which `git.info` shares anyway.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_sees_no_host_name_or_worktree_path_on_a_shared_session() {
+    let f = fixture().await;
+    // A linked worktree inside the shared folder, of a repository outside it.
+    let repo = tempfile::tempdir().unwrap();
+    let tree = f.shared.join("tree");
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+    };
+    git(&["init", "-b", "main"]);
+    git(&["commit", "--allow-empty", "-m", "Initial"]);
+    git(&["worktree", "add", "-b", "side", tree.to_str().unwrap()]);
+    let params = serde_json::from_value(
+        json!({ "workspaceId": f.workspace_id, "adapterId": "claude-code" }),
+    )
+    .unwrap();
+    let session = f
+        .host
+        .agents
+        .create(params, tree.to_str().unwrap().to_owned())
+        .unwrap();
+    f.host.mark_shared(Some(&session.id), None, true).unwrap();
+    let get = json!({ "sessionId": session.id });
+    let list = json!({ "workspaceId": f.workspace_id });
+    // The owner reads all three.
+    let owned = f
+        .host
+        .dispatch("agents.getSession", get.clone())
+        .await
+        .unwrap();
+    assert_eq!(owned["session"]["branch"], "side");
+    assert_eq!(owned["session"]["worktree"], tree.to_str().unwrap());
+    assert!(owned["session"]["environment"].is_string());
+    let grace = guest(&f.host, SharePermissions::ALL);
+    let read = call(&f.host, &grace, "agents.getSession", get)
+        .await
+        .unwrap();
+    let listed = call(&f.host, &grace, "agents.listSessions", list)
+        .await
+        .unwrap();
+    let listed = listed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == session.id.as_str())
+        .unwrap();
+    for seen in [&read["session"], listed] {
+        let fields = seen.as_object().unwrap();
+        assert!(!fields.contains_key("environment"), "{seen}");
+        assert!(!fields.contains_key("worktree"), "{seen}");
+        assert_eq!(seen["branch"], "side");
+        assert_eq!(seen["vendorSessionId"], Value::Null);
+    }
+    let host_name = owned["session"]["environment"].as_str().unwrap();
+    assert!(!format!("{read}{listed}").contains(host_name));
 }
 
 /// The hard rule, under every permission combination: guest requests never reach an

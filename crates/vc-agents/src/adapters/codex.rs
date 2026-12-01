@@ -71,6 +71,7 @@ impl AgentAdapter for Codex {
             process::executable("codex", self.executable_override.as_deref()),
             "Codex",
             &["login", "status"],
+            &[],
             auth,
         )
         .await

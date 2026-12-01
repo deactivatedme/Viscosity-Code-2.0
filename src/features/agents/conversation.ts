@@ -18,6 +18,8 @@ export type Item =
       kind: "permission";
       request: Of<"permissionRequested">;
       decision?: "allow" | "deny";
+      /** `host`: nobody answered; the host closed the request when its turn ended. */
+      resolvedBy?: string;
     })
   | (Base & {
       kind: "usage";
@@ -116,7 +118,10 @@ export function conversation(events: readonly AgentEventEnvelope[]) {
       }
       case "permissionResolved": {
         const item = permissions.get(event.requestId);
-        if (item) item.decision = event.decision;
+        if (item) {
+          item.decision = event.decision;
+          item.resolvedBy = event.resolvedBy;
+        }
         break;
       }
       case "planUpdated":

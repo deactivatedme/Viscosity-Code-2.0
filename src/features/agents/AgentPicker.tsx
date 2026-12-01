@@ -24,6 +24,8 @@ import { agentStore } from "./AgentUI";
 import type { AgentUI } from "./AgentUI";
 import { RoutingHint } from "./RoutingActions";
 import styles from "./picker.module.css";
+import { CapabilityList } from "./SessionDetails";
+import { capabilityRows } from "./sessionFacts";
 
 const searchThreshold = 8;
 
@@ -113,6 +115,7 @@ export function AgentPicker({
   const [filter, setFilter] = useState("");
   const [custom, setCustom] = useState<string>();
   const [showMore, setShowMore] = useState(false);
+  const [showCapabilities, setShowCapabilities] = useState(false);
   const surface = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   // Opened by the "Agent Options" command rather than a click.
@@ -144,6 +147,18 @@ export function AgentPicker({
     : models;
   const modes: PermissionMode[] =
     sessionOptions?.permissionModes ?? descriptor?.permissionModes ?? [];
+  const efforts = sessionOptions?.efforts ?? [];
+  const unavailable = capabilityRows(
+    descriptor?.capabilities.manifest,
+    sessionOptions?.capabilities,
+  )
+    .filter(({ support }) => support === "unsupported")
+    .map(({ label }) => label);
+  // A native CLI's model names are not a list it reported.
+  const suggestedOnly =
+    !isAcp &&
+    models.length > 0 &&
+    descriptor?.capabilities.manifest?.modelDiscovery === "unsupported";
   const modelName =
     models.find(({ id }) => id === session?.model)?.name ??
     (session?.model || "Default");
@@ -250,6 +265,7 @@ export function AgentPicker({
           setFilter("");
           setCustom(undefined);
           setShowMore(false);
+          setShowCapabilities(false);
           onOpenChange(!open);
         }}
       >
@@ -313,8 +329,57 @@ export function AgentPicker({
                 The agent is fixed once a conversation has started.
               </p>
             )}
+            {descriptor && (
+              <>
+                <button
+                  type="button"
+                  className={menu.item}
+                  data-picker-item=""
+                  aria-expanded={showCapabilities}
+                  tabIndex={-1}
+                  onPointerMove={(event) =>
+                    event.currentTarget.focus({ preventScroll: true })
+                  }
+                  onClick={() => setShowCapabilities((value) => !value)}
+                >
+                  <span className={menu.icon} aria-hidden="true">
+                    {showCapabilities ? (
+                      <ChevronDown size={16} />
+                    ) : (
+                      <ChevronRight size={16} />
+                    )}
+                  </span>
+                  <span className={menu.text}>
+                    <span className={menu.label}>
+                      Capabilities of {descriptor.name}
+                    </span>
+                    <span className={menu.description}>
+                      {unavailable.length
+                        ? `Unavailable: ${unavailable.join(", ")}`
+                        : "Nothing reported unavailable"}
+                    </span>
+                  </span>
+                </button>
+                {showCapabilities && (
+                  <div className={styles.note}>
+                    <CapabilityList
+                      manifest={descriptor.capabilities.manifest}
+                      settled={sessionOptions?.capabilities}
+                    />
+                  </div>
+                )}
+              </>
+            )}
             <div className={menu.separator} role="separator" />
-            <div className={menu.section}>Model</div>
+            <div className={menu.section}>
+              {suggestedOnly ? "Suggested models" : "Model"}
+            </div>
+            {suggestedOnly && (
+              <p className={styles.note}>
+                This CLI does not report its models. These names are
+                suggestions; use another model to enter any ID.
+              </p>
+            )}
             {models.length > searchThreshold && (
               <label className={menu.search}>
                 <Search size={14} aria-hidden="true" />
@@ -376,6 +441,28 @@ export function AgentPicker({
                   />
                 </form>
               ))}
+            {efforts.length > 0 && (
+              <>
+                <div className={menu.separator} role="separator" />
+                <div className={menu.section}>Reasoning effort</div>
+                {efforts.map((effort) => (
+                  <Row
+                    key={effort.id}
+                    label={effort.name}
+                    selected={
+                      effort.id ===
+                      (session.effort ?? sessionOptions?.effort ?? "")
+                    }
+                    disabled={running}
+                    onChoose={() => {
+                      returnFocusFrom(surface.current);
+                      onOpenChange(false);
+                      void update({ sessionId: session.id, effort: effort.id });
+                    }}
+                  />
+                ))}
+              </>
+            )}
             {modes.length > 0 && (
               <>
                 <div className={menu.separator} role="separator" />

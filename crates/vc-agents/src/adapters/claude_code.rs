@@ -79,6 +79,7 @@ impl AgentAdapter for ClaudeCode {
             process::executable("claude", self.executable_override.as_deref()),
             "Claude Code",
             &["auth", "status"],
+            &[],
             auth,
         )
         .await

@@ -475,7 +475,10 @@ printf '%s\\n' ${message("m2", "continued after the drop")} ${line({ type: "resu
     ).toBeVisible({ timeout: 90_000 });
     await expect(lost).toBeHidden({ timeout: 30_000 });
     await expect(
-      panel.getByText("The host stopped while this turn was running."),
+      // The conversation's error card; the session header repeats it as the last error.
+      panel.locator("[data-agent-event]", {
+        hasText: "The host stopped while this turn was running.",
+      }),
     ).toBeVisible({ timeout: 30_000 });
     await expect(
       sidebar.getByRole("button", { name: /^Remote turn across a drop/ }),

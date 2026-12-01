@@ -66,6 +66,7 @@ pub async fn probe(
     path: Option<PathBuf>,
     vendor: &str,
     auth_args: &[&str],
+    env: &[(&str, &str)],
     map: impl Fn(&str, bool) -> AgentAuth,
 ) -> AdapterStatus {
     let mut status = AdapterStatus {
@@ -91,7 +92,12 @@ pub async fn probe(
             return status;
         }
     };
-    match version.arg("--version").output().await {
+    match version
+        .arg("--version")
+        .envs(env.iter().copied())
+        .output()
+        .await
+    {
         Ok(output) if output.status.success() => {
             status.version = Some(cap(
                 &scrub(String::from_utf8_lossy(&output.stdout).trim()),
@@ -106,7 +112,13 @@ pub async fn probe(
         return status;
     }
     let result = match command(&path) {
-        Ok(mut command) => command.args(auth_args).output().await,
+        Ok(mut command) => {
+            command
+                .args(auth_args)
+                .envs(env.iter().copied())
+                .output()
+                .await
+        }
         Err(error) => Err(error),
     };
     match result {

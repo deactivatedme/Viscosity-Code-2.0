@@ -371,6 +371,10 @@ pub fn redact_session(root: &Path, session: &mut Value) {
     if let Some(map) = session.as_object_mut() {
         map.insert("vendorSessionId".into(), Value::Null);
         map.remove("handoff");
+        // The owner's hostname and the absolute path of a linked worktree; the branch
+        // stays, `git.info` already shares it.
+        map.remove("environment");
+        map.remove("worktree");
     }
     scope_cwd(root, &mut session["cwd"]);
 }
@@ -449,6 +453,25 @@ mod tests {
             .map(|s| (*s).to_owned())
             .collect::<Vec<_>>();
         Hidden::new(&list, case_insensitive).unwrap()
+    }
+
+    #[test]
+    fn a_session_change_names_neither_the_machine_nor_a_path_outside_the_share() {
+        let mut payload = serde_json::json!({"session": {
+            "id": "s", "cwd": "/data/worktrees/x", "vendorSessionId": "vendor-1",
+            "handoff": {"from": "other"}, "environment": "owners-laptop",
+            "worktree": "/data/worktrees/x", "branch": "side",
+        }});
+        assert!(filter_event(
+            Path::new("/share"),
+            &defaults(false),
+            "agents.sessionChanged",
+            &mut payload
+        ));
+        assert_eq!(
+            payload["session"],
+            serde_json::json!({"id": "s", "cwd": "/share", "vendorSessionId": null, "branch": "side"})
+        );
     }
 
     #[test]

@@ -385,11 +385,16 @@ impl Host {
             accounts.clone(),
             move |event| match event {
                 vc_agents::sessions::Event::Entry(entry) => emit(&agent_events, AGENT_EVENT, entry),
-                vc_agents::sessions::Event::Session(session) => emit(
-                    &agent_events,
-                    AGENT_CHANGED,
-                    AgentSessionChanged { session: *session },
-                ),
+                // The checkout is observed when a session is read, not on every change: a
+                // client keeps the branch it has until it reads the session again.
+                vc_agents::sessions::Event::Session(mut session) => {
+                    session.environment = agents::environment();
+                    emit(
+                        &agent_events,
+                        AGENT_CHANGED,
+                        AgentSessionChanged { session: *session },
+                    );
+                }
             },
         )?;
         let watch_events = events.clone();
@@ -1238,6 +1243,10 @@ mod mission_tests;
 
 #[cfg(test)]
 mod review_tests;
+
+// The stand-in agents are POSIX scripts.
+#[cfg(all(test, unix))]
+mod adapter_contract_tests;
 
 #[cfg(test)]
 mod arena_tests;
