@@ -1,0 +1,737 @@
+# Implementation checklist — owner brief of 2026-11-30
+
+One row per requirement of the owner brief (sections §2 to §18, acceptance scenarios A to H of §20),
+with a status that the evidence supports. Design and contracts: `docs/ARCHITECTURE.md` §12. Work
+state and package order: `AERO_STATE.md`. Provider interfaces: `docs/INTEGRATIONS.md`. Update a row
+when the package that addresses it lands: change the status, name the test, keep the note short.
+
+## Status words
+
+| Word | Exact meaning |
+| --- | --- |
+| **Implemented** | Code and tests exist and the named checks passed here (Linux x86_64 development container). |
+| **Partial** | Some of the requirement works; the row says which part. |
+| **Blocked** | Cannot proceed without something the row names. |
+| **Unverified** | Written but not exercised in the stated environment. |
+| **Planned** | Work not started; the row names the package. |
+
+A row can be Implemented and still carry an "unverified on" note for a platform or a live service.
+When the evidence was uncertain the weaker word was used. No percentages are given anywhere.
+
+## How to read the evidence
+
+- Baseline, commit `76d3dce`: `cargo test --workspace` 572 passed, 0 failed, 1 ignored; typecheck
+  and lint clean; Vitest 126 / 126; Playwright 12 / 12 on five specs.
+- After packages 1a and 1b, commit `bf2b72d` (package reports): `cargo test` per touched crate all
+  passed (`viscosityd` 10 + 12 + 2 + 6, `vc-host` 56, `vc-store` 12, `vc-protocol` 406, `vc-ssh`
+  2 + 5); Vitest 58 files, 150 tests; full Playwright suite 86 passed, 2 skipped (real agents,
+  LSP).
+- The audit behind most rows read code and test sources and ran nothing. "Implemented" for a
+  requirement that predates this work means the audit found it satisfied and its tests are part of
+  the baseline run above.
+- Line numbers are the ones the audit recorded at `76d3dce`. Files changed since (1a, 1b, 1c) may
+  have moved them; the file and the test name are the stable part of each reference.
+- Package 1c is **in progress**: its code is in the working tree, uncommitted and not reviewed.
+  Rows that depend on it say "1c in progress" and are Unverified until it lands.
+- All SSH tests run against a private OpenSSH server on the same machine. All agent turns in tests
+  use stand-in executables that speak the vendor's wire format; they are not live integrations.
+
+## Packages
+
+| Id | Package (name as in `AERO_STATE.md`) | State |
+| --- | --- | --- |
+| 1a | Persistent remote daemon, instance identity | Done, reviewed, repaired (`bf2b72d`) |
+| 1b | UI reconnection, `host.eventsLost`, cursor paging | Done, reviewed, repaired (`bf2b72d`) |
+| 1c | Server manager facts and diagnostics | In progress |
+| 1d | Server packaging, setup script, password auth test | Not started |
+| 2a | OpenCode and Grok Build over ACP, capability manifest, lifecycle | Not started |
+| 2b | Devin REST v3 cloud adapter | Not started |
+| 2c | Codex account and limit reads, usage corrections | Not started |
+| 3a | Handoff package v2, rate-limit classification, fallback offer | Not started |
+| 3b | Orchestrator: cancelled turn, timeouts, reassignment, retry in place | Not started |
+| 3c | Agents dashboard | Not started |
+| 4a | Audit log, approvals, environment filtering | Not started |
+| 4b | GitHub operations through the user's `gh` | Not started |
+| 4c | Tests for the brief's categories, documentation set | Not started |
+
+"None" in a Package column means the audit found the gap and no package in `AERO_STATE.md` names it.
+
+## Acceptance scenarios (§20)
+
+| Scenario | Status | What works today | What is missing | How it was verified |
+| --- | --- | --- | --- | --- |
+| A Remote coding: connect to an Ubuntu server, open a project, start Codex remotely, live output, inspect changes | Partial | SSH connect with host-key check, helper install from a Linux x86_64 desktop, persistent remote daemon, remote workspace (explorer, editor, terminal), a stand-in agent turn on the remote daemon with live output that continues through an SSH drop | A real Codex turn on a server (no CLI or credentials here); helper install from macOS and Windows desktops (1d); tools in per-user directories found by the daemon (1c in progress); any run against a separate machine | `cargo test -p viscosityd` (`tests/remote.rs`, 6 tests); Playwright `e2e/remote.spec.ts`; loopback sshd only |
+| B Parallel development: three tasks, three agents, one worktree each; progress and test results in the dashboard | Partial | A mission plans, runs implementers in parallel in managed worktrees, validates and reviews; the mission board shows status, changed files and validation results | A dashboard across missions and standalone sessions (3c); assigning tasks to chosen agents without a planner turn (None); three live agents were not run | `crates/vc-host/src/mission_tests.rs:170`, `:320`; Playwright `e2e/missions.spec.ts`; stand-in agents |
+| C Agent handoff: provider hits its limit, transfer to another authorized provider with a structured handoff | Partial | Handoff backend and passport; the offer appears after a 429 from an HTTP API account; metered targets need explicit consent | Subscription CLI and ACP agents never emit a rate-limit code, so the offer never appears for them; manual handoff is disabled on an errored session; the handoff drops the source working directory; most §7 fields are absent (3a); mission task reassignment (3b) | `crates/vc-agents/src/handoff.rs:95`; Playwright `e2e/routing.spec.ts:177` (HTTP account only) |
+| D Connection failure: desktop stays responsive, local sessions available, remote sessions recover known state | Implemented | Remote daemon outlives the connection; the UI follows the host's SSH reconnect with backoff, shows the last diagnostic, offers Work Locally; same `instanceId` continues the turn, a new one shows it interrupted | Text streamed during the gap is not replayed until the final message; `host.eventsLost` is not handled by every view. Unverified on: desktop webview, `systemd --user`, a separate machine | Playwright `e2e/remote.spec.ts` (SSH cut twice, remote service ended once), `e2e/reconnect.spec.ts`; `cargo test -p viscosityd`; Vitest `reconnect.test.ts`, `eventLog.test.ts`, `AgentUI.test.ts` |
+| E Devin: delegate a GitHub issue, inspect real cloud-session status and artifacts | Planned | Only the local `devin acp` built-in: handshake verified on 2026-11-28, first prompt stopped at sign-in | REST v3 adapter (2b); GitHub issue references (4b). Live verification is Blocked without a Devin `cog_` key | Not verified |
+| F Security: sensitive action is displayed, user approves or rejects, decision is recorded | Partial | Permission requests are shown and answered for Claude Code (MCP bridge) and ACP agents; request and decision are stored as session events and appear in the Timeline | No durable audit log; a cancelled turn records a denial indistinguishable from the user's; chosen option and actor are not stored; native Codex never asks; destructive Git methods take no host-side confirmation (4a) | `crates/viscosityd/tests/agents.rs:166`, `:519-614`; Playwright `e2e/agents.spec.ts:206` |
+| G Honest usage: no remaining usage exposed, dashboard shows unavailable | Partial | Unknown values render "Unavailable"; "Quota: Unavailable" for tools without a snapshot; reported and estimated cost are separate | Codex totals double-count cached input; limit snapshots never expire; the quota card is wired to one adapter id; ACP sessions are absent from the ledger; no "unsupported" class (2c) | `src/features/stack/usageModel.ts`; Playwright `e2e/routing.spec.ts` (usage row). No test for an adapter with unsupported usage |
+| H Restart recovery: projects, task history, provider configs, resumable sessions | Partial | Workspaces, settings, accounts, servers, sessions and missions persist; turns left running are marked interrupted and resume where the vendor supports it; unsaved editor buffers are restored | A mission interrupted while planning cannot be re-planned; retrying an interrupted task discards its worktree; a permission request pending at a crash is never closed (3b, 4a) | `restarting_an_agent_host_interrupts_running_sessions` (`crates/vc-host/src/tests.rs:427`); `mission_tests.rs:454`; Playwright `e2e/editor.spec.ts` |
+
+## §2 Providers
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Claude Code as primary development agent | Implemented | `crates/vc-agents/src/adapters/claude_code.rs`; `viscosityd/tests/agents.rs:338` | — | Live turns last run 2026-11-28 (`docs/ROADMAP.md` P2a); unverified in this container (no credentials) |
+| OpenAI Codex | Implemented | `crates/vc-agents/src/adapters/codex.rs`; ACP built-in `codex-acp` | 2c | Live on 2026-11-28. File edits under `workspace-write` are Blocked on a host where the Codex sandbox starts |
+| OpenCode | Partial | `agents.acp.custom` (`crates/vc-host/src/lib.rs:776-782`) | 2a | Usable only as a user-defined ACP agent; no built-in, fixture or test |
+| Grok Build | Planned | — | 2a | No adapter, fixture or doc entry before 2026-11-30 |
+| Devin | Partial | `crates/vc-agents/src/adapters/acp/mod.rs:60-69` | 2b | Local CLI over ACP only, handshake verified; the cloud API is absent |
+| Cursor optional, must not be required | Implemented | `e2e/workspace-fixture.ts` (ACP built-ins overridden to absent paths) | — | Built-in `cursor-agent acp`; turn stops at the vendor's payment gate |
+| Additional providers through a plugin architecture | Partial | `crates/vc-agents/src/adapters/acp/mod.rs:149-204`; extension `acpAgents` | 2a | ACP agents and OpenAI-compatible endpoints are data; other kinds need code |
+| Actual supported integration, no simulated chat | Implemented | Audit: nothing simulated outside tests | — | Stand-ins exist only in tests; see the defect on env-gated real-agent tests |
+| Distinguish native CLI, Agent SDK, ACP, provider API, cloud agent, subscription, metered API | Partial | Kinds `native-cli`, `acp`, `http-api` (`claude_code.rs:49`, `acp/mod.rs:214`, `http_api.rs:34`) | 2a, 2b | `cloud-api` kind planned; Agent SDK is not used |
+| Never assume a subscription grants API access | Implemented | `crates/vc-agents/src/sessions.rs:302-329` (metered consent) | — | Ground rules in `docs/INTEGRATIONS.md` |
+| Never scrape credentials, bypass limits, or pretend authentication succeeded | Implemented | `claude_code.rs:16-39`, `codex.rs:15-39` (unknown output maps to Unknown) | — | No account pooling: `crates/vc-store/src/accounts.rs:52` |
+
+## §3 Hybrid, remote-first architecture
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Local: agent execution | Implemented | `crates/vc-agents/src/sessions.rs` | — | |
+| Local: terminals | Implemented | `crates/vc-pty/src/tests.rs`; `e2e/terminal.spec.ts` | — | |
+| Local: filesystem access with user approval | Implemented | `crates/vc-fs/src/lib.rs` (`PathPolicy`, registered roots) | — | |
+| Local: Git | Implemented | `crates/vc-git/src/tests.rs`; `e2e/git.spec.ts` | — | |
+| Local: build and test | Implemented | `crates/vc-host/src/tasks.rs`; `vc-host/src/tests.rs:691` | — | |
+| Local: session persistence | Implemented | `crates/vc-store/src/agents.rs` | — | |
+| Local: offline access to projects and history | Implemented | `crates/vc-store/src/lib.rs` (local `state.db`) | — | The local host runs in the desktop process |
+| Remote: persistent agent sessions | Implemented | `viscosityd/tests/remote.rs` (persistent test); `e2e/remote.spec.ts` | 1a | Unverified on `systemd --user` and on a separate machine |
+| Remote: command execution | Implemented | `crates/vc-ssh/src/transport.rs`; `vc-ssh/tests/openssh.rs` | — | |
+| Remote: background task queues | Unverified | `crates/viscosityd/src/main.rs:91-93` (same `Host`) | None | Missions run on the server by construction; no mission test through the tunnel |
+| Remote: parallel agent execution | Unverified | as above | None | Same |
+| Remote: Git worktrees | Unverified | as above | None | Same; implemented and tested locally |
+| Remote: isolated dev environments | Partial | `crates/vc-orchestrator/src/services.rs:97-171` | None | One worktree per task; no containers (see §14) |
+| Remote: compile and test | Unverified | as above | None | Tasks and validation run on the remote host by construction; untested there |
+| Remote: process monitoring | Unverified | `host.processes` in `crates/vc-protocol/methods.json` (working tree) | 1c | 1c in progress |
+| Remote: session recovery | Implemented | `viscosityd/tests/remote.rs`; `e2e/remote.spec.ts` | 1a, 1b | A restarted daemon shows turns as interrupted, never completed |
+| Remote: centralized event streaming | Implemented | `a_lagging_client_is_told_events_were_lost_and_keeps_its_connection` | 1b | Per-stream cursors; loss is explicit as `host.eventsLost` |
+| Desktop is the control interface; remote is primary when connected | Partial | `src/main.tsx` | 3c | Local plus one remote workspace (on screen or in the background); no combined view |
+| Remote-first, not remote-dependent | Implemented | `e2e/remote.spec.ts` (Work Locally), `e2e/reconnect.spec.ts` | 1b | |
+| Remote sessions reconnect and recover without pretending work completed | Implemented | `e2e/remote.spec.ts`; `src/host/reconnect.test.ts` | 1a, 1b | Unverified on the desktop webview |
+| Transport-independent backend abstraction, shared contracts | Implemented | `crates/vc-protocol/src/lib.rs:35-148`; `src/host/connection.ts` | — | |
+| Private SSH tunnel first | Implemented | `crates/vc-ssh/src/tunnel.rs`; `viscosityd/tests/remote.rs` | — | |
+| Authenticated HTTPS/WSS later if justified | Planned | — | None | Nothing in the contracts blocks it; no TLS listener exists |
+| No unauthenticated control interface on the public internet | Implemented | `crates/viscosityd/src/server.rs`; `wrong_token_closes_4401`, `disallowed_origin_is_403` | — | Loopback bind, token frame, origin allow-list |
+
+## §4 Remote server manager
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Add multiple servers | Implemented | `crates/vc-store/migrations/0007_servers.sql`; `crates/vc-store/src/servers.rs` | — | |
+| SSH key authentication | Implemented | `vc-ssh/tests/openssh.rs` | — | Windows SSH agent pipe untested |
+| Supported password-based SSH setup | Unverified | `crates/vc-ssh/src/transport.rs:369-386` | 1d | Code path exists; both sshd fixtures disable password auth |
+| Save profiles securely | Implemented | `0007_servers.sql` (profiles hold no secrets) | — | Passwords and passphrases are asked each time, never stored |
+| Connect and disconnect | Implemented | `vc-ssh/tests/openssh.rs`; `e2e/remote.spec.ts` | — | |
+| Test connections | Implemented | `servers.probe`, `tunnels.check` (`crates/vc-host/src/remote.rs`) | — | |
+| Display latency | Unverified | `servers.latency` (working tree) | 1c | 1c in progress; absent at the audit |
+| Show server resource usage | Implemented | `ServerFacts` (CPU count, load, memory, disk), `crates/vc-ssh/src/transport.rs` | 1c | Point-in-time snapshot; periodic refresh and uptime are 1c in progress |
+| Detect installed agent CLIs | Partial | `transport.rs:434-437` | 1c | Baseline detects `claude` and `codex` only; `servers.tools` is 1c in progress |
+| Detect installed runtime dependencies | Partial | `transport.rs:434-437` | 1c | Baseline detects `git` and `rg` only; 1c in progress |
+| Configure project directories | Partial | `default_dir` in `0007_servers.sql` | 1c | One directory per profile; `0014_server_projects.sql` is 1c in progress |
+| Configure remote agent installations | Unverified | `src/shell/AppShell.tsx:447-462` | — | Available in the Agents panel of an attached remote window; no test drives it there |
+| Create and manage persistent sessions | Implemented | `viscosityd/tests/remote.rs`; `servers.daemonStatus`, `servers.daemonStop` | 1a, 1b | Stop needs confirmation; a hung daemon cannot be stopped from the app by design |
+| View remote process status | Unverified | `servers.processes` (working tree) | 1c | 1c in progress |
+| Stop and restart owned agent processes | Unverified | `servers.processStop`, `servers.processRestart` (working tree) | 1c | 1c in progress |
+| View logs | Partial | `servers.log` (SSH state transitions) | 1c | Remote daemon log tail (`servers.daemonLog`) is 1c in progress |
+| Reconnect automatically | Implemented | `crates/vc-ssh/src/manager.rs` (`recover`); `e2e/remote.spec.ts` | 1b | Host gives up after 10 attempts; not for password or passphrase profiles (secrets are not kept) |
+| Recover after server restarts | Partial | `viscosityd/tests/remote.rs` (daemon killed, new one attached on the health tick) | 1d | Works after sshd or daemon restarts; a server reboot needs the systemd unit and linger |
+| Multiple simultaneous sessions | Partial | `crates/vc-ssh/src/manager.rs:130-138` | 3c | Many connections, terminals and agent sessions; the UI shows one remote workspace at a time |
+| Diagnostic: SSH authentication failure | Implemented | `vc-ssh/tests/openssh.rs` (`auth_failed`, `passphrase_required`) | — | |
+| Diagnostic: host unreachable | Implemented | `openssh.rs:200` (`dns`, `timeout`); `network_unreachable` | — | |
+| Diagnostic: remote service not running | Partial | `helper_not_running` | 1c | Baseline kind also covered "not installed" and a rejected token; 1a added `helper_unresponsive`, `helper_outdated`; split kinds are 1c in progress |
+| Diagnostic: connection refused | Implemented | `openssh.rs:200` (`connection_refused`) | — | Also shown per reconnect attempt (1b) |
+| Diagnostic: incorrect port forwarding | Partial | `channel_open_failed`, `port_in_use` | 1c | Prohibited and closed destination shared one kind; 1c in progress |
+| Diagnostic: invalid pairing state | Unverified | `pairing_invalid` (working tree) | 1c | No kind at the audit; 1c in progress |
+| Diagnostic: expired authentication | Unverified | `auth_expired`, `agent_signed_out` (working tree) | 1c | No kind at the audit; 1c in progress |
+| Diagnostic: missing agent CLI | Unverified | `agent_cli_missing` (working tree) | 1c | No kind at the audit; 1c in progress |
+| Diagnostic: incorrect remote working directory | Unverified | `workdir_invalid` (working tree) | 1c | Was reported as a generic protocol failure; 1c in progress |
+| Diagnostic: insufficient permissions | Unverified | `permission_denied` (working tree) | 1c | Was reported as a generic protocol failure; 1c in progress |
+| Never a generic "connection failed" when a cause is identifiable | Partial | `src/features/remote/RemoteUI.ts` (`asDiagnostic`) | 1c | Connect and the reconnect dialog show cause, detail and fix; attach, install, terminal and probe showed a summary toast at the audit |
+| Restricted service account where practical | Planned | — | 1d | Documented procedure only; the daemon runs as the SSH user |
+| Linux service lifecycle via systemd or equivalent | Partial | `viscosityd/tests/remote.rs` (stand-in `systemctl` test) | 1d | Attach starts `viscosityd.service` when it exists, else a detached process; no unit file ships; never run against real systemd |
+| Explicit server setup procedure | Planned | — | 1d | `docs/REMOTE_SETUP.md` and `setup.sh` do not exist |
+| Configuration validation | Planned | — | 1d | |
+| Health checks | Partial | `crates/vc-ssh/src/manager.rs` (30 s helper health check, `host.hello`) | 1d | No server-side check command |
+| No hardcoded IP, password or credentials | Implemented | `0007_servers.sql`; `crates/vc-ssh/tests/support/fixture.rs` (temporary keys) | — | |
+
+## §5 Universal agent adapter system
+
+### Capability manifest
+
+`AdapterCapabilities` has five fields today (`crates/vc-protocol/src/agents.rs:305-311`). Package 2a
+replaces it with the fifteen capabilities, each `supported`, `unsupported` or `per-session`.
+
+| Capability in the manifest | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Authentication | Partial | `AdapterStatus.auth` | 2a | Probe result only, not a manifest field |
+| Model discovery | Planned | — | 2a | `model_selection` expresses switching, not discovery |
+| Session creation | Planned | — | 2a | |
+| Session resumption | Partial | field `resume` | 2a | ACP value is hard-coded `false` although `session/load` works |
+| Streaming responses | Partial | field `streaming` | 2a | |
+| Tool execution events | Planned | — | 2a | |
+| Filesystem operations | Planned | — | 2a | |
+| Terminal commands | Planned | — | 2a | |
+| Approval requests | Partial | field `permission_prompts` | 2a | |
+| Cancellation | Planned | — | 2a | |
+| Conversation history | Planned | — | 2a | |
+| Usage reporting | Planned | — | 2a | |
+| Remote execution | Planned | — | 2a | |
+| Subagents | Planned | — | 2a | |
+| MCP support | Planned | — | 2a | |
+| Orchestrator does not assume every capability | Planned | — | 2a | The only consumer today is `src/features/agents/AgentPanel.tsx:469` |
+| Unsupported capabilities marked unavailable | Partial | `src/features/agents/conversation.ts` ("Unavailable") | 2a | No "unsupported" value; an adapter that cannot report looks like one that has not reported yet |
+
+### Claude Code
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Unmodified CLI with ordinary user authentication | Implemented | `claude_code.rs:104-145` | — | |
+| No extracting or relaying subscription tokens | Implemented | `docs/INTEGRATIONS.md` (Anthropic boundary) | — | |
+| CLI install detection | Implemented | `crates/vc-agents/src/sessions.rs:336-373` | — | |
+| Authentication status | Implemented | `claude_code.rs:16-39` | 4c | Parser has no test on captured output; the ACP variant reports sign-in as unknown |
+| Session discovery where supported | Partial | — | 2a | Only sessions created by this app are known; to be marked unsupported |
+| Prompt submission | Implemented | `viscosityd/tests/agents.rs:338-482` | — | |
+| Event streaming | Implemented | `crates/vc-agents/src/tests.rs:18-131` (captured real streams) | — | |
+| Tool-call display | Implemented | `src/features/agents/conversation.test.ts` | — | |
+| Permission requests | Implemented | `crates/vc-agents/src/permission_mcp.rs`; `agents.rs:166` | — | |
+| Cancellation | Implemented | `agents.rs:420-480` | — | |
+| Session recovery | Implemented | `vc-host/src/tests.rs:427`; `agents.rs:338-418` (resume argv) | — | |
+| Model selection where supported | Partial | `claude_code.rs:73` | 2a | A hard-coded list of names, not discovery |
+
+### OpenAI Codex
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Prefer Codex App Server (or SDK) | Partial | ACP built-in `codex-acp` (`acp/mod.rs:82-93`) | 2c | codex-acp drives `codex app-server`; the decision is recorded in `docs/INTEGRATIONS.md`; no native app-server client yet |
+| Official authentication | Implemented | `codex.rs:15-39` (`codex login status`) | — | Sign-in stays with the CLI |
+| Threads and turns | Implemented | `codex.rs:98-132`; ACP sessions | — | |
+| Streamed events | Partial | `crates/vc-agents/src/tests.rs:86` | — | Deltas only through codex-acp; the native adapter has none |
+| Tool activity | Implemented | `crates/vc-agents/src/tests.rs:86` (captured stream) | — | |
+| Model discovery | Partial | `crates/vc-agents/src/adapters/acp/config.rs:92-141` | 2c | Real list over ACP; native list is hard-coded (`codex.rs:66`) |
+| Approval requests | Partial | ACP `session/request_permission` | — | Through codex-acp only; `codex exec` rejects approvals |
+| Session history | Implemented | `crates/vc-store/src/agents.rs` | — | |
+| Resumption | Implemented | `codex.rs:98-132` (`resume`); ACP `session/load` | — | Live on 2026-11-28 through codex-acp |
+| Cancellation | Partial | `crates/vc-agents/src/tests.rs:158` (shared process runner, stand-in) | 4c | ACP cancel is tested (`agents.rs:576-614`); native Codex has no cancel or crash test of its own |
+| Code review | Partial | `crates/vc-host/src/review.rs`; `review_tests.rs:14` | None | Shadow Review can use Codex as reviewer (stand-in tests); Codex's own review mode is not driven |
+| Local and remote execution | Partial | local as above | — | Remote Codex is unverified: no CLI on a server here |
+| Documented protocols only | Implemented | `docs/INTEGRATIONS.md` | — | |
+
+### OpenCode
+
+Interface: `opencode acp`, OpenCode 2 only (`docs/INTEGRATIONS.md`). Today it can only be added by
+hand as a custom ACP agent.
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Current official SDK or client/server architecture | Planned | — | 2a | ACP chosen; V2 HTTP API not used |
+| Go Plus entitlements where officially available | Planned | — | 2a | The plan exists; ACP exposes no allowance, so it will read "Unavailable" unless the usage endpoint is added |
+| Model discovery | Planned | — | 2a | ACP config option `model` |
+| Sessions | Planned | — | 2a | |
+| Streaming | Planned | — | 2a | |
+| Tool events | Planned | — | 2a | |
+| Project context | Planned | — | 2a | Absolute `cwd` per session |
+| Resumption | Planned | — | 2a | `session/load` |
+| Model switching | Planned | — | 2a | `session/set_config_option` |
+| Supported plugins | Planned | — | None | V1 plugins do not load in V2; not in any package |
+| Local and remote | Planned | — | 2a | |
+| Verify SDK versions; do not mix legacy and current | Partial | `docs/INTEGRATIONS.md` (2026-11-30) | 2a | Researched in the vendor repository; the `agentInfo.version` check is not written |
+
+### Grok Build
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Integration through the Agent Client Protocol | Planned | — | 2a | `grok agent --no-leader stdio` |
+| Real sessions | Planned | — | 2a | |
+| Supported authentication | Planned | — | 2a | Sign-in stays with `grok` |
+| Prompt submission | Planned | — | 2a | |
+| Streaming | Planned | — | 2a | |
+| Tool calls | Planned | — | 2a | |
+| Approvals | Planned | — | 2a | |
+| Cancellation | Planned | — | 2a | |
+| Session state | Planned | — | 2a | |
+| Remote execution where supported | Planned | — | 2a | |
+| Grok Build, Grok API models and Grok Bot are separate integrations | Partial | `docs/INTEGRATIONS.md` ("xAI: three separate products") | 2a | Documented as separate; none is implemented; no xAI entry in the API catalogue |
+| No Grok Bot claim without an official control interface | Implemented | `docs/INTEGRATIONS.md` | — | None was found; nothing is claimed or built |
+
+### Devin
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Integration through the documented API | Planned | — | 2b | REST v3; field names rest on the vendor's beta SDK |
+| Authentication | Planned | — | 2b | `cog_` key in the OS credential store |
+| Create cloud tasks | Planned | — | 2b | |
+| View active sessions | Planned | — | 2b | |
+| Task status | Planned | — | 2b | |
+| Stream or poll progress | Planned | — | 2b | REST has polling only |
+| View outputs | Planned | — | 2b | |
+| Repository and pull-request references | Planned | — | 2b, 4b | |
+| Cancel where supported | Planned | — | 2b | |
+| Errors and usage where available | Planned | — | 2b | `acus_consumed`; no plan or remaining quota |
+| Devin runs in its own cloud; no local runtime | Planned | — | 2b | `cloud-api` kind |
+
+### Cursor
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Optional; never relied on for core execution | Implemented | `e2e/workspace-fixture.ts` | — | The suites pass with every ACP built-in absent |
+| Supported integrations only; no bypass | Implemented | `acp/mod.rs:38-95` (`cursor-agent acp`) | — | Live turn Blocked by the account's payment gate |
+
+## §6 Unified session management
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| One session interface for every provider | Implemented | `crates/vc-agents/src/lib.rs:65-79` (`AgentAdapter`) | — | |
+| Field: unique ID | Implemented | `crates/vc-protocol/src/agents.rs:342-353` | — | |
+| Field: provider | Implemented | same (`adapter`) | — | |
+| Field: model | Implemented | same | — | |
+| Field: project | Implemented | same (`workspace`) | — | |
+| Field: execution environment | Partial | `cwd`; `host.hello` | 3c | No field; the client knows which host it called |
+| Field: creation timestamp | Implemented | same | — | |
+| Field: current status | Implemented | `agents.rs:46-52` | 2a | Five runtime values |
+| Field: associated Git branch or worktree | Partial | `cwd` | 3c | Worktree implied by `cwd`; no branch field |
+| Field: task description | Partial | `title` | 3c | |
+| Field: streamed events | Implemented | `crates/vc-store/src/agents.rs:203-235` | — | Deltas are live only, by design |
+| Field: tool activity | Implemented | `src/features/agents/conversation.test.ts` | — | |
+| Field: artifacts | Partial | file changes on tool events | 3c | No separate artifact list; the audit did not assess this field |
+| Field: checkpoints | Implemented | `crates/vc-checkpoints/src/tests.rs`; table `checkpoint_turns` | — | |
+| Field: approval state | Implemented | status `AwaitingPermission`; permission events | — | |
+| Field: error information | Partial | error events | 3c | No last-error field on the session |
+| Field: usage where available | Partial | `crates/vc-store/src/usage.rs` | 2c | Claude Code, Codex CLI and API accounts; nothing for ACP sessions |
+| State: Created | Partial | collapses into `Idle` | 2a | |
+| State: Connecting | Planned | — | 2a | |
+| State: Running | Implemented | `agents.rs:46-52` | — | |
+| State: Waiting for approval | Implemented | `AwaitingPermission` | — | |
+| State: Paused | Planned | — | 2a | Only a mission can pause today |
+| State: Interrupted | Implemented | `vc-host/src/tests.rs:427` | — | |
+| State: Recovering | Planned | — | 2a | |
+| State: Completed | Partial | collapses into `Idle` | 2a | |
+| State: Failed | Implemented | `Error` | — | |
+| State: Cancelled | Partial | collapses into `Idle` | 2a | Cancel ends the turn with stop reason `cancelled`, not an error |
+| Persist metadata locally and remotely | Implemented | `crates/vc-store/src/lib.rs`; `viscosityd/tests/remote.rs` | 1a | Each host keeps its own store; the remote one is authoritative for remote sessions |
+| SQLite with reliable migrations | Implemented | `crates/vc-store/src/tests.rs` (`newer_schema_is_untouched`, upgrade tests) | 4c | Upgrade tests exist from v1, v2, v3, v5, v6, v7 and v12; none from v8 to v11 |
+| Crashes must not corrupt history | Implemented | `crates/vc-store/src/agents.rs:146-183` (IMMEDIATE transaction, WAL) | — | |
+| Session event replay after reconnecting | Partial | `src/features/agents/AgentUI.test.ts`; `agents.getSession {afterSeq, beforeSeq}` | 1b | Persisted events replay from the last `seq`; text streaming during the gap is not replayed |
+| Idempotent event processing and sequence numbers | Implemented | `src/features/agents/eventLog.test.ts` | 1b | Merge by `seq`; applying an entry twice is a no-op |
+
+## §7 Intelligent agent handoff
+
+Standalone handoff today is `HandoffPassport` (`crates/vc-protocol/src/agents.rs:421-424`), built in
+`crates/vc-agents/src/handoff.rs`.
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Move work between agents without losing progress | Partial | `crates/vc-agents/src/sessions.rs:231-290` | 3a | The new session starts in the workspace root, not the source worktree |
+| Package: current objective | Implemented | `handoff.rs:15`; test at `handoff.rs:95` | — | First user message, capped |
+| Package: original task requirements | Partial | transcript | 3a | Only as raw transcript |
+| Package: acceptance criteria | Planned | — | 3a | |
+| Package: relevant source files | Partial | `handoff.rs:25-29` | 3a | Changed-file list only |
+| Package: Git diff | Planned | — | 3a | The patch is discarded |
+| Package: worktree and branch | Planned | — | 3a | |
+| Package: completed steps | Planned | — | 3a | Plan updates are ignored |
+| Package: remaining work | Planned | — | 3a | |
+| Package: tests already executed | Planned | — | 3a | |
+| Package: known failures | Partial | `handoff.rs:30` | 3a | Last error only |
+| Package: architecture decisions | Planned | — | 3a | The mission passport's `decisions` is always empty |
+| Package: explicit next actions | Planned | — | 3a | |
+| No hidden model reasoning; observable state only | Implemented | test at `handoff.rs:95` (thinking excluded) | — | |
+| Manual handoffs | Partial | `src/features/agents/AgentPanel.tsx:213-250` | 3a | Enabled only on an idle session, so not after an error |
+| Automatic suggestions | Partial | `e2e/routing.spec.ts:177` | 3a | Only for API-account errors; never for CLI or ACP limits; not for mission tasks |
+| Never auto-switch to a separately charged provider without authorization | Implemented | `sessions.rs:302-329` (`check_metered`) | — | |
+
+## §8 Multi-agent orchestration
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Genuine scheduler distributing independent work across agents | Implemented | `crates/vc-orchestrator/src/actor.rs`; `mission_tests.rs:170` | — | |
+| Each agent receives a distinct task | Partial | `actor.rs:546-550` | None | Tasks come only from a planner turn; assignment is round-robin |
+| Each agent receives explicit scope | Partial | task `files` | None | A hint, not enforced |
+| Each agent receives required interfaces | Planned | — | None | No field |
+| Each agent receives acceptance criteria | Planned | — | 3a | Handoff package v2 carries them; the plan contract has no task field for them |
+| Each agent receives relevant documentation | Planned | — | None | No field |
+| Each agent receives an isolated workspace | Implemented | `crates/vc-orchestrator/src/services.rs:97-171`; `mission_tests.rs` (main worktree untouched) | — | |
+| Each agent receives allowed tool permissions | Partial | permission mode per crew role | None | Not per task |
+| Each agent receives a clear completion definition | Partial | `actor.rs:475` | None | One static string |
+| Separate worktrees or containers; never a shared directory | Implemented | `crates/vc-git/src/tests.rs:327`; `arena_tests.rs:156` | — | |
+| Dependency-aware scheduling | Implemented | `crates/vc-orchestrator/src/contracts.rs:168`; `mission_tests.rs:170` | — | |
+| Task queues | Implemented | `actor.rs:371-421` | — | |
+| Dependency graphs | Implemented | `contracts.rs` (acyclic, validated) | — | |
+| Concurrency limits | Partial | `mission_tests.rs:320` (`max_parallel`) | None | Per mission only; no host-wide limit |
+| Agent priorities | Planned | — | None | Plan order only |
+| Retry policies | Partial | one contract retry; review rounds; manual Retry | 3b | A transient agent error fails the task at once |
+| Timeouts | Partial | `crates/vc-orchestrator/src/worker.rs:208-218` | 3b | Validation command only; agent turns wait without limit |
+| Cancellation | Partial | `mission_tests.rs:454`; `arena_tests.rs:252` | 3b | Mission-level only; a cancelled turn is committed as if finished |
+| Failure recovery | Partial | `crates/vc-orchestrator/src/lib.rs:98-136` | 3b | Tasks are marked interrupted; Retry discards the worktree |
+| Task reassignment | Planned | — | 3b | |
+| User approvals | Partial | plan approval logged (`actor.rs:748`) | 4a | Merge approval writes no record of its own |
+| Automatic test execution | Implemented | `worker.rs:177-232`; `mission_tests.rs:349` | — | |
+| Review queues | Partial | per-task reviewer step and merge gate | 3c | No list across missions |
+| No uncontrolled recursive spawning | Implemented | `contracts.rs:55` (1 to 12 tasks); crew limits | — | |
+| Explicit concurrency and resource budgets | Partial | per-mission and arena limits | None | No host-wide cap on concurrent agents |
+
+## §9 Orchestration dashboard
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Dedicated visual workspace of all active agents | Planned | — | 3c | Only a per-mission board and an "Active sessions" link list exist |
+| Per agent: provider | Partial | `src/features/missions/MissionGraph.tsx` | 3c | Mission tasks only |
+| Per agent: model | Planned | — | 3c | |
+| Per agent: current task | Partial | `MissionGraph.tsx` | 3c | Mission tasks only |
+| Per agent: execution environment | Planned | — | 3c | |
+| Per agent: session state | Partial | `MissionGraph.tsx` | 3c | Mission tasks only |
+| Per agent: recent actions | Partial | `src/features/timeline/Timeline.tsx` | 3c | Separate, workspace-scoped tab |
+| Per agent: files changed | Partial | `src/features/missions/MissionTaskDetail.tsx` | 3c | Mission tasks only |
+| Per agent: progress based on actual milestones | Partial | `src/features/missions/MissionBoard.tsx` (merged / total) | 3c | Per mission |
+| Per agent: elapsed time | Partial | `MissionGraph.tsx` | 3c | Active mission step only |
+| Per agent: errors | Partial | `MissionTaskDetail.tsx` | 3c | Mission tasks only |
+| Per agent: available usage | Planned | — | 3c | |
+| Select an agent for its detailed session | Partial | `MissionTaskDetail.tsx` (conversation button) | 3c | |
+| Task-dependency visualization | Implemented | `MissionGraph.tsx`; `e2e/missions.spec.ts` | — | |
+| One-click navigation to changed files and diffs | Implemented | `MissionTaskDetail.tsx:85-98` | — | |
+| Unified activity timeline | Implemented | `crates/vc-store/src/timeline.rs` (test); `Timeline.tsx` | — | Workspace-scoped |
+| Intervene, approve, pause, cancel | Partial | `MissionBoard.tsx` | 3b, 3c | Per mission; no per-task cancel |
+| No arbitrary progress percentages | Implemented | `MissionBoard.tsx` | — | Audit search for percentages in missions, arena, workflows found none |
+
+## §10 Usage and subscription manager
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Unified dashboard: Claude | Implemented | `src/features/stack/UsagePanel.tsx`; `e2e/routing.spec.ts` | — | |
+| Unified dashboard: Codex | Partial | `crates/vc-store/src/usage.rs` | 2c | Tokens only, and totals are inflated (see defects) |
+| Unified dashboard: OpenCode | Planned | — | 2a | Appears once the adapter is registered |
+| Unified dashboard: Grok Build | Planned | — | 2a | |
+| Unified dashboard: Devin | Planned | — | 2b | |
+| Unified dashboard: future providers | Partial | `src/features/stack/StackPanel.tsx:63-70` | 2c | The tool list follows registered adapters; the quota card is tied to one adapter id |
+| Authenticated account | Partial | `claude_code.rs:30-38` | 2c | Sign-in method only; identity is not shown; ACP variants report unknown |
+| Plan or entitlement | Partial | `claude auth status` | 2c | Claude only |
+| Model availability | Partial | ACP model selector; API model discovery | 2c | Native CLI lists are hard-coded |
+| Remaining usage | Partial | Claude `rate_limit_event` | 2c | Claude only |
+| Reset information | Partial | same | 2c | Never expired after the reset passes |
+| Rate-limit status | Partial | same | 2c, 3a | No rate-limited provider state; routing ignores it |
+| API costs | Partial | `crates/vc-providers/src/tests.rs` | 2c | Estimated only where the provider lists prices; Claude's reported figure is shown beside billed cost |
+| Session usage | Partial | per-turn usage in the conversation | 2c | No per-session summary |
+| Provider availability | Partial | `AdapterStatus`; `AccountStatus` | 2c | Install and sign-in probe; last manual API check |
+| Distinguish reported / measured / estimated / unsupported | Partial | `crates/vc-store/src/tests.rs:295` | 2c | Only `reported` and `estimated` are produced; no `unsupported` |
+| Never fabricate remaining percentages or reset times | Partial | `claude_code.rs:323-357` (taken from the stream only) | 2c | A stale snapshot is still shown as current |
+| Multiple account profiles only where permitted | Implemented | `crates/vc-providers/src/accounts.rs` | — | API-key profiles only; subscription profiles are not implemented |
+| No pooling or bypassing limits | Implemented | `crates/vc-store/src/accounts.rs:52` | — | Priority only orders the list |
+| Automatic failover to another authorized provider | Partial | `e2e/routing.spec.ts` | 3a | An explicit offer, by design; no automatic switch |
+| Paid API fallback opt-in | Implemented | `sessions.rs:302-329`; `e2e/routing.spec.ts` | — | |
+| Configurable spending limits | Partial | `crates/vc-routing/src/lib.rs:361` | None | A limit never triggers for models without a provider price |
+
+## §11 UI and design system
+
+The audit read structure and behaviour and made no aesthetic judgement. Rows that are a matter of
+taste are Unverified until the owner reviews the application.
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Serious professional developer tool | Unverified | — | — | Owner review |
+| Black and white | Implemented | `src/design/themes/mono-dark.json`; `docs/ROADMAP.md` (monochrome redesign) | — | |
+| Dark default | Partial | `src/features/settings/registry.ts:469-474` | None | Default is `auto` (follows the OS), an earlier owner request; owner decision needed |
+| Minimal | Unverified | — | — | Owner review |
+| Subtle gray gradients | Unverified | — | — | Owner review |
+| Careful typography | Unverified | — | — | Owner review |
+| Smooth transitions | Unverified | — | — | Owner review; a motion-off switch exists |
+| Precise spacing | Unverified | `src/design/tokens.css` | — | Token-only styling; owner review |
+| Clean icons | Unverified | — | — | Owner review |
+| Custom components | Implemented | `src/design/primitives/*` (with tests) | — | No third-party UI kit |
+| Avoid: generic AI dashboard look | Unverified | — | — | Owner review |
+| Avoid: excessive gradients | Unverified | — | — | Owner review |
+| Avoid: glowing borders | Unverified | — | — | Owner review |
+| Avoid: oversized rounded cards | Unverified | — | — | Owner review |
+| Avoid: unnecessary animation | Unverified | — | — | Owner review |
+| Avoid: clutter | Unverified | — | — | Owner review |
+| Avoid: fake statistics | Implemented | Audit search for simulated or placeholder data found none outside tests | — | Unknown values render "Unavailable" |
+| Avoid: unnecessary scrollbars | Unverified | — | — | Owner review |
+| Avoid: repetitive layouts | Unverified | — | — | Owner review |
+| Sidebar: Projects | Partial | workspace switcher (`src/features/chat/ChatChrome.tsx:126-139`) | None | Chat-layout footer and a quick pick; no entry in the IDE rail |
+| Sidebar: Sessions | Partial | list inside the Agents view | None | |
+| Sidebar: Agents | Implemented | `src/shell/AppShell.tsx:1133-1271` | — | |
+| Sidebar: Workflows | Partial | `src/features/workflows/*` | None | Missions entry; saved workflows only by command |
+| Sidebar: Remote servers | Implemented | `AppShell.tsx:1133-1271` | — | Hidden while attached to a remote |
+| Sidebar: Git | Implemented | same (Source Control) | — | |
+| Sidebar: Usage | Implemented | same (Subscription Stack) | — | A section inside Subscription Stack |
+| Sidebar: Settings | Partial | footer in the chat layout | None | No rail entry in the IDE layout |
+| Main: code editor | Implemented | `e2e/editor.spec.ts` | — | |
+| Main: AI conversation | Implemented | `e2e/agents.spec.ts` | — | |
+| Main: agent activity | Implemented | `e2e/timeline.spec.ts` | — | |
+| Main: terminal | Implemented | `e2e/terminal.spec.ts` | — | |
+| Main: Git changes | Implemented | `e2e/git.spec.ts` | — | |
+| Main: task board | Implemented | `e2e/missions.spec.ts` | — | Per mission |
+| Right panel: file context | Partial | composer chips | None | The right panel shows the agent conversation only |
+| Right panel: agent details | Planned | — | None | |
+| Right panel: current tasks | Partial | plan entries inline | None | |
+| Right panel: diagnostics | Partial | bottom Problems panel | None | Not in the right panel |
+| Right panel: diffs | Partial | editor tabs | None | Not in the right panel |
+| Bottom panel: terminal | Implemented | `src/features/terminal/TerminalPanel.tsx` | — | |
+| Bottom panel: output | Partial | `src/features/lsp/components.tsx` | None | Shown only when the host reports the LSP capability |
+| Bottom panel: problems | Partial | same | None | Same condition |
+| Bottom panel: logs | Planned | — | None | |
+| Bottom panel: test results | Partial | `src/features/health/HealthPanel.tsx` | None | An editor tab, not a bottom-panel tab |
+| Reuse existing editor and terminal | Implemented | `docs/ARCHITECTURE.md` §12.1 | — | |
+| Resizable panes | Partial | settings `layout.*` | None | The agent-panel splitter is pointer-only |
+| Keyboard shortcuts | Implemented | `src/shell/keybindings.ts` (tests) | — | |
+| Saved layouts | Partial | settings `layout.*` | None | Sizes persist; no named layouts |
+| Persistent workspace state | Partial | `src/features/workspace/workspaceState.ts`; `groups.test.ts` | None | The active sidebar view and the bottom-panel choice are not persisted |
+| Virtualized lists for large histories | Partial | `Timeline.tsx:216` (VirtualList) | None | Timeline and search are virtualized; conversation and session list are not |
+| Never block the UI on backend work | Unverified | `crates/vc-host/src/lib.rs` (`spawn_blocking`) | 4c | No measurement of rendering under a long event stream |
+
+## §12 Remote terminal and filesystem
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| PTY: interactive shell | Implemented | `crates/vc-pty/src/tests.rs`; `e2e/terminal.spec.ts` | — | Windows ConPTY verified on CI only |
+| PTY: resize | Implemented | same | — | |
+| PTY: Unicode | Unverified | `crates/vc-host/src/lib.rs:391` (raw bytes) | None | No test sends non-ASCII |
+| PTY: signals | Partial | `pty.kill` | None | Kill only; Ctrl+C works as bytes; no signal method |
+| PTY: exit codes | Implemented | `crates/vc-pty/src/tests.rs` (exit code 7) | — | |
+| PTY: reconnection | Partial | `e2e/terminal.spec.ts` (reattach after reload) | 1a, 1c | Local: tested. Remote PTYs live in the persistent daemon, but no test reattaches one after a drop. Direct SSH terminal list is 1c in progress |
+| PTY: output buffering | Implemented | `crates/vc-pty/src/stream.rs`; scrollback cap test | — | |
+| PTY: bounded memory | Partial | 2 MiB per terminal | None | No limit on the number of terminals |
+| PTY: secure execution | Partial | `vc-host/src/tests.rs:155` (cwd outside workspace refused) | 4a | Terminals inherit the full environment |
+| PTY: local and remote | Implemented | `vc-ssh/tests/openssh.rs:243`; `e2e/remote.spec.ts` | — | |
+| Remote filesystem: browse | Implemented | `e2e/remote.spec.ts` | — | Same `fs.*` surface on the remote host |
+| Remote filesystem: open | Implemented | `e2e/remote.spec.ts` | — | |
+| Remote filesystem: edit | Implemented | `e2e/remote.spec.ts` | — | |
+| Remote filesystem: save | Implemented | `viscosityd/tests/remote.rs` (`fs.writeFile` through the tunnel) | — | |
+| Remote filesystem: diffs | Unverified | `crates/vc-git` on the remote host | None | By construction; no remote test |
+| Remote filesystem: search | Unverified | `crates/vc-search` on the remote host | None | By construction; no remote test |
+| Remote filesystem: detect changes | Unverified | `fs.watch` on the remote host | None | By construction; no remote test |
+| Remote filesystem: conflicting edits | Unverified | `crates/vc-fs` (`atomic_write_conflict_and_force`) | None | Tested locally; no remote test |
+| Remote filesystem: prevent path traversal | Implemented | `crates/vc-fs/src/tests.rs` (`path_scope_and_traversal`) | — | The same code runs on the server |
+| Remote filesystem: enforce access restrictions | Partial | `viscosityd --root` exists | None | The helper is started without it: any directory the SSH user can read can be opened |
+| No silent copying of whole repositories | Implemented | `src/main.tsx` (second `HostConnection`) | — | Nothing is copied |
+
+## §13 Git and GitHub
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Repository discovery | Partial | `crates/vc-git/src/lib.rs:31-49` | None | Single root only; no nested repositories |
+| Branches | Implemented | `branches_checkout_log_and_ref_diff` | — | |
+| Status | Implemented | `crates/vc-git/src/tests.rs`; `e2e/git.spec.ts` | — | |
+| History | Partial | `crates/vc-git/src/history.rs:60` (tested) | None | Backend only; no UI calls `git.log` |
+| Working-tree diffs | Implemented | `crates/vc-git/src/diff.rs`; `e2e/git.spec.ts` | — | |
+| Worktrees | Implemented | `independent_worktree_merge_check_merge_and_abort` | — | Managed worktrees for missions and arena; no general worktree view |
+| Agent-specific branches | Implemented | `crates/vc-host/src/git.rs` (`viscosity/<name>`); `vc-host/src/tests.rs:468` | — | |
+| Conflict detection | Implemented | `crates/vc-git/src/worktrees.rs` (`merge-tree`) | — | |
+| Merge previews | Partial | `git.mergeCheck` | None | Used by missions; no UI caller of its own |
+| Review workflows | Implemented | `review_tests.rs:14`; `mission_tests.rs:349` | — | Stand-in agents |
+| Pull request creation where authenticated | Planned | — | 4b | No push, fetch or `gh` code exists |
+| Automated test status | Partial | `MissionTaskDetail.tsx:206-224`; `health_runs` | None | Per task and per workspace; not per branch or commit |
+| Rollback | Partial | `crates/vc-checkpoints` | None | Working files through checkpoints; no Git revert |
+| Never auto-merge destructive or unreviewed changes into main | Partial | `crates/vc-orchestrator/src/actor.rs:671-736` | 4a | Automatic merges reach only the integration branch; merging that into base takes one unconfirmed click |
+| A completed agent task produces an inspectable result | Implemented | `MissionTaskDetail.tsx`; `e2e/missions.spec.ts` | — | |
+| Approval for destructive Git operations | Partial | UI confirm before discard | 4a | No host-side confirmation on `git.discard`, `git.merge`, amend, forced worktree removal; nothing recorded |
+
+## §14 Security
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| OS keychain | Unverified | `crates/vc-secrets/src/lib.rs` (`KeyringStore`) | — | The keyring test skips without a Secret Service session; never exercised on any OS |
+| Secure credential storage | Implemented | `crates/vc-protocol/src/secret.rs`; `e2e/stack.spec.ts` | — | No plaintext fallback |
+| SSH host-key verification | Implemented | `crates/vc-ssh/src/host_keys.rs`; `openssh.rs:44` | — | |
+| Restricted remote permissions | Partial | `crates/vc-ssh/src/helper.rs` (0700 directories, 0600 token) | 1d | Loopback-only daemon; no service-account procedure, no root restriction |
+| Encrypted transport | Implemented | `crates/vc-ssh` (SSH tunnel) | — | |
+| Explicit tool approval boundaries | Partial | `agents.rs:166`, `:519-614` | 4a | Claude Code and ACP agents; native Codex never asks |
+| Secret redaction in logs | Partial | `crates/vc-agents/src/process.rs:29` | None | Agent output is scrubbed; task and validation output, the connection log and tracing output are not |
+| Safe path handling | Implemented | `crates/vc-fs/src/tests.rs` | — | |
+| Protected environment variables | Planned | — | 4a | Agents, tasks, language servers and terminals inherit the full environment |
+| Process ownership tracking | Partial | `crates/vc-platform/src/windows_process.rs:174` | 1c | Windows Job object is complete; Unix is per caller; `host.processes` is 1c in progress |
+| Command cancellation | Implemented | `agents.rs:454-479`; `vc-search/src/tests.rs:153` | — | |
+| Resource limits | Planned | — | 3b | Turn timeouts are in 3b; memory, CPU and concurrent-turn limits are in no package |
+| Audit logs | Partial | permission events; `connection_log`; mission log | 4a | No `audit_log` table; decisions are deleted with their session |
+| Dependency vulnerability checks | Partial | `docs/SECURITY.md` (manual run, 2026-11-28) | None | Not part of `npm run check` or CI |
+| Safe defaults for autonomous tasks | Partial | `crates/vc-protocol/src/missions.rs:81` (`approve_merges` default true) | None | Not otherwise assessed by the audit |
+| Containers or equivalent isolation where feasible | Planned | — | None | None exists; `PathPolicy` is not a subprocess sandbox |
+| No credentials in the renderer | Implemented | `e2e/stack.spec.ts` (key absent from page and RPC frames) | — | |
+| No silent privilege escalation | Unverified | — | — | Not assessed by the audit |
+| Authorization for external-service, credential, production and destructive commands | Partial | host `confirm` flags on nine methods | 4a | Absent on `git.discard`, `git.merge`, `fs.delete {permanent}`, `accounts.delete` and others |
+
+## §15 Persistence
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Persist projects | Implemented | table `workspaces` | — | |
+| Persist servers | Implemented | table `servers`; `checkpoint_migration_preserves_v7_server_profiles` | — | |
+| Persist provider configurations | Implemented | `provider_accounts`; `usage_migration_preserves_v5_accounts` | — | |
+| Persist sessions | Implemented | `agent_sessions` | — | |
+| Persist session events | Implemented | `agent_events`, primary key `(session_id, seq)` | — | |
+| Persist tasks | Implemented | `mission_tasks`; `mission_tests.rs:454` | — | |
+| Persist dependencies | Implemented | `mission_tasks.depends_on_json` | — | |
+| Persist execution environments | Unverified | settings key `environments.profiles` | None | Stored; the audit did not find a recovery test |
+| Persist Git worktrees | Unverified | path columns; re-registered on `workspace.open` | None | Same |
+| Persist agent handoffs | Implemented | `0006_usage.sql:13-14`; `e2e/routing.spec.ts` | 3a | |
+| Persist approvals | Partial | permission events; mission log | 4a | No approvals table; a merge approval is not logged |
+| Persist settings | Implemented | table `settings` | — | |
+| Persist audit records | Planned | — | 4a | |
+| Schema migrations, safe upgrades | Partial | `crates/vc-store/src/tests.rs` | 4c | No backup before migrating; no rollback test; no upgrade tests from v8 to v11 |
+| No high-frequency streams in inefficient frontend state | Partial | deltas are not persisted | None | The UI store appends every event and never trims |
+| Event pagination | Implemented | `vc-store` test (`beforeSeq` paging); `AgentUI.test.ts` | 1b | |
+| Bounded retention | Partial | `prune_usage`; 500-row connection log | None | `agent_events` grows until a session is deleted |
+| Archival | Planned | — | None | Export exists; no archived state |
+| Recovery for partially completed operations | Partial | `vc-host/src/tests.rs:427`; `mission_tests.rs:454` | 3b | Interrupted work is marked; Retry discards the worktree |
+
+## §16 Performance
+
+| Requirement | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Nonblocking UI | Unverified | — | 4c | Not measured |
+| Bounded event buffers | Partial | `crates/viscosityd/src/server.rs` (128-frame writer queue); bus of 256 | None | Backend buffers are bounded and tested; the UI event store is not bounded |
+| Incremental rendering | Partial | `src/features/agents/AgentConversation.tsx` | None | The conversation refolds the whole array on each event |
+| Streaming transport | Implemented | `terminal_data_round_trip_over_websocket` | — | |
+| Efficient session indexing | Unverified | — | 4c | The session list is unpaged; no figure at scale |
+| Controlled concurrency | Partial | `MAX_IN_FLIGHT = 64` (`crates/vc-host/src/ordering.rs`); `max_parallel` | None | No host-wide agent limit |
+| Resource monitoring | Unverified | `host.processes` (working tree) | 1c | 1c in progress |
+| Process cleanup | Partial | `drop_reaps_a_running_child` | 4c | No proof that agent process groups die on cancel |
+| Proper cancellation | Implemented | `agents.rs:454-479` | — | |
+| Reconnection backoff | Implemented | `src/host/reconnect.test.ts`; `crates/vc-ssh/src/manager.rs` | 1b | The host-side delay bounds have no unit test |
+| No leaks | Unverified | — | 4c | No long-run measurement |
+| No subprocess accumulation | Partial | e2e teardown fails on unkillable processes | 4a | A daemon that is SIGKILLed leaves its agent process running |
+| Measure; no unmeasured performance claims | Partial | `docs/PERFORMANCE.md` | 4c | Startup, memory, index and background frame cost are measured; event throughput is not |
+
+## §18 Tests
+
+| Category | Status | Evidence | Package | Notes |
+| --- | --- | --- | --- | --- |
+| Adapter contracts | Partial | `crates/vc-agents/src/tests.rs`; `agents.rs:338`, `:486` | 4c | Per adapter and uneven; no shared suite, no manifest check |
+| Local and remote session creation | Implemented | `agents.rs:338`, `:486`; `e2e/remote.spec.ts` | 1b | Remote: a stand-in turn on the remote daemon, loopback only |
+| SSH connection failures | Implemented | `openssh.rs:200`, `:44`; `e2e/remote.spec.ts:196` | — | |
+| Connection recovery | Implemented | `viscosityd/tests/remote.rs`; `reconnect.test.ts`; `e2e/remote.spec.ts` | 1a, 1b | |
+| Process lifecycle | Implemented | `crates/vc-agents/src/tests.rs:158`; `agents.rs:338` | — | Scripted agent tests are Unix-only |
+| Cancellation | Implemented | `agents.rs:454-479`, `:576-614`; `arena_tests.rs:252` | 3b | No test for a cancelled implementer turn in a mission |
+| Event ordering | Implemented | `crates/vc-host/src/ordering.rs:211`; `eventLog.test.ts` | — | |
+| Session persistence | Implemented | `agents.rs:388-400`; `vc-host/src/tests.rs:427` | — | |
+| Database migrations | Partial | `crates/vc-store/src/tests.rs` | 4c | No upgrade test from v8 to v11 |
+| Worktree isolation | Implemented | `crates/vc-git/src/tests.rs:327`; `mission_tests.rs:170` | — | |
+| Handoff generation | Partial | `handoff.rs:95`; `e2e/routing.spec.ts:177` | 3a | No host-level test of `agents.handoff`; none with a worktree |
+| Task scheduling | Partial | `mission_tests.rs:170`, `:320`, `:349`, `:454` | 3b | Priorities, timeouts and reassignment do not exist yet |
+| Authentication failures | Implemented | `server_tests.rs:103`; `openssh.rs`; `vc-providers/src/tests.rs:219` | 4c | Claude and Codex CLI sign-in mapping is untested |
+| Permission handling | Implemented | `agents.rs:166`, `:519-556`; `e2e/agents.spec.ts:206` | 4a | No test asserts the stored decision |
+| Terminal streaming | Implemented | `crates/vc-pty/src/tests.rs`; `server_tests.rs:234` | — | |
+| Provider rate limits | Partial | `vc-providers/src/tests.rs:225`; `e2e/routing.spec.ts` | 3a | HTTP accounts only |
+| Resource cleanup | Partial | `vc-pty/src/tests.rs:200`; `windows_process.rs:174` | 4c | No proof agent subprocess trees are gone |
+| Mocks never presented as real integrations | Partial | `e2e/agents-real.spec.ts:20-28` (`test.skip`) | 4c | Nine Rust real-agent tests return success when they did not run |
+
+## Defects found by the audit
+
+State is "Fixed in" a package, "In progress" (1c), or "Open" with the package that will address it.
+
+| Defect | Location | State |
+| --- | --- | --- |
+| Remote daemon lifetime tied to the SSH channel: a drop killed every remote turn and terminal | `crates/viscosityd/src/main.rs`, `crates/vc-ssh/src/helper.rs` | Fixed in 1a (persistent mode; session mode keeps the old lifetime by choice) |
+| Interrupted remote turns said "The app closed while this turn was running." | `crates/vc-agents/src/sessions.rs:173` | Fixed in 1a |
+| Desktop forwarder dropped lagged events with only a log line | `src-tauri/src/main.rs:206-208` | Fixed in 1b (`host.eventsLost`; unit-tested, webview not driven) |
+| Local WebSocket host close left a dead UI | `src/main.tsx:367-370` | Fixed in 1b (`e2e/reconnect.spec.ts`) |
+| UI did not follow the host's SSH reconnect; manual click required | `src/main.tsx:269-274` | Fixed in 1b |
+| Re-selecting the displayed session duplicated streamed text | `src/features/agents/AgentUI.ts:205-210` | Fixed in 1b (`AgentUI.test.ts`) |
+| "Show earlier" unreachable past 20,000 stored events | `src/features/agents/AgentConversation.tsx:306-311` | Fixed in 1b (`beforeSeq`) |
+| Remote terminals killed on any connection drop | `crates/vc-pty/src/lib.rs:277-289` | Fixed in 1a for persistent mode; no test reattaches a remote terminal after a drop |
+| `docs/ROADMAP.md` claimed agents run on the server; no test ran one | `crates/viscosityd/tests/remote.rs` | Fixed in 1b for a stand-in turn (`e2e/remote.spec.ts`); a real agent on a server is unverified |
+| Remote daemon log discarded after startup | `crates/vc-ssh/src/helper.rs:445-462` | 1a writes `daemon.log` for a detached start; rotation and the view are In progress (1c) |
+| Remote failures other than connect shown as a summary-only toast | `src/shell/toasts.ts:20-22` | In progress (1c) |
+| Direct SSH terminals not rediscoverable after a UI reload | `crates/vc-host/src/remote.rs:145-171` | In progress (1c) |
+| Helper install impossible from macOS and Windows desktops | `src-tauri/src/main.rs:123-137`, `scripts/dist.mjs:11-20` | Open (1d) |
+| Password authentication has no test | `crates/vc-ssh/src/transport.rs:369-386` | Open (1d) |
+| Attach from the real desktop shell is unverified | `e2e-desktop` | Open (no package; see Known limitations) |
+| ACP manifest hard-codes `resume: false`, `model_selection: false` | `crates/vc-agents/src/adapters/acp/mod.rs:217-223` | Open (2a) |
+| Native CLI model lists are hard-coded strings | `codex.rs:66`, `claude_code.rs:73` | Open (2a) |
+| Unknown ACP session updates stored as diagnostic rows; agent-initiated mode changes dropped | `acp/updates.rs:245-247` | Open (2a) |
+| "Devin" built-in is the local CLI; Devin, Cursor and Antigravity are handshake-only | `acp/mod.rs:60-69` | Open (2b for the cloud API; live turns Blocked by account state) |
+| Permission request pending at a host crash is never closed | `sessions.rs:167-179` | Open (4a) |
+| Cancelled turn records a denial indistinguishable from the user's | `crates/vc-agents/src/permission_mcp.rs:103-116` | Open (4a) |
+| No owner-side audit log; the only one is Codeshare's, in memory | `crates/vc-host/src/share/mod.rs` | Open (4a) |
+| User-cancelled implementer turn is committed as if finished | `crates/vc-orchestrator/src/worker.rs:98-113` | Open (3b) |
+| Retry of an interrupted task force-removes its worktree | `actor.rs:837-840` | Open (3b) |
+| Mission interrupted during planning becomes Failed and cannot be re-planned | `crates/vc-orchestrator/src/lib.rs:122-124` | Open (3b) |
+| Agent turns in missions wait without a deadline | `worker.rs:48-114` | Open (3b) |
+| `agents.handoff` drops the source session's working directory | `crates/vc-host/src/agents.rs:26-33` | Open (3a) |
+| `ContextPassport.decisions` is always empty but rendered and documented | `actor.rs:493` | Open (3a) |
+| Passport `constraints` and `next_action` are static strings | `actor.rs:501`, `:472-476` | Open (3a) |
+| `docs/ROADMAP.md` P3b says "Context Passport handoff"; the standalone handoff is a thinner structure | `docs/ROADMAP.md` | Open (3a) |
+| Fallback offer never appears for subscription agents (no rate-limit code from CLI or ACP) | `claude_code.rs:373-377`, `codex.rs:176-182`, `acp/transport.rs:523-535` | Open (3a) |
+| `RoutingFallback.offer` and `allow_metered` have no backend consumer | `crates/vc-protocol/src/routing.rs:35-40` | Open (3a) |
+| Codex totals double-count cached input | `codex.rs:156`, `crates/vc-store/src/usage.rs:219-226` | Open (2c) |
+| Quota display wired to adapter id `claude-code` | `src/features/stack/StackPanel.tsx:106-109` | Open (2c) |
+| Limit snapshots never expire; stale figures shown as current | `usage.rs:318-324` | Open (2c) |
+| `Provenance::Observed` is never produced; a non-estimated cost is always labelled "reported" | `usage.rs:9`, `:50-53` | Open (2c) |
+| `docs/INTEGRATIONS.md` says stream token counts are "observed"; the code tags them "reported" | `docs/INTEGRATIONS.md` ("Quota and usage data") | Open (2c) |
+| `docs/INTEGRATIONS.md` describes multiple subscription logins per CLI; nothing implements it | `docs/INTEGRATIONS.md` ("Multiple accounts") | Open (no package) |
+| `docs/INTEGRATIONS.md` Claude row lists `--input-format stream-json`; the adapter does not pass it | `claude_code.rs:105-114` | Open (4c) |
+| `AgentAuth.method` is captured and never displayed | `claude_code.rs:36` | Open (no package) |
+| Sign-in parsers have no test on captured output; the rate-limit fixture test asserts kinds only | `crates/vc-agents/src/tests.rs:19-36` | Open (4c) |
+| OS keyring path never exercised | `crates/vc-secrets/src/lib.rs:170-185` | Open (Blocked: needs a desktop session on each OS) |
+| `docs/ARCHITECTURE.md` describes an adapter trait, a `terminal` kind and a `sessions.*` namespace that do not exist | `docs/ARCHITECTURE.md:256-279`, `:169` | Open (4c) |
+| `docs/ARCHITECTURE.md` lists tables that do not exist (`known_remote_workspaces`, `routing_policies`, `tasks`, `handoffs`, `approvals`) | `docs/ARCHITECTURE.md:235-237`, `:171` | Open (4c) |
+| `docs/ARCHITECTURE.md` claims log output passes through a redactor; none exists | `docs/ARCHITECTURE.md:187-188` | Open (4c) |
+| `docs/ROADMAP.md` "Migrations: Done" covers v1 to v7; migrations 0009 to 0012 have no upgrade test | `crates/vc-store/src/tests.rs` | Open (4c) |
+| Dependency audit is a one-off manual run | `scripts/check.mjs`, `.github/workflows` | Open (no package) |
+| Nine real-agent tests report success when `VISCOSITY_REAL_AGENTS` is unset | `crates/viscosityd/tests/agents.rs:234-237`, `:661-664`, `:715-719`, `:929-933`, `:1027-1030`, `:1162-1165` | Open (4c) |
+| Two LSP tests and the keyring test pass after printing that they skipped | `crates/vc-lsp/tests/servers.rs`, `crates/vc-secrets/src/lib.rs:170-175` | Open (4c) |
+| `docs/ROADMAP.md` test counts cannot be reproduced from source | `docs/ROADMAP.md` | Open (4c) |
+| `docs/BUILDING.md` says Windows was never run; `docs/ROADMAP.md` Phase 7 says CI is green on Windows | `docs/BUILDING.md:18-20` | Open (4c) |
+| Windows CI runs no scripted agent tests (they are Unix-only) | `crates/viscosityd/tests/agents.rs:336` | Open (limitation) |
+| macOS has no automated test of any kind | `.github/workflows/ci.yml` | Open (limitation) |
+| `git.log`, `git.worktrees`, `git.mergeCheck` and commit `amend` have no UI caller | `src/protocol/methods.ts` | Open (no package) |
+| Sidebar landmark mislabelled for the Project Intelligence view | `src/shell/AppShell.tsx:1276-1290` | Open (no package) |
+| Agent-panel splitter is pointer-only | `src/shell/AppShell.tsx:1594-1628` | Open (no package) |
+
+Found while delivering 1b, outside the audit: the checkpoint startup cleanup blocked forever after
+any restart with existing checkpoints. Fixed in 1b
+(`checkpoints_answer_after_a_restart_ran_their_startup_cleanup`).
+
+Audit entries that were observations rather than defects (no `dispatcher` or `events` module in
+`vc-host`; "nothing simulated was found"; `vc-git` forbids network protocols by design) are not
+listed.
+
+## Known limitations
+
+What cannot be verified from the development environment, and what packages 1a and 1b left
+unverified.
+
+**No provider CLIs or credentials.** Only `claude` is installed and no provider is signed in.
+
+- No live turn of any provider was run for this work. Codex, OpenCode, Grok Build and Devin
+  interfaces are documented from vendor repositories and packages, not from a running tool.
+- No API account was ever checked against a live provider; the API adapters are verified against
+  local conformance servers.
+- The OS credential store is exercised nowhere: tests use an in-memory store.
+
+**No macOS or Windows.**
+
+- macOS: no automated test; the installer is built and was never launched.
+- Windows: `cargo test`, type check and unit tests run on a hosted runner; scripted agent tests do
+  not (Unix-only). Password and agent-pipe SSH paths are untested there.
+- Remote shell commands (`kill -0`, `kill -s` as `sh` builtins) were verified only against this
+  machine's `/bin/sh`, not BusyBox or macOS.
+- The desktop webview was not driven through event loss, remote attach or reconnect; only the
+  forwarder's lag mapping is unit-tested.
+
+**No real systemd user session.**
+
+- The `systemd --user` start path and the "Supervised by: systemd user unit" value are exercised
+  only against a stand-in `systemctl` script.
+- Recovery after a server reboot (unit plus linger) is not implemented or tested.
+
+**Loopback-only SSH.** Every SSH test targets a private OpenSSH server on the same machine.
+
+- Nothing was run against a separate remote machine or another SSH server implementation.
+- A server whose sshd forbids TCP forwarding: a persistent attach starts the daemon, then fails and
+  leaves it running. Not tested.
+- Two desktops attached in session mode to one account and data directory take the helper from each
+  other. Not tested.
+- The e2e check that a turn finished without SSH reads the remote daemon directly on loopback, which
+  is possible only because the test runs on the server's machine.
+
+**Left unverified by 1a and 1b.**
+
+- The SIGKILL escalation in `servers.daemonStop` and in the session-daemon takeover (only the
+  SIGTERM paths are tested); a hung daemon in a state other than a wrong token.
+- Agent processes of a daemon that had to be SIGKILLed are not ended.
+- `host.eventsLost` handlers in the explorer, checkpoints, timeline, task output, PTY terminals and
+  Codeshare documents have no test; arena, health, memory, usage, extensions, notifications, LSP,
+  search and intelligence views do not handle the event.
+- Manual "Reconnect Now" with password or host-key prompts; a session-mode profile recovering after
+  a drop in the browser; the restarted-host branch after a local redial.
+- Task output cannot be refetched after event loss; a task whose exit event was dropped is not
+  reconciled.
