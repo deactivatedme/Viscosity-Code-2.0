@@ -298,7 +298,8 @@
     "git.commit": {
       "access": "allowed_with:git",
       "params": {
-        "root": "git_root_is_shared_root"
+        "root": "git_root_is_shared_root",
+        "amend": "absent_or_false"
       }
     },
     "git.branches": {
@@ -976,6 +977,15 @@
       "access": "denied"
     },
     "devin.tracked": {
+      "access": "denied"
+    },
+    "audit.query": {
+      "access": "denied"
+    },
+    "audit.export": {
+      "access": "denied"
+    },
+    "audit.retention": {
       "access": "denied"
     }
   },

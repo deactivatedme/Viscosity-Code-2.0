@@ -431,6 +431,23 @@ async fn funded_sends_respect_the_budget_price_and_revocation() {
     for index in 0..3 {
         send(&api.priced, &format!("direct {index}")).await.unwrap();
         idle(&f.host, &api.priced).await;
+        if index == 0 {
+            // The guest's prompt is in that conversation's decisions, attributed to the guest.
+            let listed = f
+                .host
+                .dispatch(
+                    "audit.query",
+                    json!({"sessionId": api.priced, "actions": ["agents.send"]}),
+                )
+                .await
+                .unwrap();
+            let entry = &listed["entries"][0];
+            let crate::share::Principal::Guest(identity) = &grace else {
+                unreachable!()
+            };
+            assert_eq!(entry["actor"], format!("guest:{}", identity.guest_id));
+            assert_eq!(entry["workspaceId"], f.workspace_id.as_str());
+        }
         let expected = f64::from(index + 1);
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {

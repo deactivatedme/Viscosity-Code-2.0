@@ -175,12 +175,11 @@ impl Host {
             })));
         }
         let asked_at = vc_store::now();
-        let mut seen = self.devin_wait(client.create(&req))?;
+        let detail = json!({"accountAlias": account.alias, "maxAcuLimit": req.max_acu_limit, "issueUrl": req.issue_url});
+        let mut seen = self.audited("devin.createSession", &account.id, detail, || {
+            self.devin_wait(client.create(&req))
+        })?;
         seen.prompt = Some(req.prompt);
-        // audit-security: write the audit_log record here (actor `user`, action
-        // `devin.createSession`, subject the account, decision `confirmed`, detail the vendor
-        // session id). The table does not exist yet; until then the confirmation is kept as
-        // `devin_sessions.confirmed_at` and in this log line.
         tracing::info!(
             account = %account.id,
             session = %seen.session_id,

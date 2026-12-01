@@ -236,6 +236,11 @@ import type { GitMergeCheckParams } from "./generated/GitMergeCheckParams";
 import type { GitMergeParams } from "./generated/GitMergeParams";
 import type { GitOptionalSha } from "./generated/GitOptionalSha";
 import type { GitPaths } from "./generated/GitPaths";
+import type { GitDiscardParams } from "./generated/GitDiscardParams";
+import type { AuditQuery } from "./generated/AuditQuery";
+import type { AuditResult } from "./generated/AuditResult";
+import type { AuditExport } from "./generated/AuditExport";
+import type { AuditRetention } from "./generated/AuditRetention";
 import type { GitRoot } from "./generated/GitRoot";
 import type { GitSha } from "./generated/GitSha";
 import type { GitStatus } from "./generated/GitStatus";
@@ -314,7 +319,7 @@ import type { WorkspaceIdParams } from "./generated/WorkspaceIdParams";
 import type { WriteFileParams } from "./generated/WriteFileParams";
 import type { WriteFileResult } from "./generated/WriteFileResult";
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export interface Methods {
   "host.hello": { params: Empty; result: HelloResult };
@@ -388,7 +393,7 @@ export interface Methods {
   "git.diffFile": { params: GitDiffFileParams; result: GitDiffFile };
   "git.stage": { params: GitPaths; result: Empty };
   "git.unstage": { params: GitPaths; result: Empty };
-  "git.discard": { params: GitPaths; result: Empty };
+  "git.discard": { params: GitDiscardParams; result: Empty };
   "git.commit": { params: GitCommitParams; result: GitSha };
   "git.branches": { params: GitRoot; result: GitBranches };
   "git.checkout": { params: GitCheckoutParams; result: Empty };
@@ -442,6 +447,9 @@ export interface Methods {
   "devin.track": { params: DevinSessionRef; result: DevinSession };
   "devin.untrack": { params: DevinSessionRef; result: Empty };
   "devin.tracked": { params: Empty; result: DevinSessions };
+  "audit.query": { params: AuditQuery; result: AuditResult };
+  "audit.export": { params: AuditQuery; result: AuditExport };
+  "audit.retention": { params: Empty; result: AuditRetention };
   "usage.summary": { params: UsageSummaryParams; result: UsageSummary };
   "usage.daily": { params: UsageDailyParams; result: UsageDaily };
   "usage.activeSessions": { params: Empty; result: UsageActive };
@@ -606,8 +614,14 @@ export interface Methods {
   "collab.save": { params: CollabSave; result: CollabSaved };
   "collab.close": { params: CollabPath; result: Empty };
   "agents.proposePrompt": { params: AgentProposePrompt; result: ShareProposal };
-  "agents.resolveProposal": { params: AgentResolveProposal; result: ShareProposal };
-  "agents.listProposals": { params: AgentListProposals; result: ShareProposals };
+  "agents.resolveProposal": {
+    params: AgentResolveProposal;
+    result: ShareProposal;
+  };
+  "agents.listProposals": {
+    params: AgentListProposals;
+    result: ShareProposals;
+  };
 }
 
 export interface Events {

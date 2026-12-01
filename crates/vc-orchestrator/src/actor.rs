@@ -158,6 +158,22 @@ impl Actor {
         self.services.save(&mut self.current, key, kind, text, None)
     }
 
+    /// Records a decision the user made on this mission, before it takes effect.
+    fn audit(
+        &self,
+        key: Option<&str>,
+        action: &str,
+        decision: &str,
+        mut detail: serde_json::Value,
+    ) -> Result<()> {
+        let mission = &self.current.mission;
+        detail["mission"] = mission.title.clone().into();
+        detail["taskKey"] = key.into();
+        let mut record = vc_store::AuditRecord::new("user", action, &mission.id, decision, detail);
+        record.workspace_id = Some(mission.workspace_id.clone());
+        lock(&self.services.deps.store)?.audit(&record).map_err(db)
+    }
+
     fn change(&mut self, index: usize, status: Task, kind: &str, text: &str) -> Result<()> {
         let t = &mut self.current.tasks[index];
         t.status = status;
@@ -1106,8 +1122,14 @@ impl Actor {
                 self.replace_plan(steps);
                 self.save(None, "plan_updated", "Edited plan saved.")
             }
-            // audit-security: record the plan approval in audit_log (actor `user`).
             Action::ApprovePlan if status == Status::AwaitingPlanApproval => {
+                let steps = self.current.tasks.len();
+                self.audit(
+                    None,
+                    "mission.plan",
+                    "approved",
+                    serde_json::json!({"tasks": steps}),
+                )?;
                 self.mission_status(Status::Running, "plan_approved", "Plan approved.")
             }
             Action::Replan
@@ -1140,6 +1162,9 @@ impl Actor {
                     Status::Completed | Status::Cancelled | Status::Failed
                 ) && !finished =>
             {
+                if status == Status::AwaitingPlanApproval {
+                    self.audit(None, "mission.plan", "rejected", serde_json::json!({}))?;
+                }
                 self.stop();
                 self.deferred.clear();
                 for i in 0..self.current.tasks.len() {
@@ -1185,7 +1210,13 @@ impl Actor {
                         "Merge approval resumed the mission.",
                     )?;
                 }
-                // audit-security: record the merge approval in audit_log (actor `user`).
+                let branch = self.current.tasks[i].branch.clone();
+                self.audit(
+                    Some(&key),
+                    "mission.merge",
+                    "approved",
+                    serde_json::json!({"branch": branch, "into": self.current.mission.integration_branch}),
+                )?;
                 self.save(Some(&key), "merge_approved", "Merge approved by the user.")?;
                 self.merge(i)
             }
@@ -1207,7 +1238,13 @@ impl Actor {
                     "The user accepted changes outside the task scope: {}",
                     task.out_of_scope.join(", ")
                 );
-                // audit-security: record the scope decision in audit_log (actor `user`).
+                let paths = task.out_of_scope.clone();
+                self.audit(
+                    Some(&key),
+                    "mission.scope",
+                    "approved",
+                    serde_json::json!({"paths": paths}),
+                )?;
                 self.save(Some(&key), "scope_accepted", &text)
             }
             Action::Reject(key, feedback)
@@ -1222,6 +1259,12 @@ impl Actor {
                         "Enter feedback for the implementer",
                     ));
                 }
+                self.audit(
+                    Some(&key),
+                    "mission.merge",
+                    "rejected",
+                    serde_json::json!({"feedback": feedback.trim()}),
+                )?;
                 if status == Status::NeedsAttention {
                     self.mission_status(
                         Status::Running,
@@ -1296,6 +1339,12 @@ impl Actor {
                         path,
                         "this removes the worktree with any uncommitted work",
                     )?;
+                    self.audit(
+                        Some(&key),
+                        "git.worktreeRemove",
+                        "approved",
+                        serde_json::json!({"path": path, "branch": branch, "force": true, "deleteBranch": true}),
+                    )?;
                     self.services
                         .remove(&self.current.mission, path, branch, true, true)?;
                 }
@@ -1320,6 +1369,12 @@ impl Actor {
                         "Only a finished or cancelled mission can be deleted",
                     ));
                 }
+                self.audit(
+                    None,
+                    "mission.delete",
+                    "approved",
+                    serde_json::json!({"deletesBranches": true}),
+                )?;
                 self.cleanup(true)?;
                 lock(&self.services.deps.store)?
                     .mission_delete(&self.current.mission.id)
@@ -1348,6 +1403,13 @@ impl Actor {
                 "Confirm discarding the mission and its branches",
             ));
         }
+        if action == MissionFinishAction::MergeIntoBase && !confirm {
+            return Err(RpcError::invalid_params(format!(
+                "Confirm merging the integration branch into {}",
+                mission.base_ref
+            ))
+            .with_details(serde_json::json!({"kind": "confirm_required"})));
+        }
         if action == MissionFinishAction::MergeIntoBase {
             if mission.status != Status::Completed {
                 return Err(RpcError::conflict(
@@ -1368,6 +1430,18 @@ impl Actor {
                         "The main worktree has uncommitted changes",
                     ));
                 }
+                Ok(())
+            })?;
+            let (base, integration) =
+                (mission.base_ref.clone(), mission.integration_branch.clone());
+            self.audit(
+                None,
+                "git.merge",
+                "approved",
+                serde_json::json!({"branch": integration, "into": base}),
+            )?;
+            let mission = &self.current.mission;
+            self.services.repo(&root, |repo| {
                 repo.merge(
                     &mission.integration_branch,
                     true,
@@ -1375,6 +1449,13 @@ impl Actor {
                 )?;
                 Ok(())
             })?;
+        } else if action == MissionFinishAction::Discard {
+            self.audit(
+                None,
+                "mission.discard",
+                "approved",
+                serde_json::json!({"deletesBranches": true}),
+            )?;
         }
         self.cleanup(action == MissionFinishAction::Discard)?;
         self.current.mission.finish_action = Some(action);

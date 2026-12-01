@@ -24,6 +24,8 @@ jobs:
       - name: Install Tauri dependencies
         run: node scripts/ci-run.mjs "Install Linux test dependencies" -- sudo bash scripts/ci-linux-deps.sh test
       - run: npm ci
+      # scripts/audit-deps.mjs (part of npm run check) fails in CI without cargo-audit.
+      - run: node scripts/ci-run.mjs "Install cargo-audit" -- cargo install cargo-audit --locked
       # TypeScript 7 no longer ships tsserver, which this adapter uses.
       - run: npm install -g typescript-language-server typescript@6
       - run: npm run check

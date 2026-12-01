@@ -1,7 +1,11 @@
 #![deny(unsafe_code)]
 
 mod process;
-pub use process::{TreeChild, raw_command, spawn_tree};
+pub use process::{TreeChild, limit_memory, raw_command, spawn_tree, terminate_owned};
+
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+mod limits;
 
 #[cfg(windows)]
 #[allow(unsafe_code)]

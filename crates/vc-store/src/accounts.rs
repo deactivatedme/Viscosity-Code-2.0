@@ -107,11 +107,25 @@ impl Store {
     pub fn metered_account_confirmed(&self, account: &str, workspace: &str) -> Result<bool> {
         Ok(self.connection.query_row("SELECT EXISTS(SELECT 1 FROM metered_account_consent WHERE account_id=?1 AND workspace_id=?2)",[account,workspace],|r|r.get(0))?)
     }
+    /// Stores the user's consent to bill a metered account from a workspace, with its audit row.
     pub fn confirm_metered_account(&self, account: &str, workspace: &str) -> Result<()> {
-        self.connection.execute(
+        let tx = self.connection.unchecked_transaction()?;
+        if tx.execute(
             "INSERT OR IGNORE INTO metered_account_consent VALUES(?1,?2)",
             [account, workspace],
-        )?;
+        )? > 0
+        {
+            let mut record = crate::AuditRecord::new(
+                "user",
+                "metered.consent",
+                account,
+                "approved",
+                serde_json::json!({}),
+            );
+            record.workspace_id = Some(workspace.into());
+            crate::audit::append(&tx, &record)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 }

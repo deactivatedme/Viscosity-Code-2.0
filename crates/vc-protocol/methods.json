@@ -251,7 +251,10 @@
     "devin.terminate",
     "devin.track",
     "devin.untrack",
-    "devin.tracked"
+    "devin.tracked",
+    "audit.query",
+    "audit.export",
+    "audit.retention"
   ],
   "events": [
     "settings.changed",

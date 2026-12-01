@@ -46,6 +46,9 @@ pub struct AcpAdapter {
     npm_package: Option<&'static str>,
     reuse_auth: bool,
     env: &'static [(&'static str, &'static str)],
+    /// The variables the vendor CLI documents (docs/INTEGRATIONS.md), passed through the
+    /// environment policy; every other vendor's keys are withheld from it.
+    documented: &'static [&'static str],
     usage: UsageField,
     /// The oldest major version of the agent this integration was written against.
     min_major: Option<u32>,
@@ -57,16 +60,19 @@ pub struct AcpAdapter {
 impl AcpAdapter {
     pub fn builtins() -> [Self; 7] {
         [
-            Self::builtin(
-                "cursor-acp",
-                "Cursor",
-                "cursor-agent",
-                &["acp"],
-                ProbeStrategy::Status(&["status"]),
-                None,
-                None,
-                true,
-            ),
+            Self {
+                documented: &["CURSOR_API_KEY"],
+                ..Self::builtin(
+                    "cursor-acp",
+                    "Cursor",
+                    "cursor-agent",
+                    &["acp"],
+                    ProbeStrategy::Status(&["status"]),
+                    None,
+                    None,
+                    true,
+                )
+            },
             Self::builtin(
                 "antigravity-acp",
                 "Antigravity",
@@ -77,45 +83,65 @@ impl AcpAdapter {
                 None,
                 false,
             ),
-            Self::builtin(
-                "devin-acp",
-                "Devin",
-                "devin",
-                &["acp", "--process-model", "in-process"],
-                ProbeStrategy::Status(&["auth", "status", "--process-model", "in-process"]),
-                Some("Runs Devin's own CLI in ACP mode."),
-                None,
-                false,
-            ),
-            Self::builtin(
-                "claude-acp",
-                "Claude Code",
-                "claude-agent-acp",
-                &[],
-                ProbeStrategy::Npm,
-                Some(
-                    "Runs through the claude-agent-acp adapter, which is built on the Claude Agent SDK and maintained by the ACP project, not by this app. Authentication is handled by that adapter and Claude Code.",
-                ),
-                Some("@agentclientprotocol/claude-agent-acp"),
-                false,
-            ),
-            Self::builtin(
-                "codex-acp",
-                "Codex",
-                "codex-acp",
-                &[],
-                ProbeStrategy::Npm,
-                Some(
-                    "Runs through the codex-acp adapter maintained by the ACP project. Authentication is handled by Codex.",
-                ),
-                Some("@agentclientprotocol/codex-acp"),
-                false,
-            ),
+            // `devin acp` reads WINDSURF_API_KEY before its stored login.
+            Self {
+                documented: &["WINDSURF_API_KEY"],
+                ..Self::builtin(
+                    "devin-acp",
+                    "Devin",
+                    "devin",
+                    &["acp", "--process-model", "in-process"],
+                    ProbeStrategy::Status(&["auth", "status", "--process-model", "in-process"]),
+                    Some("Runs Devin's own CLI in ACP mode."),
+                    None,
+                    false,
+                )
+            },
+            Self {
+                documented: super::claude_code::ENVIRONMENT,
+                ..Self::builtin(
+                    "claude-acp",
+                    "Claude Code",
+                    "claude-agent-acp",
+                    &[],
+                    ProbeStrategy::Npm,
+                    Some(
+                        "Runs through the claude-agent-acp adapter, which is built on the Claude Agent SDK and maintained by the ACP project, not by this app. Authentication is handled by that adapter and Claude Code.",
+                    ),
+                    Some("@agentclientprotocol/claude-agent-acp"),
+                    false,
+                )
+            },
+            // codex-acp's own variables besides Codex's (docs/INTEGRATIONS.md, codex-acp row).
+            Self {
+                documented: &[
+                    "CODEX_",
+                    "OPENAI_",
+                    "MODEL_PROVIDER",
+                    "DEFAULT_AUTH_REQUEST",
+                    "INITIAL_AGENT_MODE",
+                    "NO_BROWSER",
+                    "APP_SERVER_LOGS",
+                ],
+                ..Self::builtin(
+                    "codex-acp",
+                    "Codex",
+                    "codex-acp",
+                    &[],
+                    ProbeStrategy::Npm,
+                    Some(
+                        "Runs through the codex-acp adapter maintained by the ACP project. Authentication is handled by Codex.",
+                    ),
+                    Some("@agentclientprotocol/codex-acp"),
+                    false,
+                )
+            },
             // `opencode acp` is the whole launch line of OpenCode 2; OpenCode 1 shares the
             // command name and is told apart by the version it reports.
             Self {
                 usage: UsageField::Prompt,
                 min_major: Some(2),
+                documented: &["OPENCODE_"],
                 ..Self::builtin(
                     "opencode-acp",
                     "OpenCode",
@@ -134,6 +160,7 @@ impl AcpAdapter {
             Self {
                 usage: UsageField::Meta,
                 env: &[("GROK_DISABLE_AUTOUPDATER", "1")],
+                documented: &["GROK_", "XAI_API_KEY", "RUST_LOG"],
                 ..Self::builtin(
                     "grok-acp",
                     "Grok Build",
@@ -169,6 +196,7 @@ impl AcpAdapter {
             npm_package,
             reuse_auth,
             env: &[],
+            documented: &[],
             usage: UsageField::None,
             min_major: None,
             problems: Vec::new(),
@@ -228,32 +256,39 @@ impl AcpAdapter {
         let path = self.executable();
         match self.probe_strategy {
             ProbeStrategy::Status(args) => {
-                process::probe(path, &self.name, args, self.env, |output, _| {
-                    let output = output.to_ascii_lowercase();
-                    let state = if [
-                        "not logged in",
-                        "not signed in",
-                        "not authenticated",
-                        "unauthenticated",
-                    ]
-                    .into_iter()
-                    .any(|text| output.contains(text))
-                    {
-                        AuthState::Unauthenticated
-                    } else if ["logged in", "signed in", "authenticated"]
+                process::probe(
+                    path,
+                    &self.name,
+                    args,
+                    self.env,
+                    self.documented,
+                    |output, _| {
+                        let output = output.to_ascii_lowercase();
+                        let state = if [
+                            "not logged in",
+                            "not signed in",
+                            "not authenticated",
+                            "unauthenticated",
+                        ]
                         .into_iter()
                         .any(|text| output.contains(text))
-                    {
-                        AuthState::Authenticated
-                    } else {
-                        AuthState::Unknown
-                    };
-                    AgentAuth {
-                        state,
-                        method: None,
-                        plan: None,
-                    }
-                })
+                        {
+                            AuthState::Unauthenticated
+                        } else if ["logged in", "signed in", "authenticated"]
+                            .into_iter()
+                            .any(|text| output.contains(text))
+                        {
+                            AuthState::Authenticated
+                        } else {
+                            AuthState::Unknown
+                        };
+                        AgentAuth {
+                            state,
+                            method: None,
+                            plan: None,
+                        }
+                    },
+                )
                 .await
             }
             ProbeStrategy::Npm => {
@@ -273,13 +308,18 @@ impl AcpAdapter {
                         problems,
                     };
                 };
-                let mut status =
-                    process::probe(Some(path.clone()), &self.name, &[], self.env, |_, _| {
-                        process::unknown_auth()
-                    })
-                    .await;
+                let mut status = process::probe(
+                    Some(path.clone()),
+                    &self.name,
+                    &[],
+                    self.env,
+                    self.documented,
+                    |_, _| process::unknown_auth(),
+                )
+                .await;
                 if status.version.as_deref().is_none_or(str::is_empty) {
-                    status.version = transport::initialize_version(&path, &self.args).await;
+                    status.version =
+                        transport::initialize_version(&path, &self.args, self.documented).await;
                     if status.version.is_some() {
                         status.problems.clear();
                     }
@@ -289,7 +329,7 @@ impl AcpAdapter {
             ProbeStrategy::VersionOnly => {
                 // The agent's launch environment applies to every start of its binary,
                 // the version probe included (Grok Build's auto-update guard).
-                process::probe(path, &self.name, &[], self.env, |_, _| {
+                process::probe(path, &self.name, &[], self.env, self.documented, |_, _| {
                     process::unknown_auth()
                 })
                 .await
@@ -363,6 +403,7 @@ pub fn custom_agents(value: &Value) -> Result<Vec<AcpAdapter>, RpcError> {
                 npm_package: None,
                 reuse_auth: false,
                 env: &[],
+                documented: &[],
                 usage: UsageField::None,
                 min_major: None,
                 problems: Vec::new(),
@@ -402,6 +443,9 @@ pub fn stored_agents(
 
 #[async_trait]
 impl AgentAdapter for AcpAdapter {
+    fn environment(&self) -> &'static [&'static str] {
+        self.documented
+    }
     fn descriptor(&self) -> AdapterDescriptor {
         AdapterDescriptor {
             note: self.note.map(str::to_owned),

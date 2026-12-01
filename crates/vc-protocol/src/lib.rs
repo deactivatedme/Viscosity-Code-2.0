@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 mod agents;
 mod arena;
+mod audit;
 pub use arena::*;
+pub use audit::*;
 mod review;
 pub use review::*;
 mod tasks;
@@ -29,7 +31,8 @@ use serde_json::Value;
 use std::{collections::BTreeMap, fmt};
 use ts_rs::TS;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+/// 2: destructive Git methods and `missions.finish` with `merge_into_base` require `confirm`.
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const METHODS_JSON: &str = include_str!("../methods.json");
 
 macro_rules! error_codes {

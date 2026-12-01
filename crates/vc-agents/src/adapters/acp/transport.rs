@@ -570,16 +570,18 @@ pub fn start(
     sink: EventSink,
 ) -> Result<Box<dyn TurnHandle>, RpcError> {
     let vendor = agent.name.clone();
-    let mut command = process::command(&path)?;
+    let mut command = process::command(&path, agent.documented)?;
     command
         .args(&agent.args)
         .envs(agent.env.iter().copied())
+        .envs(&req.env)
         .current_dir(&req.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(unix)]
-    command.process_group(0);
+    if let Some(bytes) = req.memory_limit {
+        vc_platform::limit_memory(&mut command, bytes);
+    }
     let mut child = vc_platform::spawn_tree(&mut command)
         .map_err(|error| RpcError::unavailable(error.to_string()))?;
     let pid = child.id();
@@ -722,9 +724,13 @@ pub fn start(
     }))
 }
 
-pub async fn initialize_version(path: &std::path::Path, args: &[String]) -> Option<String> {
+pub async fn initialize_version(
+    path: &std::path::Path,
+    args: &[String],
+    documented: &[&str],
+) -> Option<String> {
     tokio::time::timeout(Duration::from_secs(5), async {
-        let mut child = process::command(path).ok()?.args(args).stdin(Stdio::piped())
+        let mut child = process::command(path, documented).ok()?.args(args).stdin(Stdio::piped())
             .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
         let mut input = child.stdin.take()?;
         let output = child.stdout.take()?;

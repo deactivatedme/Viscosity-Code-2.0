@@ -182,6 +182,60 @@ fn update(conn: &Connection, session: &AgentSession) -> Result<()> {
     Ok(())
 }
 
+/// The audit row of a permission answer, written with the event: the tool and a summary of
+/// what was asked come from the request it answers.
+fn permission_audit(
+    tx: &Connection,
+    session: &AgentSession,
+    request_id: &str,
+    decision: vc_protocol::Decision,
+    resolved_by: &Option<String>,
+) -> Result<()> {
+    let request: Option<String> = tx
+        .query_row(
+            "SELECT payload_json FROM agent_events WHERE session_id=?1 AND kind='permissionRequested'
+             AND payload_json->>'$.requestId'=?2 ORDER BY seq DESC LIMIT 1",
+            params![session.id, request_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let (tool, title, input) = match request
+        .map(|json| serde_json::from_str(&json))
+        .transpose()?
+    {
+        Some(AgentEvent::PermissionRequested {
+            tool_name,
+            title,
+            input,
+            ..
+        }) => (Some(tool_name), Some(title), input),
+        _ => (None, None, serde_json::Value::Null),
+    };
+    let actor = match resolved_by.as_deref() {
+        Some("host") => "host",
+        _ => "user",
+    };
+    let decision = match decision {
+        vc_protocol::Decision::Allow => "allow",
+        vc_protocol::Decision::Deny => "deny",
+    };
+    let summary = crate::request_summary(&input);
+    crate::audit::append(
+        tx,
+        &crate::AuditRecord::new(
+            actor,
+            "agent.permission",
+            &session.id,
+            decision,
+            serde_json::json!({
+                "requestId": request_id, "tool": tool, "title": title, "request": summary,
+                "adapterId": session.adapter_id, "sessionTitle": session.title,
+            }),
+        )
+        .session(&session.id, &session.workspace_id),
+    )
+}
+
 impl Store {
     pub fn workspace_root(&self, id: &str) -> Result<Option<String>> {
         Ok(self
@@ -264,6 +318,14 @@ impl Store {
         update(&tx, &next_session)?;
         derive(&tx, &mut next_session)?;
         crate::usage::record(&tx, &next_session, event, &ts)?;
+        if let AgentEvent::PermissionResolved {
+            request_id,
+            decision,
+            resolved_by,
+        } = event
+        {
+            permission_audit(&tx, &next_session, request_id, *decision, resolved_by)?;
+        }
         tx.commit()?;
         *session = next_session;
         Ok(AgentEventEntry {

@@ -124,6 +124,10 @@ test("compares isolated contestants, merges a user pick and displays recorded co
   await arena
     .getByRole("button", { name: "Merge Picked Result into main" })
     .click();
+  await page
+    .getByRole("dialog", { name: "Merge the picked result into main?" })
+    .getByRole("button", { name: "Merge", exact: true })
+    .click();
   await expect(page.getByText("Merged picked result into main.")).toBeVisible();
   expect(await readFile(join(workspace, "first.txt"), "utf8")).toBe(
     "first result\n",

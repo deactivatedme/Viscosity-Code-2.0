@@ -3,6 +3,9 @@ use ts_rs::TS;
 
 payload!(GitRoot { root: String });
 payload!(GitPaths { root: String, paths: Vec<String> });
+// Destructive operations carry `confirm`, set by the UI after it showed the user what will
+// happen; without it the host refuses with `invalid_params` and details.kind `confirm_required`.
+payload!(GitDiscardParams { root: String, paths: Vec<String>, #[serde(default)] #[ts(optional)] confirm: Option<bool> });
 payload!(GitDiffFileParams {
     root: String,
     path: String,
@@ -18,7 +21,11 @@ payload!(GitStatus { branch: Option<String>, files: Vec<GitStatusFile> });
 payload!(GitStatusFile {
     path: String, orig_path: Option<String>, index: String, worktree: String, conflicted: bool, untracked: bool,
 });
-payload!(GitCommitParams { root: String, message: String, #[ts(optional)] amend: Option<bool> });
+payload!(GitCommitParams {
+    root: String, message: String, #[ts(optional)] amend: Option<bool>,
+    /// Required with `amend`: it rewrites the last commit.
+    #[serde(default)] #[ts(optional)] confirm: Option<bool>,
+});
 payload!(GitCommitAllParams {
     root: String,
     message: String
@@ -63,6 +70,7 @@ payload!(GitWorktreeAdded {
 });
 payload!(GitWorktreeRemoveParams {
     root: String, path: String, #[ts(optional)] delete_branch: Option<bool>, #[ts(optional)] force: Option<bool>,
+    #[serde(default)] #[ts(optional)] confirm: Option<bool>,
 });
 payload!(GitMergeCheckParams {
     root: String,
@@ -72,4 +80,5 @@ payload!(GitMergeCheckParams {
 payload!(GitMergeCheck { clean: bool, conflicts: Vec<String> });
 payload!(GitMergeParams {
     root: String, branch: String, #[ts(optional)] no_ff: Option<bool>, #[ts(optional)] message: Option<String>,
+    #[serde(default)] #[ts(optional)] confirm: Option<bool>,
 });

@@ -257,6 +257,15 @@ export class EditorSession extends EditorDisk {
     );
   }
 
+  openAudit() {
+    const key = tabKey("audit", "");
+    this.select(
+      key,
+      this.layout.groups.find((group) => group.tabs.includes(key))?.id ??
+        this.layout.activeGroupId,
+    );
+  }
+
   openTimeline() {
     const key = tabKey("timeline", "");
     this.select(

@@ -71,7 +71,8 @@ only its name. [HTTP adapters](../crates/vc-providers/src/lib.rs) disable redire
 unless the OpenAI-compatible account explicitly allows plaintext HTTP.
 
 Claude Code and Codex authenticate through their own tools, and vendor credentials stay with
-those tools. The app does not read CLI credential files. CLI output redaction is pattern-based.
+those tools. The app does not read CLI credential files. CLI output is redacted by the one
+redactor described under [Log and output redaction](#log-and-output-redaction).
 See [Integrations](INTEGRATIONS.md) and [agent process handling](../crates/vc-agents/src/process.rs).
 
 [The daemon](../crates/viscosityd/src/main.rs) binds to IPv4 loopback. It generates a token file
@@ -150,7 +151,10 @@ What is enforced, and where:
 - **Co-editing.** Shared documents live on the owner's host; guests without `edit` cannot apply
   updates or save. Saves go through the same atomic, conflict-checked write as the editor.
 - **Audit.** Guest requests that need a permission, and refused requests, are recorded in the
-  share's in-memory audit log (`share.audit`).
+  share's in-memory audit log (`share.audit`). A guest's `git.commit`, `git.commitAll`,
+  `fs.delete` and `agents.send` are also written to the owner's durable audit log with actor
+  `guest:<id>`. Guests cannot amend a commit (`amend` must be absent or false in the guest policy)
+  or read the audit log.
 - **Relay TLS.** The relay client verifies certificates against the system roots. Tests add a
   self-signed CA through a `test-roots` feature that only test builds enable; there is no switch
   that skips verification.
@@ -188,6 +192,151 @@ Residual risks:
 - Path checks have the same time-of-check/time-of-use window as other file access.
 - Relays see metadata, as listed above.
 
+## Audit log
+
+The host keeps an append-only `audit_log` table in `state.db` (migration
+[0021](../crates/vc-store/migrations/0021_audit_log.sql)): time, actor (`user`, `host` or
+`guest:<id>`), action, subject, decision and a JSON detail. A trigger refuses every `UPDATE`;
+rows are removed only by retention. There is no foreign key to sessions, servers or accounts, so a
+decision stays when what it was about is deleted. Every detail and subject passes through the
+redactor on the way in ([store](../crates/vc-store/src/audit.rs)); secret values are never written,
+credential rows record whether a secret was stored or replaced, not the secret; their alias, variable
+name and URL come from the account the provider layer accepted, so a refused attempt (for example a key
+pasted into the alias) records only the provider.
+
+Written at the point of decision ([host](../crates/vc-host/src/audit.rs)):
+
+- Agent permission answers (`agent.permission`, `allow`/`deny`, with the tool, the request title and
+  a bounded summary of its input), in the same transaction that stores the answer. A request the
+  host closes because the turn was cancelled, timed out or the host restarted is recorded with
+  actor `host`; an answer from the UI with actor `user`. The answer reaches the agent before that
+  transaction runs, so if the write fails the agent has the answer and the row is missing.
+- Mission plan approval and rejection, merge approval and rejection, acceptance of out-of-scope
+  changes, rebuild (worktree and branch removal), discard, delete and the merge into the base
+  branch (`mission.*`, `git.worktreeRemove`, `git.merge`), recorded before they take effect; a
+  decision that cannot be recorded is not carried out.
+- Destructive Git operations (`git.discard`, `git.commitAmend`, `git.worktreeRemove`,
+  `git.merge`, and `arena.merge`, recorded as `git.merge` with the arena and contestant) with
+  `executed` or `failed`. These rows, and the server, credential, metered,
+  handoff and owned-process rows below, are written after the operation so they can say how it
+  ended. If that write fails the operation has still happened: its own result is returned and the
+  missing row is logged as an error.
+- Server host-key trust (`trusted_once`, `trusted_and_saved`, with the fingerprint), host-key
+  forget, connect and disconnect, remote daemon stop and uninstall, and each daemon's own start
+  and stop (`daemon.lifecycle`, actor `host`).
+- Credential creation, change and deletion (`credential.*`), metered-account consent
+  (`metered.consent`), spending-limit overrides (`metered.limitOverride`), Devin session creation
+  after the spend confirmation, handoffs, owned-process stop and restart.
+- The agent environment decision (`agent.environment`, actor `host`): the names of the variables
+  agent processes did not get and why, and the names an environment profile added. It is written
+  when that decision differs from the last one recorded by this host start.
+
+`audit.query` filters by action, actor (`guest` matches every guest), time range, text and session
+and pages by id; a time bound that is not RFC 3339 is refused with `invalid_params`. `audit.export`
+returns the newest 50,000 matching rows as JSON and says when more matched (`truncated`). The
+Audit view downloads the export through the browser (the desktop app saves `blob:` downloads to
+the Downloads folder); it is never written into a workspace, because it covers every workspace
+and a shared root is readable by Codeshare guests and agents. Retention runs at start and
+hourly: rows older than `audit.retentionDays` (default 365, never below 30) and beyond
+`audit.maxRows` (default 100,000, never below 10,000) are removed. The host refuses values below
+the floors, and the Audit view states them. The Audit view (`audit.open`) is virtualised and
+filterable, and each agent conversation lists its own decisions.
+
+Not recorded: the old in-memory Codeshare log is unchanged; edits and other non-destructive
+operations; Git checkout (`git switch` without `--discard-changes` refuses to overwrite local
+changes, so it never loses work). The app has no push, fetch, force or branch-deletion method other
+than the worktree removal and mission cleanup listed above.
+
+## Authorisation of destructive operations
+
+`git.discard`, `git.commit` with `amend`, `git.worktreeRemove`, `git.merge`, `arena.merge` and
+`missions.finish` with `merge_into_base` need `confirm: true`, which the UI sets only after a dialog
+that says what will happen. Without it the host refuses with `invalid_params` and
+`details.kind = "confirm_required"` and changes nothing
+([Git handlers](../crates/vc-host/src/git.rs), [mission actor](../crates/vc-orchestrator/src/actor.rs)).
+This adds to the earlier confirmations (`missions.finish` discard, `missions.delete`,
+`missions.rebuildTask`, `arena.cleanup` before a pick, `checkpoints.restore`, `servers.daemonStop`,
+`servers.helperUninstall`, `servers.forgetHostKey`, `devin.createSession`, `devin.terminate`,
+`agents.deleteAllSessions`). `fs.delete` with `permanent`, `agents.deleteSession`,
+`accounts.delete`, `servers.delete`, `memory.clear` and `checkpoints.delete` still take no confirm
+parameter: an authenticated daemon client can call them directly.
+
+## Agent environment
+
+Processes started for agents get a filtered environment, defined in one place
+([policy](../crates/vc-secrets/src/environment.rs)): agent CLIs and their probes (Claude Code,
+Codex, the ACP agents, the Codex account read), mission and arena validation commands, and the
+health checks the host runs by itself after an agent turn (`health.runAfterAgentTurn`). A
+variable passes when it is on the allowlist (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, temporary
+directories, `LANG`, `LANGUAGE`, `LC_*`, `TZ`, `TERM`, `COLORTERM`, `NO_COLOR`, proxy variables,
+CA bundle variables, the XDG base directories and the Windows profile and system variables) or is
+one of the variables documented for the CLI being started, and its value contains no secret this
+process holds (credentials read from or written to the credential store, the daemon token). Each
+adapter carries its own list: Claude Code and claude-agent-acp `ANTHROPIC_*` and `CLAUDE_*`; Codex
+and the Codex account read `CODEX_*` and `OPENAI_*`; codex-acp those plus `MODEL_PROVIDER`,
+`DEFAULT_AUTH_REQUEST`, `INITIAL_AGENT_MODE`, `NO_BROWSER` and `APP_SERVER_LOGS`; OpenCode
+`OPENCODE_*`; Grok Build `GROK_*`, `XAI_API_KEY` and `RUST_LOG`; Devin `WINDSURF_API_KEY`; Cursor
+`CURSOR_API_KEY`; Antigravity and custom ACP agents none. So one vendor's key never reaches another
+vendor's CLI, and validation commands and automatic health checks, which run agent-written code, get
+no vendor variable at all.
+Everything else is withheld, including `VISCOSITYD_TOKEN`, `GITHUB_TOKEN`, `SSH_AUTH_SOCK`,
+`DBUS_SESSION_BUS_ADDRESS` and AWS variables. The workspace's active environment profile
+(`environments.active`) is applied on top as the user wrote it; that is how a user passes, for
+example, `SSH_AUTH_SOCK`, or a provider key that OpenCode should read, to agents. A test runs a
+stand-in agent that prints its environment and checks that another vendor's key is withheld
+([daemon test](../crates/viscosityd/tests/agents.rs)). User terminals, the tasks the user runs
+from the Tasks view, health checks the user starts and language servers keep the user's environment. Secrets the host has not
+read in this run (a key in the keyring that no request used yet) are not known to the value check;
+only their names can withhold them.
+
+## Process ownership and resource limits
+
+Every non-PTY child the host starts through `spawn_tree` (agent turns, ACP agents, validation
+commands, tasks, language servers) leads its own process group on Unix and is registered until it
+ends ([process](../crates/vc-platform/src/process.rs)). The group is killed with `SIGKILL` when the
+child is killed, as soon as the child has exited (so descendants left by a crash or by a cancel
+that ended only the leader go with it), and when its handle is dropped. Host shutdown
+(`Host::shutdown`: the daemon after its server stops, the desktop app on exit) kills every
+registered group and every terminal. Tests start a stand-in agent with a grandchild that ignores
+`SIGINT` and `SIGTERM` and check that none survives cancel, a crash of the agent, or the daemon
+stopping on `SIGTERM` ([host tests](../crates/vc-host/src/audit_tests.rs),
+[daemon test](../crates/viscosityd/tests/agents.rs)). A descendant that starts its own session or
+process group escapes this. If the host itself is killed with `SIGKILL`, nothing ends its children
+on Unix. On Windows the existing kill-on-close Job object ends each tree when its handle closes or
+the host exits.
+
+`orchestrator.maxConcurrentProcesses` (default 4) is now the ceiling on agent processes of the whole
+host: turns the user starts take a slot as well as mission and arena turns and validation commands.
+A turn the user starts beyond it is refused with `unavailable` and `details.kind = "host_limit"`;
+API chats start no process and take none. `host.processRestart` hands the stopped turn's slot to
+the new turn, so a mission waiting for a slot cannot take it in between. Reviews started with `review.start` are not counted.
+
+`agents.memoryLimitMiB` (default 0, none) caps each agent process's address space on Linux with
+`setrlimit(RLIMIT_AS)` between fork and exec, which needs no privileges. A setting above the hard
+limit the host itself runs under (systemd `LimitAS=`, `ulimit -Hv`) is lowered to that limit, since
+an unprivileged process cannot raise it. It limits virtual
+address space, not resident memory; each descendant inherits the same limit on its own, it is not
+a limit on the tree. Node-based CLIs reserve several GiB of address space and fail to start under
+a low ceiling. It is not enforced on macOS or Windows, and CPU time is not limited anywhere.
+
+Container isolation is not provided. Agents run with the host account's permissions. What a user
+can do today: run the remote daemon under a dedicated restricted account
+([REMOTE_SETUP](REMOTE_SETUP.md)), where the `viscosityd.service` user unit adds
+`NoNewPrivileges`, `MemoryHigh`/`MemoryMax` and `TasksMax`, and use the agents' own restricted
+permission modes.
+
+## Log and output redaction
+
+One redactor ([vc-secrets](../crates/vc-secrets/src/redaction.rs)) removes every secret value the
+process holds (see above) and secret-shaped tokens (e-mail addresses, `sk-` keys, JWTs, GitHub,
+Slack and AWS access-key formats, `Bearer` values), and in JSON replaces fields whose name says
+secret. It is applied to agent output and errors, mission and arena validation output (when older
+output was dropped, the cut first line is dropped too, so a secret split there cannot survive), audit details, the
+persistent daemon's log file, and every tracing line `viscosityd` writes to stderr. The desktop
+app now installs a subscriber in every build that writes to stderr through the same redactor (and
+its debug smoke log). Task output, health check output and the SSH connection log are not passed
+through it. A secret the process never held and that has no recognised shape is not found.
+
 ## Known gaps
 
 - Windows installers and Windows-specific behavior are unverified. The macOS installer is also
@@ -200,6 +349,9 @@ Residual risks:
 - [Replay exports](../src/features/replay/generator.ts) may contain user messages, tool output,
   paths, and diffs. Redaction recognizes patterns and can miss secrets. Review the HTML
   before sharing it.
+- Tokens reach the UI in two places: the browser UI connects to a local daemon with the daemon
+  token, and `servers.attach` returns the remote daemon's token so the UI can open its forwarded
+  WebSocket. Provider keys and SSH secrets do not.
 
 
 ## Reporting
@@ -207,7 +359,20 @@ Residual risks:
 Open a private report to the repository owner. Include the affected version, relevant platform,
 and steps to reproduce. Remove secrets and private project data from the report.
 
-## Dependency audit, 2026-11-28
+## Dependency audit
+
+`npm run audit:deps` ([script](../scripts/audit-deps.mjs)) runs `npm audit` over every package in
+the lockfile and `cargo audit`; it is a step of `npm run check` and of CI, which installs
+cargo-audit first. It fails on any reported npm vulnerability and on cargo-audit's exit status,
+which counts vulnerabilities, not unmaintained or yanked warnings. When cargo-audit is not
+installed it prints that the Rust check did not run; that fails in CI and is reported, not passed,
+locally.
+
+On 2026-12-01 `npm audit` reported one critical advisory: cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m,
+a development dependency through ESLint); the lockfile now pins 7.1.2 and `npm audit` reports none.
+cargo-audit was not installed on that machine, so the Rust half did not run.
+
+### Earlier run, 2026-11-28
 
 `npm audit --omit=dev` and `npm audit` each reported zero vulnerabilities.
 `cargo audit` reported nine warnings before and after review. It reported no vulnerability

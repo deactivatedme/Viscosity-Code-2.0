@@ -227,6 +227,7 @@ export function AppShell({
   const [missions, setMissions] = useState<MissionUI>();
   const missionRef = useRef<MissionUI | undefined>(undefined);
   const hasMissions = hello.capabilities.includes("missions");
+  const hasAudit = hello.capabilities.includes("audit");
   const [agentUI, setAgentUI] = useState<AgentUI>();
   const agentRef = useRef<AgentUI | undefined>(undefined);
   const hasStack = hello.capabilities.includes("accounts");
@@ -376,6 +377,15 @@ export function AppShell({
       category: "Agents Dashboard",
       run: () => next.openDashboard(),
     });
+    // Codeshare guests and older hosts have no audit log.
+    const stopAudit = hasAudit
+      ? registerCommand({
+          id: "audit.open",
+          title: "Open Audit Log",
+          category: "Audit Log",
+          run: () => next.openAudit(),
+        })
+      : undefined;
     const stopArena = registerCommand({
       id: "arena.new",
       title: "Compare Agents…",
@@ -422,6 +432,7 @@ export function AppShell({
       stopIntelligence?.();
       stopTimeline();
       stopDashboard();
+      stopAudit?.();
       stopArena();
       stopScoreboard();
       gitSession?.dispose();
@@ -449,6 +460,7 @@ export function AppShell({
     hasTasks,
     hasHealth,
     hasIndex,
+    hasAudit,
   ]);
 
   const openServer = useCallback((id: string) => {

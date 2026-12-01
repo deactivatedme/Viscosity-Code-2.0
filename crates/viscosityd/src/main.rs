@@ -102,6 +102,11 @@ fn merged_path(current: Option<std::ffi::OsString>, recorded: &str) -> Option<st
     std::env::join_paths(search).ok()
 }
 
+/// Every log line the daemon writes goes through the one redactor (`vc_secrets::scrub`).
+fn redacted_stderr() -> vc_secrets::Redacting<std::io::Stderr> {
+    vc_secrets::Redacting(std::io::stderr())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     if std::env::args_os()
@@ -117,7 +122,7 @@ async fn main() -> Result<()> {
     // A session daemon logs to the SSH channel that owns it.
     if args.token_stdin {
         tracing_subscriber::fmt()
-            .with_writer(std::io::stderr)
+            .with_writer(redacted_stderr)
             .init();
     }
     let data_dir = args.data_dir.map(Ok).unwrap_or_else(|| {
@@ -142,7 +147,7 @@ async fn main() -> Result<()> {
                 let file = std::sync::Mutex::new(file);
                 // Run by hand in a terminal, the daemon shows there what it logs.
                 let writer = if std::io::stderr().is_terminal() {
-                    BoxMakeWriter::new(file.and(std::io::stderr))
+                    BoxMakeWriter::new(file.and(redacted_stderr))
                 } else {
                     BoxMakeWriter::new(file)
                 };
@@ -153,7 +158,7 @@ async fn main() -> Result<()> {
             }
             Err(error) => {
                 tracing_subscriber::fmt()
-                    .with_writer(std::io::stderr)
+                    .with_writer(redacted_stderr)
                     .init();
                 tracing::warn!(%error, "Could not open daemon.log; logging to stderr");
             }
@@ -250,7 +255,30 @@ async fn main() -> Result<()> {
     )?;
     stdout.flush()?;
     drop(stdout);
-    let served = server::serve(listener, host, token_hash, args.allow_origin, shutdown).await;
+    let mode = if args.token_stdin {
+        "session"
+    } else {
+        "persistent"
+    };
+    host.record_daemon("started", json!({"pid": std::process::id(), "mode": mode}))
+        .map_err(|error| anyhow::anyhow!(error.message))?;
+    let served = server::serve(
+        listener,
+        host.clone(),
+        token_hash,
+        args.allow_origin,
+        shutdown,
+    )
+    .await;
+    let ended = host.shutdown();
+    if let Err(error) = host.record_daemon(
+        "stopped",
+        json!({"pid": std::process::id(), "mode": mode, "processTreesEnded": ended}),
+    ) {
+        tracing::warn!(%error, "Could not record the daemon stop in the audit log");
+    }
+    // The host's subsystems end before the record goes: removing it is the last step.
+    drop(host);
     if let Some(path) = &state {
         let _ = std::fs::remove_file(path);
     }
@@ -366,6 +394,7 @@ async fn read_stdin_token() -> Result<([u8; 32], tokio::sync::oneshot::Receiver<
             if !(32..=4096).contains(&value.len()) {
                 return;
             }
+            vc_secrets::remember(value);
             if key.send(Sha256::digest(value.as_bytes()).into()).is_err() {
                 return;
             }
@@ -384,10 +413,12 @@ fn token(data_dir: &Path, path: Option<PathBuf>) -> Result<([u8; 32], Option<Pat
     if let Ok(token) = std::env::var("VISCOSITYD_TOKEN")
         && token.chars().count() >= 32
     {
+        vc_secrets::remember(&token);
         return Ok((Sha256::digest(token.as_bytes()).into(), None));
     }
     let path = path.unwrap_or_else(|| data_dir.join("daemon.token"));
     let token = hex::encode(rand::random::<[u8; 32]>());
+    vc_secrets::remember(&token);
     write_private(&path, token.as_bytes())?;
     Ok((Sha256::digest(token.as_bytes()).into(), Some(path)))
 }

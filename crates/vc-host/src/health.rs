@@ -42,23 +42,24 @@ impl Host {
                 cwd: task.cwd.or_else(|| profile.cwd.clone()),
                 env: profile.env.clone(),
             };
-            let (exit_code, duration_ms, output_tail) = match self.start_task(request) {
-                Ok((_, waiting)) => {
-                    let completion = waiting
-                        .blocking_recv()
-                        .map_err(|_| RpcError::unavailable("Task runner stopped"))?;
-                    (
-                        completion.exit.exit_code,
-                        completion.exit.duration_ms,
-                        completion.tail,
-                    )
-                }
-                Err(error) => (
-                    None,
-                    started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
-                    error.message,
-                ),
-            };
+            let (exit_code, duration_ms, output_tail) =
+                match self.start_task(request, trigger != "manual") {
+                    Ok((_, waiting)) => {
+                        let completion = waiting
+                            .blocking_recv()
+                            .map_err(|_| RpcError::unavailable("Task runner stopped"))?;
+                        (
+                            completion.exit.exit_code,
+                            completion.exit.duration_ms,
+                            completion.tail,
+                        )
+                    }
+                    Err(error) => (
+                        None,
+                        started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
+                        error.message,
+                    ),
+                };
             let result = lock(&self.store)?
                 .health_append(HealthResult {
                     id: 0,

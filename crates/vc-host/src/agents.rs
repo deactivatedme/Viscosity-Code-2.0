@@ -131,9 +131,30 @@ impl Host {
             true => Some(self.reviewer_mode(&req.to_adapter_id)?.1),
             false => None,
         };
-        self.agents
-            .handoff(req, cwd, observed, mode)
-            .map(|session| self.observe(session))
+        let detail = serde_json::json!({"from": session.adapter_id, "to": req.to_adapter_id,
+            "model": req.model, "readOnly": read_only, "fallback": req.fallback});
+        let mut record = vc_store::AuditRecord::new(
+            super::audit::USER,
+            "agent.handoff",
+            &session.id,
+            "executed",
+            detail,
+        )
+        .session(&session.id, &session.workspace_id);
+        let result = self.agents.handoff(req, cwd, observed, mode);
+        match &result {
+            Ok(target) => record.detail["newSession"] = target.id.clone().into(),
+            Err(error) => {
+                record.decision = "failed".into();
+                record.detail["error"] = error.message.clone().into();
+            }
+        }
+        // The handoff has happened by now: reporting a lost row as a failure would invite a
+        // retry that hands off again, so the row's loss is logged and the result returned.
+        if let Err(error) = self.record(record) {
+            tracing::error!(%error, action = "agent.handoff", "The audit record of a completed handoff could not be written");
+        }
+        result.map(|session| self.observe(session))
     }
     pub(super) fn agents_handoff_preview(&self, req: AgentSessionId) -> Result<HandoffPackage> {
         let session = self.agents.session(&req.session_id)?;
@@ -155,8 +176,31 @@ impl Host {
     }
     pub(super) fn agents_send(&self, mut params: AgentSendParams) -> Result<Empty> {
         let files = self.agents_context(&mut params)?;
-        self.agents.send_with_files(params, files)?;
+        let slot = self.process_slot(&params.session_id)?;
+        self.agents.send_with_files(params, files, slot)?;
         Ok(Empty {})
+    }
+    /// A slot of the host-wide ceiling on agent processes (`orchestrator.maxConcurrentProcesses`,
+    /// shared with missions and arenas) for a turn the user starts. An API chat starts no
+    /// process and takes none.
+    pub(super) fn process_slot(
+        &self,
+        session: &str,
+    ) -> Result<Option<Box<dyn std::any::Any + Send + Sync>>> {
+        if self.agents.session(session)?.adapter_id.starts_with("api:") {
+            return Ok(None);
+        }
+        let slots = self.missions.slots();
+        match slots.try_acquire() {
+            Some(slot) => Ok(Some(Box::new(slot))),
+            None => {
+                let limit = slots.limit();
+                Err(RpcError::unavailable(format!(
+                    "{limit} agent processes are already running or waiting on this host. Wait for one to finish, or raise Max Concurrent Agent Processes."
+                ))
+                .with_details(serde_json::json!({"kind": "host_limit", "limit": limit})))
+            }
+        }
     }
     /// Checks a prompt's context against the session's workspace and resolves its paths.
     /// Returns the file contents an API chat needs. Nothing is sent.

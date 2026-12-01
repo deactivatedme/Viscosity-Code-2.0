@@ -51,7 +51,7 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | 3a | Handoff package v2, rate-limit classification, fallback offer | Done (see §7, §10, scenario C) |
 | 3b | Orchestrator: cancelled turn, timeouts, reassignment, retry in place | Implemented, not yet reviewed (see §8). Agents are stand-ins: the mission stand-in as Claude Code and, renamed, as Codex |
 | 3c | Agents dashboard | Implemented (stand-in agents) |
-| 4a | Audit log, approvals, environment filtering | Not started |
+| 4a | Audit log, approvals, environment filtering | Implemented, not yet reviewed (not yet committed). Agents in its tests are stand-ins (the ACP stand-in and shell scripts as Claude Code) |
 | 4b | GitHub operations through the user's `gh` | Not started |
 | 4c | Tests for the brief's categories, documentation set | Not started |
 
@@ -66,9 +66,9 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | C Agent handoff: provider hits its limit, transfer to another authorized provider with a structured handoff | Implemented | Claude Code limit (refused report or HTTP 429) and Codex/ACP failures during a reported used-up limit become `rate_limit`; the offer lists eligible agents with reasons; the handoff package v2 continues in the same worktree; metered targets need consent at the host | Vendor limit messages are known only from fixtures (Claude) or the agent's own limit report (Codex, Claude ACP, Codex ACP); other ACP agents report no limit, so their failures stay vendor errors. A mission task is moved with `missions.reassignTask` (3b, `a_failed_task_is_reassigned_to_another_agent_in_the_same_worktree_and_merges`); a rate-limited mission task gets no automatic offer, the board's Reassign… is the way | `crates/vc-host/src/handoff_tests.rs`; `crates/vc-agents/src/tests.rs` `limit_failures_are_rate_limit_errors_and_others_stay_vendor_errors`; Playwright `e2e/routing.spec.ts` |
 | D Connection failure: desktop stays responsive, local sessions available, remote sessions recover known state | Implemented | Remote daemon outlives the connection; the UI follows the host's SSH reconnect with backoff, shows the last diagnostic, offers Work Locally; same `instanceId` continues the turn, a new one shows it interrupted | Text streamed during the gap is not replayed until the final message; `host.eventsLost` is not handled by every view. Unverified on: desktop webview, `systemd --user`, a separate machine | Playwright `e2e/remote.spec.ts` (SSH cut twice, remote service ended once), `e2e/reconnect.spec.ts`; `cargo test -p viscosityd`; Vitest `reconnect.test.ts`, `eventLog.test.ts`, `AgentUI.test.ts` |
 | E Devin: delegate a GitHub issue, inspect real cloud-session status and artifacts | Partial | Devin API account (key in the credential store, organisation id), issue URL validated, prompt shown and spend confirmed against the named account, cloud session created, polled, listed with status as reported, pull requests, structured output, ACUs, messages, send, terminate | Live verification is Blocked without a Devin `cog_` key; GitHub issue references through `gh` (4b); audit record (4a) | `e2e/devin.spec.ts` and `crates/vc-host/src/devin_tests.rs` against a local conformance server only |
-| F Security: sensitive action is displayed, user approves or rejects, decision is recorded | Partial | Permission requests are shown and answered for Claude Code (MCP bridge) and ACP agents; request and decision are stored as session events and appear in the Timeline | No durable audit log; a cancelled turn records a denial indistinguishable from the user's; chosen option and actor are not stored; native Codex never asks; destructive Git methods take no host-side confirmation (4a) | `crates/viscosityd/tests/agents.rs:166`, `:519-614`; Playwright `e2e/agents.spec.ts:206` |
+| F Security: sensitive action is displayed, user approves or rejects, decision is recorded | Implemented (stand-in agent) | Permission requests are shown and answered for Claude Code (MCP bridge) and ACP agents; every answer is an `audit_log` row with actor `user` or, when the host closed the request (cancel, timeout, restart), `host`; the Audit view and each conversation list them; destructive Git methods need `confirm` | Native Codex never asks. The chosen ACP option id is not in the audit row (its allow/deny is) | Playwright `e2e/audit.spec.ts` (deny, approve, cancel with actor host); `audit_tests.rs` `permission_answers_are_audited_with_the_user_or_the_host_as_actor`; `crates/viscosityd/tests/agents.rs:519-614` |
 | G Honest usage: no remaining usage exposed, dashboard shows unavailable | Implemented | Every named provider, each Devin account and each API account has a dashboard row; a metric nobody reported reads "Unavailable", an integration without usage reporting reads "Unsupported"; limit reports read "Unavailable" after their reset; Codex totals count cached input once | Live provider data for Codex limits (stand-in only), OpenCode and Grok Build | `usage.test.tsx` ("every named provider gets a row…"); `usage_provenance_migration_keeps_v16_snapshots_and_expires_limits_after_reset`; `codex_cached_input_is_counted_once_in_the_stored_total`; Playwright `e2e/routing.spec.ts` (usage row) |
-| H Restart recovery: projects, task history, provider configs, resumable sessions | Partial | Workspaces, settings, accounts, servers, sessions and missions persist; turns left running are marked interrupted and resume where the vendor supports it; unsaved editor buffers are restored | A permission request pending at a crash is never closed (4a). Since 3b a mission interrupted while planning plans again and an interrupted task continues in place (`a_mission_interrupted_while_planning_plans_again`, `retry_in_place_keeps_the_worktree_and_its_commits`) | `restarting_an_agent_host_interrupts_running_sessions` (`crates/vc-host/src/tests.rs:427`); `mission_tests.rs:454`; Playwright `e2e/editor.spec.ts` |
+| H Restart recovery: projects, task history, provider configs, resumable sessions | Partial | Workspaces, settings, accounts, servers, sessions and missions persist; turns left running are marked interrupted and resume where the vendor supports it; unsaved editor buffers are restored | A permission request pending at a crash is closed by the host at the next start and audited with actor `host` (4a). Since 3b a mission interrupted while planning plans again and an interrupted task continues in place (`a_mission_interrupted_while_planning_plans_again`, `retry_in_place_keeps_the_worktree_and_its_commits`) | `restarting_an_agent_host_interrupts_running_sessions` (`crates/vc-host/src/tests.rs:427`); `mission_tests.rs:454`; Playwright `e2e/editor.spec.ts` |
 
 ## §2 Providers
 
@@ -367,7 +367,7 @@ events and what the host observes in the source's working directory
 | Cancellation | Implemented | `a_cancelled_turn_is_not_committed_and_retry_continues_in_place`, `a_reviewer_turn_that_times_out_or_is_cancelled_stops_the_task`; `mission_tests.rs` mission cancel; `arena_tests.rs:252` | 3b | A user-cancelled turn (from its conversation or the board's Stop Turn) stops its task as cancelled, nothing committed or merged |
 | Failure recovery | Implemented | `retry_in_place_keeps_the_worktree_and_its_commits`; `a_mission_interrupted_while_planning_plans_again` | 3b | Retry in place keeps worktree, commits and session; rebuild is a separate confirmed action; interrupted planning can plan again |
 | Task reassignment | Implemented | `a_failed_task_is_reassigned_to_another_agent_in_the_same_worktree_and_merges`; Playwright `missions.spec.ts` | 3b | Failed, interrupted or cancelled tasks; same worktree and branch, handoff package v2, logged with its reason. Metered (`api:`) adapters cannot implement at all, so their consent path is not reached |
-| User approvals | Partial | `plan_approved`, `merge_approved`, `scope_accepted` mission log entries | 4a | No audit_log yet (call sites marked `audit-security:`) |
+| User approvals | Implemented | mission log entries and `audit_log` rows `mission.plan`, `mission.merge`, `mission.scope` (`crates/vc-orchestrator/src/actor.rs`) | 4a | Verified by `missions_parallel_dependencies_passport_gates_and_finish` |
 | Automatic test execution | Implemented | `worker.rs:177-232`; `mission_tests.rs:349` | — | |
 | Review queues | Implemented | `missions.queue`; `out_of_scope_changes_block_the_merge_until_accepted_and_the_queue_lists_them`; Playwright `missions.spec.ts` | 3b | "Waiting on you" in the Missions view: plan and merge approvals, out-of-scope changes, mission permission requests, across workspaces (others listed, not openable). Standalone sessions' permission requests are not listed |
 | No uncontrolled recursive spawning | Implemented | `contracts.rs:55` (1 to 12 tasks); crew limits | — | |
@@ -493,7 +493,7 @@ taste are Unverified until the owner reviews the application.
 | PTY: reconnection | Partial | `e2e/terminal.spec.ts` (reattach after reload) | 1a, 1c | Local: tested. Remote PTYs live in the persistent daemon, but no test reattaches one after a drop. Direct SSH terminals are listed again after a reload (`servers.terminal.list`, 1c) |
 | PTY: output buffering | Implemented | `crates/vc-pty/src/stream.rs`; scrollback cap test | — | |
 | PTY: bounded memory | Partial | 2 MiB per terminal | None | No limit on the number of terminals |
-| PTY: secure execution | Partial | `vc-host/src/tests.rs:155` (cwd outside workspace refused) | 4a | Terminals inherit the full environment |
+| PTY: secure execution | Partial | `vc-host/src/tests.rs:155` (cwd outside workspace refused) | 4a | User terminals keep the user's environment by design (4a); no PTY is started for agents |
 | PTY: local and remote | Implemented | `vc-ssh/tests/openssh.rs:243`; `e2e/remote.spec.ts` | — | |
 | Remote filesystem: browse | Implemented | `e2e/remote.spec.ts` | — | Same `fs.*` surface on the remote host |
 | Remote filesystem: open | Implemented | `e2e/remote.spec.ts` | — | |
@@ -524,9 +524,9 @@ taste are Unverified until the owner reviews the application.
 | Pull request creation where authenticated | Planned | — | 4b | No push, fetch or `gh` code exists |
 | Automated test status | Partial | `MissionTaskDetail.tsx:206-224`; `health_runs` | None | Per task and per workspace; not per branch or commit |
 | Rollback | Partial | `crates/vc-checkpoints` | None | Working files through checkpoints; no Git revert |
-| Never auto-merge destructive or unreviewed changes into main | Partial | `crates/vc-orchestrator/src/actor.rs:671-736` | 4a | Automatic merges reach only the integration branch; merging that into base takes one unconfirmed click |
+| Never auto-merge destructive or unreviewed changes into main | Implemented | `crates/vc-orchestrator/src/actor.rs` (`finish`) | 4a | Automatic merges reach only the integration branch; the merge into base needs `confirm` after a dialog and is audited. The dialog does not count unreviewed tasks |
 | A completed agent task produces an inspectable result | Implemented | `MissionTaskDetail.tsx`; `e2e/missions.spec.ts` | — | |
-| Approval for destructive Git operations | Partial | UI confirm before discard | 4a | No host-side confirmation on `git.discard`, `git.merge`, amend, forced worktree removal; nothing recorded |
+| Approval for destructive Git operations | Implemented | `crates/vc-host/src/git.rs` (`confirmed`); `audit_tests.rs` `destructive_git_needs_confirm_and_is_recorded`; `tests.rs` worktree removal | 4a | `git.discard`, amend, `git.worktreeRemove`, `git.merge` need `confirm` and are audited; there is no push, fetch or branch-delete method |
 
 ## §14 Security
 
@@ -538,19 +538,19 @@ taste are Unverified until the owner reviews the application.
 | Restricted remote permissions | Partial | `crates/vc-ssh/src/helper.rs` (0700 directories, 0600 token); `packaging/server/viscosityd.service` (`NoNewPrivileges`, `MemoryMax`, `TasksMax`); `docs/REMOTE_SETUP.md` | 1d | Loopback-only daemon; service-account procedure documented; `setup.sh` warns when run as root but does not refuse; the unit's limits apply only under systemd and were not run there |
 | Encrypted transport | Implemented | `crates/vc-ssh` (SSH tunnel) | — | |
 | Explicit tool approval boundaries | Partial | `agents.rs:166`, `:519-614` | 4a | Claude Code and ACP agents; native Codex never asks |
-| Secret redaction in logs | Partial | `crates/vc-agents/src/process.rs:29` | None | Agent output is scrubbed; task and validation output, the connection log and tracing output are not |
+| Secret redaction in logs | Partial | `crates/vc-secrets/src/redaction.rs`; `viscosityd/src/log.rs` `tracing_output_is_redacted` | 4a | Agent output, validation output, audit details and daemon and desktop tracing output are redacted (known values and patterns); task and health output and the connection log are not |
 | Safe path handling | Implemented | `crates/vc-fs/src/tests.rs` | — | |
-| Protected environment variables | Planned | — | 4a | Agents, tasks, language servers and terminals inherit the full environment |
-| Process ownership tracking | Partial | `crates/vc-platform/src/windows_process.rs:174` | 1c | Windows Job object is complete; Unix is per caller; `host.processes` lists what a host owns and refuses other pids (1c) |
+| Protected environment variables | Implemented | `crates/vc-secrets/src/environment.rs`; `scripted_agent_persists_sessions_but_not_deltas` (stand-in prints its environment) | 4a | Agents and validation commands are filtered, the active environment profile is applied on top; each agent gets only its own vendor CLI's documented variables, validation commands none (`allowlist_vendor_names_and_known_values`); user terminals, user tasks and language servers keep the user's environment |
+| Process ownership tracking | Implemented | `crates/vc-platform/src/process.rs` (process groups registered until they end); `windows_process.rs:174` | 1c, 4a | Unix process groups are killed on exit, cancel, drop and host shutdown (`terminate_owned_ends_trees_whose_handles_never_drop` covers an exit that runs no destructors); a descendant that starts its own session escapes |
 | Command cancellation | Implemented | `agents.rs:454-479`; `vc-search/src/tests.rs:153` | — | |
-| Resource limits | Planned | — | 3b | Turn timeouts are in 3b; memory, CPU and concurrent-turn limits are in no package |
-| Audit logs | Partial | permission events; `connection_log`; mission log | 4a | No `audit_log` table; decisions are deleted with their session |
-| Dependency vulnerability checks | Partial | `docs/SECURITY.md` (manual run, 2026-11-28) | None | Not part of `npm run check` or CI |
+| Resource limits | Partial | `orchestrator.maxConcurrentProcesses` host-wide (4a); `agents.memoryLimitMiB` (`crates/vc-platform/src/limits.rs`) | 3b, 4a | Concurrent agent processes host-wide, a restart keeps its turn's slot (`a_restarted_turn_keeps_its_slot_while_a_mission_waits_for_one`); Linux-only address-space ceiling per agent process (`the_memory_ceiling_is_set_before_exec`, and the stand-in agent reads it in `scripted_agent_persists_sessions_but_not_deltas`); no CPU limit |
+| Audit logs | Implemented | `audit_log` (migration 0021), `audit.query`/`audit.export`/`audit.retention`, Audit view | 4a | `audit_migration_keeps_v20_sessions_and_records_permission_answers_past_deletion`; `e2e/audit.spec.ts` (including the export download); exports carry at most 50,000 rows and are downloaded, never written into a workspace |
+| Dependency vulnerability checks | Implemented | `scripts/audit-deps.mjs` in `npm run check` and CI | 4a | cargo-audit is not installed here and cannot be fetched (github.com, which also serves its advisory database, is blocked from this machine), so only `npm audit` ran (it found and the lockfile now fixes cross-spawn 7.0.6). npm runs through Node and `npm-cli.js`, so the step also starts on Windows |
 | Safe defaults for autonomous tasks | Partial | `crates/vc-protocol/src/missions.rs:81` (`approve_merges` default true) | None | Not otherwise assessed by the audit |
-| Containers or equivalent isolation where feasible | Planned | — | None | None exists; `PathPolicy` is not a subprocess sandbox |
+| Containers or equivalent isolation where feasible | Not provided | — | 4a | Documented as not provided, with what the user can do (`docs/SECURITY.md`) |
 | No credentials in the renderer | Implemented | `e2e/stack.spec.ts` (key absent from page and RPC frames) | — | |
-| No silent privilege escalation | Unverified | — | — | Not assessed by the audit |
-| Authorization for external-service, credential, production and destructive commands | Partial | host `confirm` flags on nine methods | 4a | Absent on `git.discard`, `git.merge`, `fs.delete {permanent}`, `accounts.delete` and others |
+| No silent privilege escalation | Partial | `crates/vc-secrets/src/environment.rs`; guest policy `git.commit` `amend: absent_or_false` | 4a | Agents no longer inherit the daemon's full-access `VISCOSITYD_TOKEN` or other secret variables, and guests cannot amend; not otherwise assessed |
+| Authorization for external-service, credential, production and destructive commands | Partial | host `confirm` on destructive Git methods and the merge into base (4a) and the earlier ones | 4a | Still absent on `fs.delete {permanent}`, `accounts.delete`, `servers.delete`, `memory.clear`, `checkpoints.delete`, `agents.deleteSession` |
 
 ## §15 Persistence
 
@@ -566,9 +566,9 @@ taste are Unverified until the owner reviews the application.
 | Persist execution environments | Unverified | settings key `environments.profiles` | None | Stored; the audit did not find a recovery test |
 | Persist Git worktrees | Unverified | path columns; re-registered on `workspace.open` | None | Same |
 | Persist agent handoffs | Implemented | `0006_usage.sql:13-14`; `e2e/routing.spec.ts` | 3a | |
-| Persist approvals | Partial | permission events; mission log | 4a | No approvals table; a merge approval is not logged |
+| Persist approvals | Implemented | `audit_log` | 4a | Permission answers, plan, merge and scope decisions, metered consent |
 | Persist settings | Implemented | table `settings` | — | |
-| Persist audit records | Planned | — | 4a | |
+| Persist audit records | Implemented | `crates/vc-store/src/audit.rs` | 4a | |
 | Schema migrations, safe upgrades | Partial | `crates/vc-store/src/tests.rs` | 4c | No backup before migrating; no rollback test; no upgrade tests from v8 to v11 |
 | No high-frequency streams in inefficient frontend state | Partial | deltas are not persisted | None | The UI store appends every event and never trims |
 | Event pagination | Implemented | `vc-store` test (`beforeSeq` paging); `AgentUI.test.ts` | 1b | |
@@ -587,11 +587,11 @@ taste are Unverified until the owner reviews the application.
 | Efficient session indexing | Unverified | — | 4c | The session list is unpaged; no figure at scale |
 | Controlled concurrency | Partial | `MAX_IN_FLIGHT = 64` (`crates/vc-host/src/ordering.rs`); `max_parallel` | None | No host-wide agent limit |
 | Resource monitoring | Implemented | `host.processes` (memory and CPU time per owned process, Linux); `ServerFacts`; `owned_processes_are_listed_and_only_they_can_be_stopped` | 1c | Linux only |
-| Process cleanup | Partial | `drop_reaps_a_running_child` | 4c | No proof that agent process groups die on cancel |
+| Process cleanup | Implemented | `no_child_of_the_agent_tree_survives_cancel_or_crash`; `daemon_shutdown_ends_agent_trees` | 4a | |
 | Proper cancellation | Implemented | `agents.rs:454-479` | — | |
 | Reconnection backoff | Implemented | `src/host/reconnect.test.ts`; `crates/vc-ssh/src/manager.rs` | 1b | The host-side delay bounds have no unit test |
 | No leaks | Unverified | — | 4c | No long-run measurement |
-| No subprocess accumulation | Partial | e2e teardown fails on unkillable processes | 4a | A daemon that is SIGKILLed leaves its agent process running |
+| No subprocess accumulation | Partial | e2e teardown fails on unkillable processes; process groups end with their owner (4a) | 4a | A daemon that is SIGKILLed still leaves its agent processes running |
 | Measure; no unmeasured performance claims | Partial | `docs/PERFORMANCE.md` | 4c | Startup, memory, index and background frame cost are measured; event throughput is not |
 
 ## §18 Tests
@@ -611,7 +611,7 @@ taste are Unverified until the owner reviews the application.
 | Handoff generation | Partial | `handoff.rs:95`; `e2e/routing.spec.ts:177` | 3a | No host-level test of `agents.handoff`; none with a worktree |
 | Task scheduling | Partial | `mission_tests.rs:170`, `:320`, `:349`, `:454` | 3b | Priorities, timeouts and reassignment do not exist yet |
 | Authentication failures | Implemented | `server_tests.rs:103`; `openssh.rs`; `vc-providers/src/tests.rs:219` | 4c | Claude and Codex CLI sign-in mapping is untested |
-| Permission handling | Implemented | `agents.rs:166`, `:519-556`; `e2e/agents.spec.ts:206` | 4a | No test asserts the stored decision |
+| Permission handling | Implemented | `agents.rs:166`, `:519-556`; `e2e/agents.spec.ts:206`; `e2e/audit.spec.ts` | 4a | The stored decision and its actor are asserted |
 | Terminal streaming | Implemented | `crates/vc-pty/src/tests.rs`; `server_tests.rs:234` | — | |
 | Provider rate limits | Partial | `vc-providers/src/tests.rs:225`; `e2e/routing.spec.ts` | 3a | HTTP accounts only |
 | Resource cleanup | Partial | `vc-pty/src/tests.rs:200`; `windows_process.rs:174` | 4c | No proof agent subprocess trees are gone |
@@ -643,8 +643,8 @@ State is "Fixed in" a package, or "Open" with the package that will address it.
 | Unknown ACP session updates stored as diagnostic rows; agent-initiated mode changes dropped | `acp/updates.rs`, `acp/transport.rs` | Fixed in 2a (`scripted_acp_turns_permissions_cancel_and_failures`) |
 | "Devin" built-in is the local CLI; Devin, Cursor and Antigravity are handshake-only | `acp/mod.rs:60-69` | Cloud API added in 2b (conformance server only); live turns still Blocked by account state |
 | Permission request pending at a host crash is never closed | `sessions.rs` | Fixed in 2a: closed on start with `resolvedBy: host` (`restarting_an_agent_host_interrupts_running_sessions`) |
-| Cancelled turn records a denial indistinguishable from the user's | `crates/vc-agents/src/permission_mcp.rs:103-116` | Open (4a) |
-| No owner-side audit log; the only one is Codeshare's, in memory | `crates/vc-host/src/share/mod.rs` | Open (4a) |
+| Cancelled turn records a denial indistinguishable from the user's | `crates/vc-agents/src/permission_mcp.rs:103-116` | Fixed (2a `resolvedBy`; 4a audit actor `host`) |
+| No owner-side audit log; the only one is Codeshare's, in memory | `crates/vc-host/src/share/mod.rs` | Fixed (4a `audit_log`) |
 | User-cancelled implementer turn is committed as if finished | `crates/vc-orchestrator/src/worker.rs:98-113` | Open (3b) |
 | Retry of an interrupted task force-removes its worktree | `actor.rs:837-840` | Open (3b) |
 | Mission interrupted during planning becomes Failed and cannot be re-planned | `crates/vc-orchestrator/src/lib.rs:122-124` | Open (3b) |
@@ -669,7 +669,7 @@ State is "Fixed in" a package, or "Open" with the package that will address it.
 | `docs/ARCHITECTURE.md` lists tables that do not exist (`known_remote_workspaces`, `routing_policies`, `tasks`, `handoffs`, `approvals`) | `docs/ARCHITECTURE.md:235-237`, `:171` | Open (4c) |
 | `docs/ARCHITECTURE.md` claims log output passes through a redactor; none exists | `docs/ARCHITECTURE.md:187-188` | Open (4c) |
 | `docs/ROADMAP.md` "Migrations: Done" covers v1 to v7; migrations 0009 to 0012 have no upgrade test | `crates/vc-store/src/tests.rs` | Open (4c) |
-| Dependency audit is a one-off manual run | `scripts/check.mjs`, `.github/workflows` | Open (no package) |
+| Dependency audit is a one-off manual run | `scripts/check.mjs`, `.github/workflows` | Fixed (4a `scripts/audit-deps.mjs`) |
 | Nine real-agent tests report success when `VISCOSITY_REAL_AGENTS` is unset | `crates/viscosityd/tests/agents.rs:234-237`, `:661-664`, `:715-719`, `:929-933`, `:1027-1030`, `:1162-1165` | Open (4c) |
 | Two LSP tests and the keyring test pass after printing that they skipped | `crates/vc-lsp/tests/servers.rs`, `crates/vc-secrets/src/lib.rs:170-175` | Open (4c) |
 | `docs/ROADMAP.md` test counts cannot be reproduced from source | `docs/ROADMAP.md` | Open (4c) |

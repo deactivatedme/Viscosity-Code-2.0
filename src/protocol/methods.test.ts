@@ -255,6 +255,9 @@ const methods = {
   "devin.track": true,
   "devin.untrack": true,
   "devin.tracked": true,
+  "audit.query": true,
+  "audit.export": true,
+  "audit.retention": true,
 } satisfies Record<keyof Methods, true>;
 
 const events = {

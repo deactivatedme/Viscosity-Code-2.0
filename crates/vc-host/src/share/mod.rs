@@ -496,6 +496,45 @@ impl Host {
         if audited {
             self.audit(guest, method, &params, &outcome);
         }
+        // What a guest commits, deletes or spends also goes to the owner's durable audit log.
+        if matches!(
+            method,
+            "git.commit" | "git.commitAll" | "fs.delete" | "agents.send"
+        ) && !matches!(&outcome, Err(error) if error.code == ErrorCode::PermissionDenied)
+        {
+            let mut detail =
+                serde_json::json!({"target": audit_target(&params), "guestName": guest.name});
+            if let Err(error) = &outcome {
+                detail["error"] = error.message.clone().into();
+            }
+            let mut record = vc_store::AuditRecord::new(
+                &format!("guest:{}", guest.guest_id),
+                method,
+                &scope.root.to_string_lossy(),
+                if outcome.is_ok() {
+                    "executed"
+                } else {
+                    "failed"
+                },
+                detail,
+            );
+            // A guest's prompt is listed with that conversation's decisions.
+            record.workspace_id = Some(scope.workspace_id.clone());
+            if method == "agents.send" {
+                record.session_id = params["sessionId"].as_str().map(str::to_owned);
+            }
+            let host = self.clone();
+            // The operation has happened: its own result goes back, a lost row is logged.
+            match tokio::task::spawn_blocking(move || host.record(record)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::error!(%error, method, "The audit record of a guest operation could not be written")
+                }
+                Err(error) => {
+                    tracing::error!(%error, method, "The audit record of a guest operation could not be written")
+                }
+            }
+        }
         outcome
     }
 

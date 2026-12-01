@@ -352,12 +352,23 @@ async fn missions_parallel_dependencies_passport_gates_and_finish() {
         ErrorCode::InvalidParams
     );
     fs::write(fixture.root.join("README.md"), "dirty").unwrap();
+    // Merging into the base branch is refused until the user confirmed it.
+    let unconfirmed = fixture
+        .host
+        .dispatch(
+            "missions.finish",
+            json!({"missionId":id,"action":"merge_into_base"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(unconfirmed.code, ErrorCode::InvalidParams);
+    assert_eq!(unconfirmed.details.unwrap()["kind"], "confirm_required");
     assert_eq!(
         fixture
             .host
             .dispatch(
                 "missions.finish",
-                json!({"missionId":id,"action":"merge_into_base"})
+                json!({"missionId":id,"action":"merge_into_base","confirm":true})
             )
             .await
             .unwrap_err()
@@ -369,11 +380,35 @@ async fn missions_parallel_dependencies_passport_gates_and_finish() {
         .host
         .dispatch(
             "missions.finish",
-            json!({"missionId":id,"action":"merge_into_base"}),
+            json!({"missionId":id,"action":"merge_into_base","confirm":true}),
         )
         .await
         .unwrap();
     assert!(fixture.root.join("three.txt").exists());
+    // Each merge decision is in the audit log with the user as actor.
+    let audit: AuditResult = serde_json::from_value(
+        fixture
+            .host
+            .dispatch(
+                "audit.query",
+                json!({"actions":["git.merge","mission.merge","mission.plan"]}),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(audit.entries.iter().all(|entry| entry.actor == "user"));
+    // A merge refused before it could run (dirty tree) is not a decision that took effect.
+    assert_eq!(
+        audit
+            .entries
+            .iter()
+            .filter(|entry| entry.action == "git.merge")
+            .count(),
+        1,
+        "{:?}",
+        audit.entries
+    );
 }
 
 #[tokio::test]
@@ -1324,6 +1359,58 @@ async fn the_host_wide_ceiling_holds_across_missions() {
     }
     // One log entry for the whole wait, not one per slot the mission was handed.
     assert_eq!(count(&f.get(&second.id).await, "host_limit"), 1);
+}
+
+#[tokio::test]
+async fn a_restarted_turn_keeps_its_slot_while_a_mission_waits_for_one() {
+    let f = Fixture::new(Some(json!({"hold":["t1"],
+        "tasks":[step("t1","one.txt",&[]),step("m1","m1.txt",&[])]})))
+    .await;
+    f.call(
+        "settings.set",
+        json!({"scope":"user","key":vc_orchestrator::MAX_PROCESSES_SETTING,"value":1}),
+    )
+    .await
+    .unwrap();
+    let session = f
+        .call(
+            "agents.createSession",
+            json!({"workspaceId":f.workspace,"adapterId":"claude-code","permissionMode":"acceptEdits"}),
+        )
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.call(
+        "agents.send",
+        json!({"sessionId":session,"text":"Task t1: hold the only slot"}),
+    )
+    .await
+    .unwrap();
+    f.wait_for_marker("t1.started").await;
+    let m = f
+        .create(
+            crew(),
+            quick(json!({})),
+            Some(json!([step("m1", "m1.txt", &[])])),
+        )
+        .await
+        .unwrap();
+    f.wait(&m.id, |d| count(d, "host_limit") > 0).await;
+    let pid = f.call("host.processes", json!({})).await.unwrap()[0]["pid"].clone();
+    fs::remove_file(f.marker("t1.started")).unwrap();
+    // The waiting mission does not take the slot between the stop and the new send.
+    f.call("host.processRestart", json!({ "pid": pid }))
+        .await
+        .unwrap();
+    f.wait_for_marker("t1.started").await;
+    assert!(!f.marker("m1.started").exists());
+    fs::File::create(f.marker("release")).unwrap();
+    assert_eq!(
+        f.wait(&m.id, terminal).await.mission.status,
+        MissionStatus::Completed
+    );
 }
 
 #[tokio::test]

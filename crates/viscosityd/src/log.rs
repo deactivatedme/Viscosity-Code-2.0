@@ -44,7 +44,7 @@ impl RotatingLog {
 impl Write for RotatingLog {
     /// One call is one log record: it is redacted and never split across files.
     fn write(&mut self, record: &[u8]) -> io::Result<usize> {
-        let text = vc_agents::scrub(&String::from_utf8_lossy(record));
+        let text = vc_secrets::scrub(&String::from_utf8_lossy(record));
         if self.written > 0 && self.written + text.len() as u64 > self.limit {
             let mut previous = self.path.clone().into_os_string();
             previous.push(".1");
@@ -102,5 +102,37 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    /// The daemon's subscriber writes one formatted record per call, so the redacting writer
+    /// sees each secret whole: a credential value this process holds never reaches the log.
+    #[test]
+    fn tracing_output_is_redacted() {
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone, Default)]
+        struct Buffer(Arc<Mutex<Vec<u8>>>);
+        impl Write for Buffer {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let secret = "daemon-log-fixture-credential-value";
+        vc_secrets::remember(secret);
+        let buffer = Buffer::default();
+        let writer = buffer.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || vc_secrets::Redacting(writer.clone()))
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(header = %format!("Bearer {secret}"), "Provider refused key {secret}");
+        });
+        let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+        assert!(text.contains("Provider refused key [redacted]"), "{text}");
+        assert!(!text.contains(secret), "{text}");
     }
 }

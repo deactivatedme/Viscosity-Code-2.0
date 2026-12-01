@@ -403,6 +403,9 @@
     "devin.listSessions",
     "devin.getSession",
     "devin.messages",
-    "devin.tracked"
+    "devin.tracked",
+    "audit.query",
+    "audit.export",
+    "audit.retention"
   ]
 }

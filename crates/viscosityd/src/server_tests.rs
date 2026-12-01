@@ -170,7 +170,7 @@ async fn authorized_hello_malformed_and_workspace_watch() {
     assert_eq!(receive_json(&mut client).await, json!({"type":"ready"}));
     assert_eq!(
         rpc(&mut client, "host.hello", json!({})).await["result"]["protocolVersion"],
-        1
+        vc_protocol::PROTOCOL_VERSION
     );
     send(&mut client, json!({"id":10,"method":10})).await;
     let invalid = receive_json(&mut client).await;

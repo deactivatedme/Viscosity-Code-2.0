@@ -37,8 +37,15 @@ pub(crate) fn auth(text: &str, success: bool) -> AgentAuth {
     }
     process::unknown_auth()
 }
+/// Codex's own configuration and sign-in variables (`OPENAI_API_KEY`, `CODEX_API_KEY`,
+/// `CODEX_HOME`, `CODEX_ACCESS_TOKEN`, ...; docs/INTEGRATIONS.md).
+pub const ENVIRONMENT: &[&str] = &["CODEX_", "OPENAI_"];
+
 #[async_trait]
 impl AgentAdapter for Codex {
+    fn environment(&self) -> &'static [&'static str] {
+        ENVIRONMENT
+    }
     fn descriptor(&self) -> AdapterDescriptor {
         AdapterDescriptor {
             note: None,
@@ -72,6 +79,7 @@ impl AgentAdapter for Codex {
             "Codex",
             &["login", "status"],
             &[],
+            ENVIRONMENT,
             auth,
         )
         .await
@@ -93,7 +101,7 @@ impl AgentAdapter for Codex {
             model: req.model.clone(),
         };
         let args = arguments(&req)?;
-        process::start(req, path, args, sink, parser)
+        process::start(req, path, args, ENVIRONMENT, sink, parser)
     }
 }
 pub fn arguments(req: &TurnRequest) -> Result<Vec<String>, RpcError> {

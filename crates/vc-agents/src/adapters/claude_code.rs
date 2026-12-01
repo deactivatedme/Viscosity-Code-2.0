@@ -40,8 +40,15 @@ pub(crate) fn auth(text: &str, _: bool) -> AgentAuth {
     }
 }
 
+/// Claude Code's own configuration and sign-in variables (`ANTHROPIC_API_KEY`,
+/// `ANTHROPIC_BASE_URL`, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_*`, ...).
+pub const ENVIRONMENT: &[&str] = &["ANTHROPIC_", "CLAUDE_"];
+
 #[async_trait]
 impl AgentAdapter for ClaudeCode {
+    fn environment(&self) -> &'static [&'static str] {
+        ENVIRONMENT
+    }
     fn descriptor(&self) -> AdapterDescriptor {
         AdapterDescriptor {
             note: None,
@@ -82,6 +89,7 @@ impl AgentAdapter for ClaudeCode {
             "Claude Code",
             &["auth", "status"],
             &[],
+            ENVIRONMENT,
             auth,
         )
         .await
@@ -100,7 +108,7 @@ impl AgentAdapter for ClaudeCode {
         )
         .ok_or_else(|| RpcError::not_found("Claude Code executable was not found"))?;
         let args = arguments(&req)?;
-        process::start(req, path, args, sink, ClaudeParser::default())
+        process::start(req, path, args, ENVIRONMENT, sink, ClaudeParser::default())
     }
 }
 

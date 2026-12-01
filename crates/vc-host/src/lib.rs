@@ -3,6 +3,7 @@
 mod accounts;
 mod agents;
 mod arena;
+mod audit;
 mod backgrounds;
 mod checkpoints;
 mod devin;
@@ -355,6 +356,9 @@ handlers! {
     "devin.track" => devin_track,
     "devin.untrack" => devin_untrack,
     "devin.tracked" => devin_tracked,
+    "audit.query" => audit_query,
+    "audit.export" => audit_export,
+    "audit.retention" => audit_retention,
 }
 
 const ACCOUNTS_CHANGED: &str = "accounts.changed";
@@ -692,6 +696,7 @@ impl Host {
                 Self::watch_index(&host);
                 Self::watch_devin(&host);
                 Self::watch_overview(&host);
+                Self::watch_audit(&host);
             }
         });
         let (_, handler) = METHODS
@@ -718,6 +723,20 @@ impl Host {
         tokio::task::spawn_blocking(move || encode(handler(&host, params)?))
             .await
             .map_err(|error| RpcError::internal(error.to_string()))?
+    }
+
+    /// Ends every child process this host owns: each agent, task, validation and language
+    /// server tree (its whole process group on Unix) and every terminal. Called once when the
+    /// daemon or the desktop app shuts down. Returns how many process trees were ended.
+    pub fn shutdown(&self) -> usize {
+        for terminal in self.pty.list() {
+            if !terminal.exited
+                && let Err(error) = self.pty.kill(&terminal.pty_id)
+            {
+                tracing::warn!(%error, "Could not end a terminal at shutdown");
+            }
+        }
+        vc_platform::terminate_owned()
     }
 
     /// Identifies this start of the host; `host.hello` reports the same value.
@@ -885,6 +904,15 @@ impl Host {
         }
         if params.key == "environments.profiles" {
             tasks::profiles(params.value.clone())?;
+        }
+        audit::validate_setting(&params.scope, &params.key, &params.value)?;
+        if params.key == vc_agents::sessions::MEMORY_LIMIT_SETTING
+            && (params.scope != "user"
+                || !params.value.as_u64().is_some_and(|mib| mib <= 1024 * 1024))
+        {
+            return Err(RpcError::invalid_params(
+                "The agent memory ceiling is a user setting from 0 to 1048576 MiB",
+            ));
         }
         if params.key == "health.runAfterAgentTurn" && !params.value.is_boolean() {
             return Err(RpcError::invalid_params(
@@ -1269,6 +1297,8 @@ fn emit(events: &broadcast::Sender<EventEnvelope>, event: &str, payload: impl Se
     }
 }
 
+#[cfg(all(test, unix))]
+mod audit_tests;
 #[cfg(test)]
 mod tests;
 

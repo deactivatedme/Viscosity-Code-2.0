@@ -155,6 +155,14 @@ impl Host {
 
     pub(super) fn host_process_stop(&self, request: ProcessId) -> Result<Empty> {
         let process = self.owned_process(request.pid)?;
+        let detail =
+            serde_json::json!({"pid": process.pid, "kind": process.kind, "label": process.label});
+        self.audited("process.stop", &process.owner, detail, || {
+            self.stop_owned(&process)
+        })
+    }
+
+    fn stop_owned(&self, process: &OwnedProcess) -> Result<Empty> {
         match process.kind {
             ProcessKind::Agent => self.agents.cancel(&process.owner)?,
             ProcessKind::Terminal => self.pty.kill(&process.owner)?,
@@ -167,9 +175,18 @@ impl Host {
     }
 
     /// Cancels a running agent turn and sends its prompt again in the same session. Whatever
-    /// can refuse the prompt is checked first, so a refused restart leaves the turn running.
+    /// can refuse the prompt is checked first, so a refused restart leaves the turn running;
+    /// the new turn takes over the old turn's process slot.
     pub(super) fn host_process_restart(&self, request: ProcessId) -> Result<Empty> {
         let process = self.owned_process(request.pid)?;
+        let detail =
+            serde_json::json!({"pid": process.pid, "kind": process.kind, "label": process.label});
+        self.audited("process.restart", &process.owner, detail, || {
+            self.restart_owned(&process)
+        })
+    }
+
+    fn restart_owned(&self, process: &OwnedProcess) -> Result<Empty> {
         if process.kind != ProcessKind::Agent {
             return Err(RpcError::unsupported(
                 "Only an agent turn can be restarted; stop this process instead",
@@ -196,18 +213,35 @@ impl Host {
             proposed_by,
         };
         let files = self.agents_context(&mut again)?;
-        self.agents.cancel(&session.id)?;
+        // The new turn inherits the old one's slot of the host-wide ceiling, so a mission
+        // waiting for a slot cannot take it between the stop and the send. It is taken before
+        // the cancel: once the stopped turn is cleaned up, there is no slot left to take.
+        let held = self.agents.take_hold(&session.id)?;
+        if let Err(error) = self.agents.cancel(&session.id) {
+            if let Some(held) = held {
+                self.agents.return_hold(&session.id, held)?;
+            }
+            return Err(error);
+        }
         let deadline = std::time::Instant::now() + Duration::from_secs(15);
         while self.agents.running(&session.id)? {
             if std::time::Instant::now() >= deadline {
+                // The turn still runs, so it keeps its slot until it really ends.
+                if let Some(held) = held {
+                    self.agents.return_hold(&session.id, held)?;
+                }
                 return Err(RpcError::timeout(
                     "The agent turn did not stop; its prompt was not sent again",
                 ));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        self.agents
-            .send_with_files(again, files)
+        let slot = match held {
+            Some(held) => Ok(Some(held)),
+            // The turn ended on its own before its slot could be taken over.
+            None => self.process_slot(&session.id),
+        };
+        slot.and_then(|slot| self.agents.send_with_files(again, files, slot))
             .map_err(|mut error| {
                 error.message = format!(
                     "The turn was stopped, but its prompt could not be sent again: {}",

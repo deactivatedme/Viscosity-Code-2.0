@@ -302,7 +302,14 @@ export class GitSession {
       ),
     );
     await this.mutate(() =>
-      this.host.call(`git.${action}`, { root: this.root, paths }),
+      action === "discard"
+        ? // The user confirmed above; the host refuses a discard without it.
+          this.host.call("git.discard", {
+            root: this.root,
+            paths,
+            confirm: true,
+          })
+        : this.host.call(`git.${action}`, { root: this.root, paths }),
     );
   }
 

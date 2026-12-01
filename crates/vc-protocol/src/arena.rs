@@ -15,7 +15,9 @@ dto!(ArenaId { arena_id: String });
 dto!(ArenaPick { arena_id:String,contestant:u32,#[ts(optional)] note:Option<String> });
 dto!(ArenaMerge {
     arena_id: String,
-    contestant: u32
+    contestant: u32,
+    /// The merge changes the current branch of the workspace: refused unless `true`.
+    #[ts(optional)] confirm: Option<bool>
 });
 dto!(ArenaCleanup { arena_id:String,#[ts(optional)] confirm:Option<bool> });
 dto!(ArenaScoreQuery { #[ts(optional)] workspace_id:Option<String> });

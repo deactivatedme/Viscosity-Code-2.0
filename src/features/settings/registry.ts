@@ -44,6 +44,7 @@ function setting<K extends string, E extends Entry>(
       checkpoints: "Checkpoints",
       share: "Codeshare",
       orchestrator: "Agents",
+      audit: "Privacy",
     }[key.split(".")[0]] ?? "General";
   return { key, title, description, category, ...entry };
 }
@@ -288,6 +289,18 @@ export const registry = {
     { type: "json-array", default: [] as JsonValue[] },
   ),
 
+  "audit.retentionDays": setting(
+    "audit.retentionDays",
+    "Audit log retention days",
+    "Older audit entries are removed in the background. Never less than 30 days.",
+    { type: "number", default: 365, min: 30, max: 3650 },
+  ),
+  "audit.maxRows": setting(
+    "audit.maxRows",
+    "Audit log entries kept",
+    "Only the newest entries are kept. Never fewer than 10,000.",
+    { type: "number", default: 100000, min: 10000, max: 1000000 },
+  ),
   "privacy.usageRetentionDays": setting(
     "privacy.usageRetentionDays",
     "Usage retention days",
@@ -458,8 +471,14 @@ export const registry = {
   "orchestrator.maxConcurrentProcesses": setting(
     "orchestrator.maxConcurrentProcesses",
     "Concurrent Agent Processes",
-    "Agent turns and validation commands that missions and arenas run at once on this host, across all of them",
+    "Agent processes this host runs at once: turns you start, and the agent turns and validation commands of missions and arenas. A turn you start beyond it is refused.",
     { type: "number", default: 4, min: 1, max: 64 },
+  ),
+  "agents.memoryLimitMiB": setting(
+    "agents.memoryLimitMiB",
+    "Agent Memory Ceiling (MiB)",
+    "Linux only: each agent process may reserve at most this much address space (setrlimit RLIMIT_AS before it starts; inherited by its children, each counted on its own). 0 sets no ceiling. Not enforced on macOS or Windows. Node-based agent CLIs need several GiB of address space to start.",
+    { type: "number", default: 0, min: 0, max: 1048576 },
   ),
   "agents.defaultPersona": setting(
     "agents.defaultPersona",

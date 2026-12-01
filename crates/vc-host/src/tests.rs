@@ -657,10 +657,18 @@ async fn managed_git_worktree_is_registered_revoked_and_restored_only_for_owner(
             .await
             .is_ok()
     );
-    second
+    let refused = second
         .dispatch(
             "git.worktreeRemove",
             json!({"root":root.path(),"path":path,"deleteBranch":true}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.details.unwrap()["kind"], "confirm_required");
+    second
+        .dispatch(
+            "git.worktreeRemove",
+            json!({"root":root.path(),"path":path,"deleteBranch":true,"confirm":true}),
         )
         .await
         .unwrap();

@@ -41,6 +41,7 @@ import { missionStore } from "../missions/MissionUI";
 import type { MissionUI } from "../missions/MissionUI";
 import { describeTab, editableTab, readRefDiff, workspaceFile } from "./tabs";
 import { Dashboard } from "../dashboard/Dashboard";
+import { AuditLog } from "../audit/AuditLog";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { ImagePreview } from "./ImagePreview";
@@ -81,6 +82,7 @@ function Tab({
     "arena-scoreboard": "Arena Scoreboard",
     timeline: "Agent Timeline",
     dashboard: "Agents Dashboard",
+    audit: "Audit Log",
     "checkpoint-diff": "Checkpoint Diff",
   };
   const doc = editorStore((state) => state.documents.get(tabInfo.path));
@@ -491,6 +493,8 @@ function EditorGroup({
           <Timeline editor={session} agents={agents} missions={missions} />
         ) : tab?.kind === "dashboard" ? (
           <Dashboard editor={session} agents={agents} missions={missions} />
+        ) : tab?.kind === "audit" ? (
+          <AuditLog editor={session} />
         ) : tab?.kind === "checkpoint-diff" && path ? (
           <CheckpointDiffPane
             key={path}

@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 vc-platform.workspace = true
 vc-protocol.workspace = true
+vc-secrets.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 chrono.workspace = true

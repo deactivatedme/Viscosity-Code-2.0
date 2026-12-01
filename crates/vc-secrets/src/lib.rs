@@ -2,6 +2,9 @@
 use std::{collections::HashMap, sync::Mutex};
 use vc_protocol::RpcError;
 pub use vc_protocol::Secret;
+pub mod environment;
+mod redaction;
+pub use redaction::{Redacting, holds_known, remember, scrub, scrub_value, secret_name};
 type Result<T> = std::result::Result<T, RpcError>;
 
 pub fn redact(text: &str, secrets: &[&str]) -> String {
@@ -44,6 +47,7 @@ impl SecretStore for MemoryStore {
             .lock()
             .map_err(|_| RpcError::unavailable("Memory secret store is unavailable"))?
             .insert(key.into(), Secret::new(secret.into()));
+        remember(secret);
         Ok(())
     }
     fn get(&self, key: &str) -> Result<Option<String>> {
@@ -52,7 +56,8 @@ impl SecretStore for MemoryStore {
             .lock()
             .map_err(|_| RpcError::unavailable("Memory secret store is unavailable"))?
             .get(key)
-            .map(|s| s.expose().to_owned()))
+            .map(|s| s.expose().to_owned())
+            .inspect(|value| remember(value)))
     }
     fn delete(&self, key: &str) -> Result<()> {
         self.0
@@ -106,6 +111,7 @@ impl SecretStore for KeyringStore {
     fn set(&self, key: &str, secret: &str) -> Result<()> {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
+            remember(secret);
             Self::entry(key)?
                 .set_password(secret)
                 .map_err(|_| unavailable())
@@ -120,7 +126,10 @@ impl SecretStore for KeyringStore {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             match Self::entry(key)?.get_password() {
-                Ok(s) => Ok(Some(s)),
+                Ok(s) => {
+                    remember(&s);
+                    Ok(Some(s))
+                }
                 Err(keyring::Error::NoEntry) => Ok(None),
                 Err(_) => Err(unavailable()),
             }

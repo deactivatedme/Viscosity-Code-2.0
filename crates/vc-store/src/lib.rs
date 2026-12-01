@@ -2,6 +2,8 @@
 mod accounts;
 mod agents;
 mod arena;
+mod audit;
+pub use audit::AuditRecord;
 mod backgrounds;
 mod checkpoints;
 mod devin;
@@ -125,6 +127,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "0020_agent_overview.sql",
         include_str!("../migrations/0020_agent_overview.sql"),
     ),
+    (
+        21,
+        "0021_audit_log.sql",
+        include_str!("../migrations/0021_audit_log.sql"),
+    ),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -135,6 +142,9 @@ pub enum StoreError {
     Sql(#[from] rusqlite::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    /// A query parameter the store cannot use, e.g. a time bound that is not RFC 3339.
+    #[error("{0}")]
+    InvalidQuery(String),
 }
 type Result<T> = std::result::Result<T, StoreError>;
 
@@ -345,6 +355,35 @@ fn check_version(connection: &Connection) -> Result<i64> {
         });
     }
     Ok(current)
+}
+
+/// A bounded summary of an agent's tool request for the audit record: strings are cut at 2 KiB
+/// and at most 32 fields or items per level are kept (redaction happens on append).
+fn request_summary(value: &Value) -> Value {
+    fn cut(value: &Value, depth: usize) -> Value {
+        match value {
+            Value::String(text) if text.len() > 2048 => {
+                Value::String(format!("{}…", &text[..text.floor_char_boundary(2048)]))
+            }
+            Value::Array(items) if depth < 4 => Value::Array(
+                items
+                    .iter()
+                    .take(32)
+                    .map(|item| cut(item, depth + 1))
+                    .collect(),
+            ),
+            Value::Object(entries) if depth < 4 => Value::Object(
+                entries
+                    .iter()
+                    .take(32)
+                    .map(|(key, item)| (key.clone(), cut(item, depth + 1)))
+                    .collect(),
+            ),
+            Value::Array(_) | Value::Object(_) => Value::String("…".into()),
+            other => other.clone(),
+        }
+    }
+    cut(value, 0)
 }
 
 fn timestamp() -> String {

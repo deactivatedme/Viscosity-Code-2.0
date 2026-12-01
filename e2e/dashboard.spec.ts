@@ -124,6 +124,12 @@ const withPermissions = workspaceTest(populate, async (connection) => {
   await createMission(connection);
   const host = wsConnection(connection.endpoint, connection.token);
   try {
+    // Three mission tasks hold slots; the host-wide ceiling also counts these two turns.
+    await host.call("settings.set", {
+      scope: "user",
+      key: "orchestrator.maxConcurrentProcesses",
+      value: 8,
+    });
     await host.call("settings.set", {
       scope: "user",
       key: "agents.acp.custom",

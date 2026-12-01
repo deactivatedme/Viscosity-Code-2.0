@@ -47,6 +47,7 @@ import {
 } from "../codeshare/SharedSessions";
 import styles from "./agents.module.css";
 import { SessionFacts } from "./SessionDetails";
+import { SessionDecisions } from "../audit/AuditLog";
 import { lifecycleText, usageNote } from "./sessionFacts";
 import { limitKey, limitText } from "../stack/usageModel";
 
@@ -792,6 +793,9 @@ export function AgentPanel({
             target={adapter?.name ?? selected.adapterId}
           />
           {!guest && <HandoffHistory ui={ui} session={selected} />}
+          {!guest && (
+            <SessionDecisions host={ui.host} sessionId={selected.id} />
+          )}
           {offer?.sourceId === selected.id && (
             <SwitchAgent
               ui={ui}

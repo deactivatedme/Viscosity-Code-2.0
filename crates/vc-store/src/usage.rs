@@ -488,11 +488,24 @@ impl Store {
         limit_usd: f64,
         spent_usd: f64,
     ) -> Result<()> {
-        self.connection.execute(
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO spending_overrides(ts,session_id,workspace_id,adapter_id,limit_kind,limit_usd,spent_usd)
             VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![Utc::now().to_rfc3339(), session.id, session.workspace_id, session.adapter_id, kind, limit_usd, spent_usd],
         )?;
+        crate::audit::append(
+            &tx,
+            &crate::AuditRecord::new(
+                "user",
+                "metered.limitOverride",
+                &session.adapter_id,
+                "approved",
+                serde_json::json!({"limit": kind, "limitUsd": limit_usd, "spentUsd": spent_usd}),
+            )
+            .session(&session.id, &session.workspace_id),
+        )?;
+        tx.commit()?;
         Ok(())
     }
 

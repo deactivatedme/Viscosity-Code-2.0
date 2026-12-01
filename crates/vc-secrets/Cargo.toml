@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 vc-protocol.workspace = true
+regex = "1.13.2"
+serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust", "vendored"] }

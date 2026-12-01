@@ -33,6 +33,8 @@ pub enum Event {
 }
 
 type BeforeTurn = dyn Fn(&AgentSession) -> Result<()> + Send + Sync;
+/// What a turn holds while it runs: a slot of the host's process ceiling.
+pub type Hold = Box<dyn std::any::Any + Send + Sync>;
 
 pub struct SessionManager {
     store: SharedStore,
@@ -40,11 +42,16 @@ pub struct SessionManager {
     emit: Arc<dyn Fn(Event) + Send + Sync>,
     jobs: Mutex<HashMap<String, Arc<Job>>>,
     before_turn: std::sync::OnceLock<Box<BeforeTurn>>,
+    /// The environment decision last recorded in the audit log: withheld and profile names.
+    exposure: Mutex<Option<serde_json::Value>>,
 }
 
 #[derive(Default)]
 struct Job {
     started_at: String,
+    /// What the turn holds while it runs (the host's process slot); released with the job
+    /// unless a restart takes it over first.
+    hold: Mutex<Option<Hold>>,
     cancelled: AtomicBool,
     process: Mutex<Option<Box<dyn TurnHandle>>>,
     bridge: Mutex<Option<Arc<Bridge>>>,
@@ -158,6 +165,34 @@ fn require_mode(adapter: &AdapterDescriptor, mode: &str) -> Result<()> {
         ))
     }
 }
+/// User setting: the address-space ceiling in MiB for each agent process (Linux only, via
+/// `setrlimit(RLIMIT_AS)` before exec). Absent or 0: no ceiling.
+pub const MEMORY_LIMIT_SETTING: &str = "agents.memoryLimitMiB";
+
+/// The variables of the workspace's active environment profile (a workspace setting overrides
+/// the user's, as in the UI). Empty when none is active or the settings cannot be read.
+fn profile_env(store: &Store, workspace: &str) -> std::collections::BTreeMap<String, String> {
+    let scoped = store
+        .get_all(&format!("workspace:{workspace}"))
+        .unwrap_or_default();
+    let user = store.get_all("user").unwrap_or_default();
+    let setting = |key: &str| scoped.get(key).or_else(|| user.get(key)).cloned();
+    let Some(active) = setting("environments.active") else {
+        return Default::default();
+    };
+    setting("environments.profiles")
+        .and_then(|profiles| {
+            serde_json::from_value::<Vec<vc_protocol::EnvironmentProfile>>(profiles).ok()
+        })
+        .and_then(|profiles| {
+            profiles
+                .into_iter()
+                .find(|profile| active.as_str() == Some(&profile.id))
+        })
+        .and_then(|profile| profile.env)
+        .unwrap_or_default()
+}
+
 fn clean(value: Option<String>) -> Option<String> {
     value
         .filter(|v| !v.trim().is_empty())
@@ -219,8 +254,45 @@ impl SessionManager {
             emit: Arc::new(emit),
             jobs: Mutex::new(HashMap::new()),
             before_turn: std::sync::OnceLock::new(),
+            exposure: Mutex::new(None),
         }))
     }
+    /// Records which variables agent processes do not get (names and reasons, never values)
+    /// and which the active environment profile adds, whenever that differs from the last
+    /// record. Actor `host`: the policy decided it, not the user.
+    fn record_exposure(
+        &self,
+        store: &Store,
+        session: &AgentSession,
+        profile: &std::collections::BTreeMap<String, String>,
+        documented: &[&str],
+    ) -> Result<()> {
+        let (_, withheld) = vc_secrets::environment::filter(std::env::vars_os(), documented);
+        let detail = serde_json::json!({
+            "adapter": session.adapter_id,
+            "withheld": withheld.iter().map(|(name, reason)| serde_json::json!({"name": name, "reason": format!("{reason:?}")})).collect::<Vec<_>>(),
+            "profile": profile.keys().collect::<Vec<_>>(),
+        });
+        let mut last = mutex(&self.exposure)?;
+        if last.as_ref() == Some(&detail) {
+            return Ok(());
+        }
+        store
+            .audit(
+                &vc_store::AuditRecord::new(
+                    "host",
+                    "agent.environment",
+                    &session.id,
+                    "withheld",
+                    detail.clone(),
+                )
+                .session(&session.id, &session.workspace_id),
+            )
+            .map_err(db)?;
+        *last = Some(detail);
+        Ok(())
+    }
+
     pub fn set_before_turn(
         &self,
         hook: impl Fn(&AgentSession) -> Result<()> + Send + Sync + 'static,
@@ -841,13 +913,15 @@ impl SessionManager {
     }
 
     pub fn send(self: &Arc<Self>, req: AgentSendParams) -> Result<()> {
-        self.send_with_files(req, HashMap::new())
+        self.send_with_files(req, HashMap::new(), None)
     }
 
+    /// Starts a turn. `hold` is kept until the turn ends (a slot of the host's ceiling).
     pub fn send_with_files(
         self: &Arc<Self>,
         req: AgentSendParams,
         files: HashMap<String, String>,
+        hold: Option<Hold>,
     ) -> Result<()> {
         if req.text.trim().is_empty() {
             return Err(RpcError::invalid_params("Enter a message"));
@@ -862,7 +936,7 @@ impl SessionManager {
         {
             return Err(RpcError::cancelled("Arena is no longer running"));
         }
-        let (selected, session_options) = {
+        let (selected, session_options, env, memory_limit) = {
             let store = mutex(&self.store)?;
             let selected: Box<dyn AgentAdapter> = if let Some(id) =
                 session.adapter_id.strip_prefix("api:")
@@ -922,7 +996,20 @@ impl SessionManager {
                 self.resolve_adapter(&store, &session.adapter_id)?
             };
             let options = store.agent_session_options(&session.id).map_err(db)?;
-            (selected, options)
+            let env = profile_env(&store, &session.workspace_id);
+            let memory_limit = store
+                .get_all("user")
+                .ok()
+                .and_then(|user| {
+                    user.get(MEMORY_LIMIT_SETTING)
+                        .and_then(serde_json::Value::as_u64)
+                })
+                .filter(|mib| *mib > 0)
+                .map(|mib| mib.saturating_mul(1024 * 1024));
+            if selected.descriptor().kind != "http-api" {
+                self.record_exposure(&store, &session, &env, selected.environment())?;
+            }
+            (selected, options, env, memory_limit)
         };
         let selected_acp = selected.descriptor().kind == "acp";
         let context = req.context.unwrap_or_default();
@@ -948,6 +1035,8 @@ impl SessionManager {
             executable_override: None,
             permission_endpoint: None,
             session_options,
+            env,
+            memory_limit,
         };
         if session.last_seq == 0 && session.title == "New Chat" {
             session.title = label(&text);
@@ -985,6 +1074,7 @@ impl SessionManager {
         }
         let job = Arc::new(Job {
             started_at: chrono::Utc::now().to_rfc3339(),
+            hold: Mutex::new(hold),
             ..Job::default()
         });
         jobs.insert(session.id.clone(), job.clone());
@@ -1177,6 +1267,21 @@ impl SessionManager {
                 Some((id.clone(), pid, job.started_at.clone()))
             })
             .collect())
+    }
+    /// Takes what the running turn holds, so a restart carries the turn's slot into the
+    /// next turn instead of competing for a new one. `None` when no turn runs.
+    pub fn take_hold(&self, id: &str) -> Result<Option<Hold>> {
+        let Some(job) = mutex(&self.jobs)?.get(id).cloned() else {
+            return Ok(None);
+        };
+        Ok(mutex(&job.hold)?.take())
+    }
+    /// Gives a hold back to the turn still running in the session; with no turn, it is released.
+    pub fn return_hold(&self, id: &str, hold: Hold) -> Result<()> {
+        if let Some(job) = mutex(&self.jobs)?.get(id).cloned() {
+            *mutex(&job.hold)? = Some(hold);
+        }
+        Ok(())
     }
     pub fn cancel(&self, id: &str) -> Result<()> {
         let jobs = mutex(&self.jobs)?;

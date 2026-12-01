@@ -1,4 +1,5 @@
 use super::{Host, Result, lock, store_error};
+use serde_json::json;
 use std::{
     fs,
     io::ErrorKind,
@@ -61,13 +62,23 @@ impl Host {
         self.git_repo(&p.root, |repo, policy| repo.unstage(&p.paths, policy))?;
         Ok(Empty {})
     }
-    pub(super) fn git_discard(&self, p: GitPaths) -> Result<Empty> {
-        self.git_repo(&p.root, |repo, policy| repo.discard(&p.paths, policy))?;
+    pub(super) fn git_discard(&self, p: GitDiscardParams) -> Result<Empty> {
+        confirmed(p.confirm, "Discarding changes deletes uncommitted work")?;
+        let detail = json!({"paths": p.paths});
+        self.audited("git.discard", &p.root, detail, || {
+            self.git_repo(&p.root, |repo, policy| repo.discard(&p.paths, policy))
+        })?;
         Ok(Empty {})
     }
     pub(super) fn git_commit(&self, p: GitCommitParams) -> Result<GitSha> {
-        self.git_repo(&p.root, |repo, _| {
-            repo.commit(&p.message, p.amend.unwrap_or(false))
+        let amend = p.amend.unwrap_or(false);
+        if !amend {
+            return self.git_repo(&p.root, |repo, _| repo.commit(&p.message, false));
+        }
+        confirmed(p.confirm, "Amending rewrites the last commit")?;
+        let detail = json!({"message": p.message});
+        self.audited("git.commitAmend", &p.root, detail, || {
+            self.git_repo(&p.root, |repo, _| repo.commit(&p.message, true))
         })
     }
     pub(super) fn git_branches(&self, p: GitRoot) -> Result<GitBranches> {
@@ -166,6 +177,16 @@ impl Host {
     }
 
     pub(super) fn git_worktree_remove(&self, p: GitWorktreeRemoveParams) -> Result<Empty> {
+        confirmed(
+            p.confirm,
+            "Removing a worktree deletes its directory and, if asked, its branch",
+        )?;
+        let detail = json!({"path": p.path, "deleteBranch": p.delete_branch, "force": p.force});
+        self.audited("git.worktreeRemove", &p.root, detail, || {
+            self.worktree_remove(&p)
+        })
+    }
+    pub(super) fn worktree_remove(&self, p: &GitWorktreeRemoveParams) -> Result<Empty> {
         self.git_repo(&p.root, |repo, policy| {
             let path = Path::new(&p.path);
             let id = self.git_workspace_id(repo.root())?;
@@ -210,8 +231,12 @@ impl Host {
         self.git_repo(&p.root, |repo, _| repo.merge_check(&p.ours, &p.theirs))
     }
     pub(super) fn git_merge(&self, p: GitMergeParams) -> Result<GitSha> {
-        self.git_repo(&p.root, |repo, _| {
-            repo.merge(&p.branch, p.no_ff.unwrap_or(true), p.message.as_deref())
+        confirmed(p.confirm, "Merging changes the current branch")?;
+        let detail = json!({"branch": p.branch, "noFf": p.no_ff.unwrap_or(true)});
+        self.audited("git.merge", &p.root, detail, || {
+            self.git_repo(&p.root, |repo, _| {
+                repo.merge(&p.branch, p.no_ff.unwrap_or(true), p.message.as_deref())
+            })
         })
     }
 
@@ -260,4 +285,16 @@ fn managed(parent: &Path, tree: &GitWorktree) -> bool {
 
 fn managed_only<T>(_: T) -> RpcError {
     RpcError::permission_denied("Only managed Git worktrees may be used for this operation")
+}
+
+/// Refuses a destructive operation the UI did not confirm.
+pub(super) fn confirmed(confirm: Option<bool>, what: &str) -> Result<()> {
+    if confirm == Some(true) {
+        Ok(())
+    } else {
+        Err(RpcError::invalid_params(format!(
+            "{what}. Show the user what will happen, then call again with confirm."
+        ))
+        .with_details(json!({"kind": "confirm_required"})))
+    }
 }

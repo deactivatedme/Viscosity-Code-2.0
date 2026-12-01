@@ -2,7 +2,6 @@ use crate::{EventSink, Outcome, TurnHandle, TurnRequest};
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
-    sync::OnceLock,
     time::Duration,
 };
 use tokio::{
@@ -27,12 +26,17 @@ pub fn cap(text: &str, size: usize) -> String {
 }
 
 pub fn scrub(text: &str) -> String {
-    static RE: OnceLock<Option<regex::Regex>> = OnceLock::new();
-    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)(?:\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b|\bsk-[A-Za-z0-9_-]{12,}|\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+)").ok());
-    re.as_ref().map_or_else(
-        || text.to_owned(),
-        |re| re.replace_all(text, "[redacted]").into_owned(),
-    )
+    vc_secrets::scrub(text)
+}
+
+/// Replaces a command's inherited environment with the agent environment policy
+/// (`vc_secrets::environment`). Every process started for an agent goes through this;
+/// `documented` is the started vendor CLI's own variables (empty for anything else, such as a
+/// validation command running agent-written code).
+pub fn protect_environment<'a>(command: &'a mut Command, documented: &[&str]) -> &'a mut Command {
+    command
+        .env_clear()
+        .envs(vc_secrets::environment::agent_environment(documented))
 }
 
 pub fn filtered(text: &str) -> String {
@@ -48,9 +52,9 @@ pub fn executable(name: &str, requested: Option<&Path>) -> Option<PathBuf> {
     vc_platform::find_program(Path::new(name), &cwd, search.as_deref())
 }
 
-pub(crate) fn command(executable: &Path) -> std::io::Result<Command> {
+pub(crate) fn command(executable: &Path, documented: &[&str]) -> std::io::Result<Command> {
     let mut command = Command::from(vc_platform::command(executable)?);
-    command.kill_on_drop(true);
+    protect_environment(&mut command, documented).kill_on_drop(true);
     Ok(command)
 }
 
@@ -67,6 +71,7 @@ pub async fn probe(
     vendor: &str,
     auth_args: &[&str],
     env: &[(&str, &str)],
+    documented: &[&str],
     map: impl Fn(&str, bool) -> AgentAuth,
 ) -> AdapterStatus {
     let mut status = AdapterStatus {
@@ -85,7 +90,7 @@ pub async fn probe(
     };
     status.installed = true;
     status.executable_path = Some(path.to_string_lossy().into_owned());
-    let mut version = match command(&path) {
+    let mut version = match command(&path, documented) {
         Ok(command) => command,
         Err(error) => {
             status.problems.push(scrub(&error.to_string()));
@@ -111,7 +116,7 @@ pub async fn probe(
     if auth_args.is_empty() {
         return status;
     }
-    let result = match command(&path) {
+    let result = match command(&path, documented) {
         Ok(mut command) => {
             command
                 .args(auth_args)
@@ -169,17 +174,20 @@ pub fn start(
     request: TurnRequest,
     path: PathBuf,
     args: Vec<String>,
+    documented: &[&str],
     sink: EventSink,
     mut parser: impl Parser,
 ) -> Result<Box<dyn TurnHandle>, RpcError> {
-    let mut cmd = command(&path)?;
+    let mut cmd = command(&path, documented)?;
     cmd.args(args)
+        .envs(&request.env)
         .current_dir(&request.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(unix)]
-    cmd.process_group(0);
+    if let Some(bytes) = request.memory_limit {
+        vc_platform::limit_memory(&mut cmd, bytes);
+    }
     let mut child = vc_platform::spawn_tree(&mut cmd).map_err(|error| {
         RpcError::io(scrub(&format!(
             "Could not start {}: {error}",

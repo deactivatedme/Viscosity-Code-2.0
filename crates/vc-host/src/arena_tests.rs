@@ -252,10 +252,21 @@ async fn arena_isolates_worktrees_and_records_outcomes_pick_merge_cleanup() {
             json!({"arenaId":id,"contestant":0,"note":"Selected for testing"}),
         )
         .await;
+    // The merge changes the user's branch: refused without confirm, before anything is checked.
+    let unconfirmed = fixture
+        .host
+        .dispatch("arena.merge", json!({"arenaId":id,"contestant":0}))
+        .await
+        .unwrap_err();
+    assert_eq!(unconfirmed.code, ErrorCode::InvalidParams);
+    assert_eq!(unconfirmed.details.unwrap()["kind"], "confirm_required");
     assert_eq!(
         fixture
             .host
-            .dispatch("arena.merge", json!({"arenaId":id,"contestant":0}))
+            .dispatch(
+                "arena.merge",
+                json!({"arenaId":id,"contestant":0,"confirm":true})
+            )
             .await
             .unwrap_err()
             .code,
@@ -263,9 +274,29 @@ async fn arena_isolates_worktrees_and_records_outcomes_pick_merge_cleanup() {
     );
     assert_eq!(fixture.snapshot(), before);
     fs::remove_file(fixture.root.join("uncommitted.txt")).unwrap();
-    fixture
-        .call("arena.merge", json!({"arenaId":id,"contestant":0}))
+    let merged = fixture
+        .call(
+            "arena.merge",
+            json!({"arenaId":id,"contestant":0,"confirm":true}),
+        )
         .await;
+    // Both attempts are recorded: the refused one (dirty tree) and the merge.
+    let audit = fixture
+        .call("audit.query", json!({"actions":["git.merge"]}))
+        .await;
+    let decisions = audit["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["decision"].as_str().unwrap(),
+                entry["detail"]["arena"] == id,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(decisions, [("executed", true), ("failed", true)], "{audit}");
+    assert!(merged["sha"].is_string());
     assert_eq!(
         fs::read_to_string(fixture.root.join("first.txt")).unwrap(),
         "first\n"

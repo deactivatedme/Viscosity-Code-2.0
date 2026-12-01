@@ -1,4 +1,5 @@
 import { wsConnection } from "../src/host/wsConnection";
+import { PROTOCOL_VERSION } from "../src/protocol/methods";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -89,7 +90,7 @@ export async function startDaemon(
     if (
       listening.type !== "listening" ||
       !Number.isInteger(listening.port) ||
-      listening.protocolVersion !== 1 ||
+      listening.protocolVersion !== PROTOCOL_VERSION ||
       listening.tokenFile !== null
     ) {
       throw new Error("Daemon returned an invalid listening announcement");

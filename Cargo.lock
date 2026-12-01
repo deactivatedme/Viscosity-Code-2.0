@@ -7275,7 +7275,6 @@ dependencies = [
  "futures-util",
  "hex",
  "rand 0.10.4",
- "regex",
  "rustix",
  "serde",
  "serde_json",
@@ -7288,6 +7287,7 @@ dependencies = [
  "vc-protocol",
  "vc-providers",
  "vc-routing",
+ "vc-secrets",
  "vc-store",
 ]
 
@@ -7448,6 +7448,7 @@ name = "vc-platform"
 version = "2.0.0-alpha.1"
 dependencies = [
  "dunce",
+ "rustix",
  "serde_json",
  "tempfile",
  "tokio",
@@ -7526,6 +7527,8 @@ name = "vc-secrets"
 version = "2.0.0-alpha.1"
 dependencies = [
  "keyring",
+ "regex",
+ "serde_json",
  "vc-protocol",
 ]
 
@@ -7589,6 +7592,7 @@ dependencies = [
  "uuid",
  "vc-platform",
  "vc-protocol",
+ "vc-secrets",
 ]
 
 [[package]]
@@ -7626,6 +7630,7 @@ dependencies = [
  "vc-host",
  "vc-platform",
  "vc-protocol",
+ "vc-secrets",
 ]
 
 [[package]]
@@ -7673,6 +7678,7 @@ dependencies = [
  "vc-host",
  "vc-platform",
  "vc-protocol",
+ "vc-secrets",
  "vc-ssh",
 ]
 

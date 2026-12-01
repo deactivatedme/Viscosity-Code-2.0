@@ -150,6 +150,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | Unordered (arena) | `arena.create`, `arena.list`, `arena.get`, `arena.scoreboard` |
 | Unordered (proposals) | `agents.resolveProposal`, `agents.listProposals` |
 | Unordered (devin) | `devin.info`, `devin.createSession`, `devin.listSessions`, `devin.getSession`, `devin.messages`, `devin.tracked` |
+| Unordered (audit) | `audit.query`, `audit.export`, `audit.retention` |
 | Unordered (share) | `share.start`, `share.stop`, `share.status`, `share.update`, `share.createInvite`, `share.revokeInvite`, `share.participants`, `share.acceptJoin`, `share.rejectJoin`, `share.setPermissions`, `share.kick`, `share.audit`, `share.markSessionShared`, `share.markTerminalShared`, `share.chatSend`, `share.openFile`, `share.join`, `share.leave`, `share.reconnect` |
 
 ### Method inventory
@@ -187,8 +188,10 @@ Implemented methods are listed in `crates/vc-protocol/methods.json`. Namespaces:
   for interpolation. Only the host spawns processes; the UI cannot.
 - **Secrets.** API keys live in the OS credential store (`keyring`: Windows Credential Manager,
   macOS Keychain, Secret Service). SQLite stores only an opaque reference. If no credential store is
-  available the feature reports `unavailable`; there is no plaintext fallback. Log output passes
-  through a redactor.
+  available the feature reports `unavailable`; there is no plaintext fallback. The daemon's and the
+  desktop app's tracing output, agent output and audit details pass through one redactor
+  (`vc_secrets::scrub`: secret values the process holds plus secret-shaped patterns); task and
+  health output and the SSH connection log do not (`docs/SECURITY.md`).
 - **Destructive operations.** Deletes go to the OS trash. Writes are atomic (temp file + fsync +
   rename) and refuse to overwrite a file that changed on disk since it was read (`conflict`) unless
   the caller explicitly forces it after showing the user the conflict.
@@ -708,7 +711,7 @@ commit the paths changed outside a declared scope are recorded (`outOfScope`) an
 merge waits until `missions.acceptScope`. Ready tasks start by priority, then plan order, under
 the mission's `maxParallel` and a host-wide ceiling on agent turns and validation commands of
 all missions and arenas (`orchestrator.maxConcurrentProcesses`, default 4, applied when the
-setting changes). Slots are served first come, first served: a job's slot passes only to the same
+setting changes; turns the user starts take a slot too and are refused when none is free). Slots are served first come, first served: a job's slot passes only to the same
 task's next step (validation, review), and otherwise to whoever waits longest, so one mission
 cannot keep the host's slots for its whole run. A task that cannot get a slot stays `ready` and
 the mission logs `host_limit`. Paths outside a scope are read from every side of the change
@@ -733,8 +736,8 @@ earlier session's events show (steps, commands, failures); if the user deleted t
 package says its history is unavailable. A mission stopped while planning is `needs_attention` and
 `missions.replan` plans again. `missions.queue` lists what waits on the user across missions
 (plan approvals, merge approvals, out-of-scope changes, permission requests); the decisions are
-mission log entries (`plan_approved`, `merge_approved`, `scope_accepted`) until the audit log
-exists (marked `audit-security:` at each call site).
+mission log entries (`plan_approved`, `merge_approved`, `scope_accepted`) and audit log rows
+(`mission.plan`, `mission.merge`, `mission.scope`, actor `user`).
 
 **Agents dashboard.** `agents.overview` returns one row per agent the host knows to be
 active or recently finished (running or waiting, in a mission that is not finished, in a
@@ -773,12 +776,26 @@ does not report stay offered ("sign-in state unknown"), after signed-in ones, an
 preselected. A metered account is never preselected, is
 hidden from the offer unless the fallback policy allows it, and needs metered consent at the host.
 
-**Audit record.** Append-only `audit_log` rows: time, actor (`user`, `host`, `guest:<id>`),
-action, subject, decision, detail (redacted JSON). Written by the host at the point of decision
-for permission answers, destructive Git operations, merges, server trust and connection,
-credential changes, metered-spend overrides, and daemon lifecycle. A decision the host made on
-its own (for example denying pending prompts when a turn is cancelled) is recorded with actor
-`host`.
+**Audit record.** Append-only `audit_log` rows (migration 0021; an `UPDATE` trigger aborts):
+time, actor (`user`, `host`, `guest:<id>`), action, subject, decision, detail (JSON, redacted by
+the store on append), and the session and workspace when there is one. Written by the host at the
+point of decision for permission answers (in the transaction that stores the answer, so every
+path that resolves a request is covered), mission plan, merge and scope decisions, destructive Git
+operations, server trust and connection, daemon lifecycle, credential changes, metered consent and
+spending-limit overrides, Devin session creation, handoffs, owned-process stop and restart, and
+the agent environment decision. A decision the host made on its own (denying pending prompts when
+a turn is cancelled or the host restarted, the environment filter, daemon start and stop) is
+recorded with actor `host`. `audit.query` (filters: actions, actor, time range, text, session;
+cursor `beforeId`; an unparsable time bound is `invalid_params`), `audit.export` (at most 50,000
+rows, `truncated` when more matched; the UI downloads it, never into a workspace) and
+`audit.retention`; retention by `audit.retentionDays` (≥ 30)
+and `audit.maxRows` (≥ 10,000), pruned at start and hourly. Destructive Git methods and the merge
+into a mission's base take `confirm`; without it they fail with `invalid_params` and
+`details.kind = "confirm_required"` (protocol version 2). Agent processes get the environment of
+`vc_secrets::environment` with their own vendor CLI's documented variables (each adapter's
+`AgentAdapter::environment`), validation commands with none, plus the active environment profile; children are process-group
+leaders killed with their group on exit, cancel and host shutdown. `docs/SECURITY.md` lists what is
+and is not covered.
 
 ### 12.3 Order of work
 

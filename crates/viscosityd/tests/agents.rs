@@ -19,6 +19,9 @@ const BINARY: &str = env!("CARGO_BIN_EXE_viscosityd");
 const TOKEN: &str = "p2a-tests-local-only-token-0000000";
 /// Not a key: a marker the agent stand-ins inherit and the client must never send anywhere.
 const STAND_IN_KEY: &str = "stand-in-xai-key-never-sent";
+const CLAUDE_STAND_IN_KEY: &str = "stand-in-anthropic-key";
+/// A secret-named variable of the daemon's environment that no agent may see.
+const GITHUB_FIXTURE: &str = "github-fixture-value-not-for-agents";
 
 struct Wire {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
@@ -79,6 +82,8 @@ impl Fixture {
             .env("VISCOSITYD_TOKEN", TOKEN)
             .env("VC_ENV_PASSTHROUGH_TEST", "1")
             .env("XAI_API_KEY", STAND_IN_KEY)
+            .env("ANTHROPIC_API_KEY", CLAUDE_STAND_IN_KEY)
+            .env("GITHUB_TOKEN", GITHUB_FIXTURE)
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .kill_on_drop(true)
@@ -356,6 +361,8 @@ async fn scripted_agent_persists_sessions_but_not_deltas() -> Result<()> {
         r#"#!/bin/sh
 printf '%s\n' "$@" > argv
 printf "%s" "$VC_ENV_PASSTHROUGH_TEST" > inherited-env
+env > agent-env
+ulimit -v > agent-ulimit
 input=$(cat)
 if [ "$input" = "crash" ]; then printf 'fixture stderr' >&2; exit 2; fi
 if [ "$input" = "hang" ]; then exec sleep 60; fi
@@ -380,8 +387,49 @@ fi
             json!({"scope":"user","key":"agents.claude.executable","value":executable}),
         )
         .await?;
+    fixture
+        .wire
+        .call(
+            "settings.set",
+            json!({"scope":"user","key":"agents.memoryLimitMiB","value":4096}),
+        )
+        .await?;
     let id = fixture.session("claude-code", "plan", None).await?;
     let first = fixture.turn(&id, "first", None).await?;
+    // agents.memoryLimitMiB reaches the agent as its address-space ceiling (KiB here).
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.path().join("agent-ulimit"))?.trim(),
+            "4194304"
+        );
+    }
+    // The agent environment policy: what tools need and the vendor's own variables pass;
+    // the daemon token, another vendor's key, secret-named and unlisted variables do not.
+    let env = std::fs::read_to_string(fixture.root.path().join("agent-env"))?;
+    let names = env
+        .lines()
+        .filter_map(|line| line.split_once('=').map(|(name, _)| name))
+        .collect::<Vec<_>>();
+    assert!(names.contains(&"PATH"), "{names:?}");
+    assert!(env.contains(&format!("ANTHROPIC_API_KEY={CLAUDE_STAND_IN_KEY}")));
+    for withheld in [
+        "XAI_API_KEY",
+        "VISCOSITYD_TOKEN",
+        "GITHUB_TOKEN",
+        "VC_ENV_PASSTHROUGH_TEST",
+    ] {
+        assert!(!names.contains(&withheld), "{withheld} reached the agent");
+    }
+    assert!(!env.contains(TOKEN) && !env.contains(GITHUB_FIXTURE));
+    let audit = fixture
+        .wire
+        .call("audit.query", json!({"actions":["agent.environment"]}))
+        .await?;
+    let decision = &audit["entries"][0];
+    assert_eq!(decision["actor"], "host");
+    let withheld = decision["detail"]["withheld"].to_string();
+    assert!(withheld.contains("\"GITHUB_TOKEN\"") && withheld.contains("\"VISCOSITYD_TOKEN\""));
+    assert!(!audit.to_string().contains(GITHUB_FIXTURE) && !audit.to_string().contains(TOKEN));
     assert_eq!(
         first
             .iter()
@@ -428,10 +476,27 @@ fi
         "error"
     );
 
+    // The workspace's active environment profile is applied on top of the policy.
+    let scope = format!("workspace:{}", fixture.workspace);
+    for (key, value) in [
+        (
+            "environments.profiles",
+            json!([{"id":"p","name":"Profile","env":{"VC_ENV_PASSTHROUGH_TEST":"from-profile"}}]),
+        ),
+        ("environments.active", json!("p")),
+    ] {
+        fixture
+            .wire
+            .call(
+                "settings.set",
+                json!({"scope":scope,"key":key,"value":value}),
+            )
+            .await?;
+    }
     fixture.turn(&id, "settle", None).await?;
     assert_eq!(
         std::fs::read_to_string(fixture.root.path().join("inherited-env"))?,
-        "1"
+        "from-profile"
     );
     assert!(!fixture.root.path().join("process-exited").exists());
     assert_eq!(
@@ -1784,5 +1849,72 @@ exec sleep 60
         .wire
         .call("host.processStop", json!({ "pid": third["pid"] }))
         .await?;
+    Ok(())
+}
+
+/// Host shutdown ends every process tree the daemon owns: a stand-in agent and a grandchild
+/// that ignores SIGINT and SIGTERM are both gone once the daemon has stopped on SIGTERM.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn daemon_shutdown_ends_agent_trees() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut fixture = Fixture::start().await?;
+    let executable = fixture.root.path().join("agent-fixture");
+    std::fs::write(
+        &executable,
+        "#!/bin/sh\ncat > /dev/null\n(trap '' INT TERM; exec sleep 300) &\necho $! > grandchild\nexec sleep 300\n",
+    )?;
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755))?;
+    fixture
+        .wire
+        .call(
+            "settings.set",
+            json!({"scope":"user","key":"agents.claude.executable","value":executable}),
+        )
+        .await?;
+    let id = fixture.session("claude-code", "plan", None).await?;
+    fixture
+        .wire
+        .call("agents.send", json!({"sessionId":id,"text":"wait"}))
+        .await?;
+    let file = fixture.root.path().join("grandchild");
+    let pid = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(pid) = std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|text| text.trim().parse::<u32>().ok())
+            {
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+    let running = |pid: u32| {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                stat.rsplit_once(')')
+                    .map(|(_, rest)| rest.trim_start().starts_with('Z'))
+            })
+            == Some(false)
+    };
+    ensure!(running(pid), "grandchild did not start");
+    let daemon = fixture.daemon.id().context("daemon pid")?;
+    ensure!(
+        std::process::Command::new("kill")
+            .args(["-TERM", &daemon.to_string()])
+            .status()?
+            .success()
+    );
+    tokio::time::timeout(Duration::from_secs(20), fixture.daemon.wait()).await??;
+    for _ in 0..100 {
+        if !running(pid) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    ensure!(!running(pid), "grandchild {pid} outlived the daemon");
     Ok(())
 }

@@ -114,10 +114,13 @@ impl Tasks {
         }
     }
 
+    /// `protected` runs the command with the agent environment: it runs code an agent wrote
+    /// without the user starting it, so no credential of this process reaches it.
     pub fn start(
         &self,
         request: TaskRun,
         cwd: PathBuf,
+        protected: bool,
     ) -> Result<(TaskRunId, oneshot::Receiver<Completion>)> {
         if !valid_argv(&request.argv) || request.env.as_ref().is_some_and(|env| !valid_env(env)) {
             return Err(RpcError::invalid_params(
@@ -136,6 +139,11 @@ impl Tasks {
             &cwd,
             search.as_deref(),
         )?);
+        if protected {
+            command
+                .env_clear()
+                .envs(vc_secrets::environment::agent_environment(&[]));
+        }
         command
             .args(&request.argv[1..])
             .envs(request.env.unwrap_or_default())
@@ -294,6 +302,7 @@ impl Host {
     pub(super) fn start_task(
         &self,
         request: TaskRun,
+        protected: bool,
     ) -> Result<(TaskRunId, oneshot::Receiver<Completion>)> {
         let root = self.workspace_root(&request.workspace_id)?;
         let cwd = match &request.cwd {
@@ -310,11 +319,11 @@ impl Host {
                 "Task directory is not inside the workspace",
             ));
         }
-        self.tasks.start(request, cwd)
+        self.tasks.start(request, cwd, protected)
     }
 
     pub(super) fn tasks_run(&self, request: TaskRun) -> Result<TaskRunId> {
-        self.start_task(request).map(|(id, _)| id)
+        self.start_task(request, false).map(|(id, _)| id)
     }
 
     pub(super) fn tasks_cancel(&self, request: TaskRunId) -> Result<Empty> {

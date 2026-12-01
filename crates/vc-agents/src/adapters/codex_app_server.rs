@@ -124,7 +124,7 @@ impl Connection {
 /// Launches `codex app-server`, reads the account and its rate-limit meter, and closes it.
 /// A server that does not finish within `limit` is stopped and the read reports that.
 pub async fn read(path: &Path, limit: Duration, observed_at: &str) -> CodexRead {
-    let mut command = match process::command(path) {
+    let mut command = match process::command(path, super::codex::ENVIRONMENT) {
         Ok(command) => command,
         Err(error) => return problem(process::scrub(&error.to_string())),
     };

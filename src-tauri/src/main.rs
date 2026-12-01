@@ -178,10 +178,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vc_platform::windows_process::redirect_stderr(&file)?;
         tracing_subscriber::fmt()
             .with_ansi(false)
-            .with_writer(Mutex::new(file))
+            .with_writer(Mutex::new(vc_secrets::Redacting(file)))
             .init();
         tracing::info!("Desktop smoke diagnostics enabled");
     }
+    // Warnings and errors reach stderr in every build, through the one redactor.
+    let _ = tracing_subscriber::fmt()
+        .with_writer(|| vc_secrets::Redacting(std::io::stderr()))
+        .try_init();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -234,7 +238,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .find(|window| window.label == "main")
                 .ok_or_else(|| std::io::Error::other("Main window configuration is missing"))?;
             #[allow(unused_mut)]
-            let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?.visible(false);
+            let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?
+                .visible(false)
+                // The UI's own exports (blob: links) go to the Downloads folder; without a
+                // handler macOS cancels every download. Nothing else is downloaded.
+                .on_download(|_, event| match event {
+                    tauri::webview::DownloadEvent::Requested { url, .. } => url.scheme() == "blob",
+                    _ => true,
+                });
             // The UI draws its own title bar. Windows and Linux get a frameless window
             // (tauri-runtime-wry keeps edge resizing for undecorated resizable windows; on
             // Windows the shadow also restores the native border and Windows 11 rounding).
@@ -269,7 +280,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         })
         .invoke_handler(rpc)
-        .run(tauri::generate_context!())?;
+        .build(tauri::generate_context!())?
+        .run(|app, event| {
+            // The host's agents, tasks and terminals end with the app.
+            if let tauri::RunEvent::Exit = event
+                && let Some(host) = app.try_state::<Arc<Host>>()
+            {
+                host.shutdown();
+            }
+        });
     Ok(())
 }
 

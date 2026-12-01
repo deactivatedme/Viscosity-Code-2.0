@@ -35,6 +35,14 @@ const commands = [
   [
     process.execPath,
     "scripts/ci-run.mjs",
+    "Dependency audit",
+    "--",
+    process.execPath,
+    "scripts/audit-deps.mjs",
+  ],
+  [
+    process.execPath,
+    "scripts/ci-run.mjs",
     "build",
     "--",
     "npm",

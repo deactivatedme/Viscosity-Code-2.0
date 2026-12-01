@@ -4,8 +4,8 @@ pub mod adapters;
 pub mod handoff;
 pub mod permission_mcp;
 mod process;
-/// Pattern-based secret redaction, shared with the daemon's log.
-pub use process::scrub;
+/// Secret redaction (known values and patterns), shared with the daemon's log.
+pub use process::{protect_environment, scrub};
 pub mod sessions;
 
 use async_trait::async_trait;
@@ -33,6 +33,10 @@ pub struct TurnRequest {
     pub executable_override: Option<PathBuf>,
     pub permission_endpoint: Option<PermissionEndpoint>,
     pub session_options: Option<vc_protocol::AgentSessionOptions>,
+    /// The workspace's active environment profile, applied on top of the filtered environment.
+    pub env: std::collections::BTreeMap<String, String>,
+    /// Address-space ceiling in bytes for the agent process (Linux; see `MEMORY_LIMIT_SETTING`).
+    pub memory_limit: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +72,11 @@ impl EventSink {
 #[async_trait]
 pub trait AgentAdapter: Send + Sync {
     fn descriptor(&self) -> AdapterDescriptor;
+    /// The variables its vendor CLI documents, passed through the environment policy
+    /// (`vc_secrets::environment`): an entry ending in `_` is a prefix. None for an API chat.
+    fn environment(&self) -> &'static [&'static str] {
+        &[]
+    }
     async fn probe(&self) -> AdapterStatus;
     async fn start_turn(
         &self,

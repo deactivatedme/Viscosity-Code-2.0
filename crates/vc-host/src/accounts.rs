@@ -1,4 +1,5 @@
 use super::{ACCOUNTS_CHANGED, Host, Result, emit};
+use serde_json::json;
 use vc_protocol::*;
 
 impl Host {
@@ -16,7 +17,12 @@ impl Host {
         })
     }
     pub(super) fn account_create(&self, req: AccountCreate) -> Result<ProviderAccount> {
-        let account = self.accounts.create(req)?;
+        let detail = json!({"provider": req.provider, "authMethod": req.auth_method,
+            "secretStored": req.secret.is_some()});
+        let provider = req.provider.clone();
+        let account = self.audited_account("credential.create", &provider, detail, || {
+            self.accounts.create(req)
+        })?;
         emit(
             &self.events,
             ACCOUNTS_CHANGED,
@@ -27,7 +33,11 @@ impl Host {
         Ok(account)
     }
     pub(super) fn account_update(&self, req: AccountUpdate) -> Result<ProviderAccount> {
-        let account = self.accounts.update(req)?;
+        let detail = json!({"secretReplaced": req.secret.is_some()});
+        let id = req.id.clone();
+        let account = self.audited_account("credential.update", &id, detail, || {
+            self.accounts.update(req)
+        })?;
         emit(
             &self.events,
             ACCOUNTS_CHANGED,
@@ -37,8 +47,42 @@ impl Host {
         );
         Ok(account)
     }
+    /// Like `audited`, but the alias, variable name and URL come from the account the provider
+    /// layer stored: until it accepts them they may hold the key (it refuses exactly that), so a
+    /// failed attempt records none of them and is named by `failed_subject`.
+    fn audited_account(
+        &self,
+        action: &str,
+        failed_subject: &str,
+        detail: serde_json::Value,
+        run: impl FnOnce() -> Result<ProviderAccount>,
+    ) -> Result<ProviderAccount> {
+        self.audited_as(
+            action,
+            detail,
+            run,
+            |account, detail| {
+                detail["alias"] = account.alias.clone().into();
+                detail["envVar"] = json!(account.env_var);
+                detail["baseUrl"] = account.base_url.clone().into();
+                account.id.clone()
+            },
+            failed_subject,
+        )
+    }
     pub(super) fn account_delete(&self, req: AccountId) -> Result<Empty> {
-        self.accounts.delete(&req.id)?;
+        let detail = self
+            .accounts
+            .list()?
+            .into_iter()
+            .find(|account| account.id == req.id)
+            .map_or_else(
+                || json!({}),
+                |account| json!({"provider": account.provider, "alias": account.alias}),
+            );
+        self.audited("credential.delete", &req.id, detail, || {
+            self.accounts.delete(&req.id)
+        })?;
         emit(&self.events, ACCOUNTS_CHANGED, req);
         Ok(Empty {})
     }

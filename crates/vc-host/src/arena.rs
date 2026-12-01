@@ -175,11 +175,13 @@ impl Host {
                 }
             }
             for path in worktrees {
-                if let Err(cleanup) = self.git_worktree_remove(GitWorktreeRemoveParams {
+                // Rolls back what this call just created: no user decision to record.
+                if let Err(cleanup) = self.worktree_remove(&GitWorktreeRemoveParams {
                     root: root.clone(),
                     path,
                     delete_branch: Some(true),
                     force: Some(true),
+                    confirm: None,
                 }) {
                     tracing::warn!(%cleanup,"Could not remove unused arena worktree");
                 }
@@ -389,6 +391,10 @@ impl Host {
         self.arena_details(&req.arena_id)
     }
     pub(super) fn arena_merge(&self, req: ArenaMerge) -> Result<GitSha> {
+        super::git::confirmed(
+            req.confirm,
+            "Merging the picked result changes the current branch",
+        )?;
         let _changes = lock(&self.arena_changes)?;
         let details = self.arena_details(&req.arena_id)?;
         require_finished(&details.arena)?;
@@ -401,36 +407,40 @@ impl Host {
             .find(|item| item.idx == req.contestant && item.worktree_path.is_some())
             .ok_or_else(|| RpcError::not_found("Contestant worktree has been cleaned up"))?;
         let root = self.agents.root(&details.arena.workspace_id)?;
-        self.git_repo(&root, |repo, _| {
-            let status = repo.status()?;
-            if status.branch.is_none() || !status.files.is_empty() {
-                return Err(RpcError::conflict(
-                    "A clean working tree on a branch is required to merge an arena result",
-                ));
-            }
-            if repo.resolve_ref(&selected.branch)? != selected.commit_sha.unwrap_or_default() {
-                return Err(RpcError::conflict(
-                    "The contestant branch has changed since the result was recorded",
-                ));
-            }
-            repo.merge(&selected.branch, true, None)
-        })
-        .and_then(|merged| {
-            // The merge commit exists by now: a failure to record it must not read as a failed merge.
-            lock(&self.store)
-                .and_then(|store| {
-                    store
-                        .arena_merged(&req.arena_id, req.contestant, &merged.sha)
-                        .map_err(store_error)
-                })
-                .map_err(|error| {
-                    RpcError::io(format!(
-                        "Merged as {}, but recording the merge failed: {}",
-                        merged.sha, error.message
-                    ))
-                })?;
-            self.announce_arena(&details.arena);
-            Ok(merged)
+        let detail = serde_json::json!({"branch": selected.branch, "noFf": true,
+            "arena": req.arena_id, "contestant": req.contestant});
+        self.audited("git.merge", &root, detail, || {
+            self.git_repo(&root, |repo, _| {
+                let status = repo.status()?;
+                if status.branch.is_none() || !status.files.is_empty() {
+                    return Err(RpcError::conflict(
+                        "A clean working tree on a branch is required to merge an arena result",
+                    ));
+                }
+                if repo.resolve_ref(&selected.branch)? != selected.commit_sha.unwrap_or_default() {
+                    return Err(RpcError::conflict(
+                        "The contestant branch has changed since the result was recorded",
+                    ));
+                }
+                repo.merge(&selected.branch, true, None)
+            })
+            .and_then(|merged| {
+                // The merge commit exists by now: a failure to record it must not read as a failed merge.
+                lock(&self.store)
+                    .and_then(|store| {
+                        store
+                            .arena_merged(&req.arena_id, req.contestant, &merged.sha)
+                            .map_err(store_error)
+                    })
+                    .map_err(|error| {
+                        RpcError::io(format!(
+                            "Merged as {}, but recording the merge failed: {}",
+                            merged.sha, error.message
+                        ))
+                    })?;
+                self.announce_arena(&details.arena);
+                Ok(merged)
+            })
         })
     }
     pub(super) fn arena_cleanup(&self, req: ArenaCleanup) -> Result<ArenaDetails> {
@@ -463,11 +473,13 @@ impl Host {
         let root = self.agents.root(&details.arena.workspace_id)?;
         for item in details.contestants {
             if let Some(path) = item.worktree_path {
+                // The user asked for the cleanup (confirmed before a pick): recorded per worktree.
                 self.git_worktree_remove(GitWorktreeRemoveParams {
                     root: root.clone(),
                     path,
                     delete_branch: Some(true),
                     force: Some(true),
+                    confirm: Some(true),
                 })?;
                 lock(&self.store)?
                     .arena_removed_worktree(&req.arena_id, item.idx)

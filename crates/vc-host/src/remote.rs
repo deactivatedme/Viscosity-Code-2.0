@@ -1,4 +1,5 @@
-use super::{Host, Result, lock, store_error};
+use super::{Host, Result, audit, lock, store_error};
+use serde_json::json;
 use vc_protocol::*;
 
 fn wait<T>(future: impl Future<Output = vc_ssh::Result<T>>) -> Result<T> {
@@ -117,13 +118,46 @@ impl Host {
             .as_ref()
             .map(|id| self.profile(id))
             .transpose()?;
-        wait(
-            self.remote
-                .connect(vc_ssh::ConnectPlan::new(profile, jump, request)),
-        )
+        let server = &profile.options;
+        let target = format!("{}@{}:{}", server.username, server.host, server.port);
+        for (key, host) in [
+            (&request.accept_host_key, &server.host),
+            (
+                &request.accept_jump_host_key,
+                &jump
+                    .as_ref()
+                    .map(|jump| jump.options.host.clone())
+                    .unwrap_or_default(),
+            ),
+        ] {
+            if let Some(key) = key {
+                self.record(vc_store::AuditRecord::new(
+                    audit::USER,
+                    "server.hostKeyTrust",
+                    &profile.id,
+                    if key.remember {
+                        "trusted_and_saved"
+                    } else {
+                        "trusted_once"
+                    },
+                    json!({"host": host, "fingerprintSha256": key.fingerprint_sha256}),
+                ))?;
+            }
+        }
+        let id = profile.id.clone();
+        self.audited("server.connect", &id, json!({"target": target}), || {
+            wait(
+                self.remote
+                    .connect(vc_ssh::ConnectPlan::new(profile, jump, request)),
+            )
+        })
     }
     pub(super) fn servers_disconnect(&self, req: ConnectionId) -> Result<Empty> {
-        wait(self.remote.disconnect(&req.connection_id))?;
+        let server = self.server_of(&req.connection_id).unwrap_or_default();
+        let detail = json!({"connectionId": req.connection_id});
+        self.audited("server.disconnect", &server, detail, || {
+            wait(self.remote.disconnect(&req.connection_id))
+        })?;
         Ok(Empty {})
     }
     pub(super) fn servers_connections(&self, _: Empty) -> Result<Vec<ServerState>> {
@@ -139,7 +173,10 @@ impl Host {
                 "Confirmation is required to forget a stored key",
             ));
         }
-        wait(self.remote.forget(&req.host, req.port))?;
+        let detail = json!({"host": req.host, "port": req.port});
+        self.audited("server.hostKeyForget", &req.host, detail, || {
+            wait(self.remote.forget(&req.host, req.port))
+        })?;
         Ok(Empty {})
     }
     pub(super) fn servers_log(&self, req: ServerId) -> Result<Vec<ServerLog>> {
@@ -200,7 +237,10 @@ impl Host {
                 "Confirmation is required to uninstall the helper and its data",
             ));
         }
-        wait(self.remote.helper_uninstall(&req.connection_id))
+        let server = self.server_of(&req.connection_id).unwrap_or_default();
+        self.audited("daemon.uninstall", &server, json!({}), || {
+            wait(self.remote.helper_uninstall(&req.connection_id))
+        })
     }
     pub(super) fn servers_daemon_status(&self, req: ConnectionId) -> Result<DaemonStatus> {
         wait(self.remote.daemon_status(&req.connection_id))
@@ -211,7 +251,10 @@ impl Host {
                 "Confirmation is required to stop the remote daemon and its running work",
             ));
         }
-        wait(self.remote.daemon_stop(&req.connection_id))
+        let server = self.server_of(&req.connection_id).unwrap_or_default();
+        self.audited("daemon.stop", &server, json!({}), || {
+            wait(self.remote.daemon_stop(&req.connection_id))
+        })
     }
     pub(super) fn servers_attach(&self, req: ServerAttach) -> Result<ServerAttached> {
         let connection = req.connection_id.clone();
@@ -252,17 +295,33 @@ impl Host {
         self.daemon_call(&req.connection_id, "host.processes", serde_json::json!({}))
     }
     pub(super) fn servers_process_stop(&self, req: RemoteProcessId) -> Result<Empty> {
-        self.daemon_call(
-            &req.connection_id,
-            "host.processStop",
-            serde_json::json!({ "pid": req.pid }),
+        let server = self.server_of(&req.connection_id).unwrap_or_default();
+        self.audited(
+            "process.stop",
+            &server,
+            json!({"pid": req.pid, "remote": true}),
+            || {
+                self.daemon_call(
+                    &req.connection_id,
+                    "host.processStop",
+                    serde_json::json!({ "pid": req.pid }),
+                )
+            },
         )
     }
     pub(super) fn servers_process_restart(&self, req: RemoteProcessId) -> Result<Empty> {
-        self.daemon_call(
-            &req.connection_id,
-            "host.processRestart",
-            serde_json::json!({ "pid": req.pid }),
+        let server = self.server_of(&req.connection_id).unwrap_or_default();
+        self.audited(
+            "process.restart",
+            &server,
+            json!({"pid": req.pid, "remote": true}),
+            || {
+                self.daemon_call(
+                    &req.connection_id,
+                    "host.processRestart",
+                    serde_json::json!({ "pid": req.pid }),
+                )
+            },
         )
     }
     pub(super) fn servers_daemon_log(&self, req: ConnectionId) -> Result<DaemonLog> {

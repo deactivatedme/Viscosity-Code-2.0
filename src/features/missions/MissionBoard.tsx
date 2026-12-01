@@ -8,7 +8,7 @@ import { MissionButton } from "./commandButton";
 import { MissionGraph } from "./MissionGraph";
 import { MissionPlan } from "./MissionPlan";
 import { MissionTaskDetail } from "./MissionTaskDetail";
-import { statusLabel } from "./model";
+import { statusLabel, unapprovedMerges } from "./model";
 import styles from "./missions.module.css";
 
 export function MissionBoard({ ui, id }: { ui: MissionUI; id: string }) {
@@ -50,13 +50,43 @@ export function MissionBoard({ ui, id }: { ui: MissionUI; id: string }) {
           : "",
     );
   }
+  /** What was approved among the merged tasks, from the mission's audit rows. */
+  async function approvals() {
+    const merged = tasks.filter(({ status }) => status === "merged").length;
+    const { entries } = await ui.host.call("audit.query", {
+      actions: ["mission.merge"],
+      text: id,
+      limit: 1000,
+    });
+    const missing = unapprovedMerges(
+      tasks,
+      entries.filter(({ subject }) => subject === id),
+    );
+    return missing
+      ? `${missing} of ${merged} merged tasks had neither a reviewer's approval nor your merge approval; they merged on their validation alone.`
+      : `Each of the ${merged} merged tasks was approved by its reviewer or by you.`;
+  }
   async function finish(action: MissionFinishAction) {
+    const question =
+      action === "discard"
+        ? {
+            title: "Discard this mission?",
+            body: "The integration and task branches and their worktrees will be removed.",
+            label: "Discard Mission",
+          }
+        : action === "merge_into_base"
+          ? {
+              title: `Merge into ${mission.baseRef}?`,
+              body: `The mission's integration branch is merged into ${mission.baseRef} in the main worktree. ${await approvals()} The decision is recorded in the audit log.`,
+              label: `Merge into ${mission.baseRef}`,
+            }
+          : undefined;
     if (
-      action === "discard" &&
+      question &&
       (await confirm({
-        title: "Discard this mission?",
-        body: "The integration and task branches and their worktrees will be removed.",
-        actions: [{ ...ACCEPT, label: "Discard Mission" }, CANCEL],
+        title: question.title,
+        body: question.body,
+        actions: [{ ...ACCEPT, label: question.label }, CANCEL],
         cancelId: CANCEL.id,
       })) !== ACCEPT.id
     )
@@ -65,7 +95,7 @@ export function MissionBoard({ ui, id }: { ui: MissionUI; id: string }) {
       await ui.host.call("missions.finish", {
         missionId: id,
         action,
-        confirm: action === "discard",
+        confirm: question !== undefined,
       });
     } catch (error) {
       showError(error);

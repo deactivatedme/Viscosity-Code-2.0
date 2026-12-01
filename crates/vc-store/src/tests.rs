@@ -1763,3 +1763,84 @@ fn overview_migration_keeps_v19_sessions_and_pages_active_and_recent_agents() {
     assert_eq!(timeline(Some("v")), Vec::<String>::new());
     assert_eq!(timeline(None), ["w"]);
 }
+
+#[test]
+fn audit_migration_keeps_v20_sessions_and_records_permission_answers_past_deletion() {
+    use vc_protocol::*;
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("state.db");
+    let earlier = Connection::open(&file).unwrap();
+    earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    for (version, name, sql) in &MIGRATIONS[..20] {
+        earlier.execute_batch(sql).unwrap();
+        earlier
+            .execute(
+                "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                params![version, name],
+            )
+            .unwrap();
+    }
+    earlier
+        .execute_batch(
+            "INSERT INTO workspaces VALUES ('w','/a','a','old','{}');
+             INSERT INTO agent_sessions (id,workspace_id,adapter_id,title,permission_mode,cwd,status,created_at,updated_at)
+             VALUES('s','w','claude-code','Old','manual','/a','idle','2020-01-01T00:00:00Z','2020-01-01T00:00:00Z');",
+        )
+        .unwrap();
+    drop(earlier);
+    let mut store = Store::open(file).unwrap();
+    assert_eq!(
+        check_version(&store.connection).unwrap(),
+        MIGRATIONS.last().unwrap().0
+    );
+    let mut session = store.agent_session("s").unwrap().unwrap();
+    assert_eq!(session.title, "Old");
+    for (request, by) in [("r1", None), ("r2", Some("host".to_owned()))] {
+        store
+            .agent_append(
+                &mut session,
+                &AgentEvent::PermissionRequested {
+                    request_id: request.into(),
+                    tool_name: "Bash".into(),
+                    title: "rm -rf build".into(),
+                    input: json!({"command":"rm -rf build","token":"abc"}),
+                    options: vec![],
+                },
+            )
+            .unwrap();
+        store
+            .agent_append(
+                &mut session,
+                &AgentEvent::PermissionResolved {
+                    request_id: request.into(),
+                    decision: Decision::Deny,
+                    resolved_by: by,
+                },
+            )
+            .unwrap();
+    }
+    store.agent_delete("s").unwrap();
+    let rows = store
+        .audit_query(
+            &AuditQuery {
+                session_id: Some("s".into()),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap()
+        .entries;
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.actor.as_str(), row.decision.as_str()))
+            .collect::<Vec<_>>(),
+        [("host", "deny"), ("user", "deny")]
+    );
+    assert_eq!(rows[1].action, "agent.permission");
+    assert_eq!(rows[1].workspace_id.as_deref(), Some("w"));
+    assert_eq!(rows[1].detail["tool"], "Bash");
+    assert_eq!(
+        rows[1].detail["request"],
+        json!({"command":"rm -rf build","token":"[redacted]"})
+    );
+}

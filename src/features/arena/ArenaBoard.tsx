@@ -112,7 +112,23 @@ export function ArenaBoard({
     "Arena",
     async () => {
       if (!picked || !branch) return;
-      await host.call("arena.merge", { arenaId: id, contestant: picked.idx });
+      if (
+        (await confirm({
+          title: `Merge the picked result into ${branch}?`,
+          body: `This creates a merge commit on ${branch}, the branch checked out in this workspace.`,
+          actions: [
+            { id: "merge", label: "Merge", variant: "primary" },
+            { id: "cancel", label: "Cancel" },
+          ],
+          cancelId: "cancel",
+        })) !== "merge"
+      )
+        return;
+      await host.call("arena.merge", {
+        arenaId: id,
+        contestant: picked.idx,
+        confirm: true,
+      });
       showToast(`Merged picked result into ${branch}.`);
     },
     running || !picked?.worktreePath || !branch,

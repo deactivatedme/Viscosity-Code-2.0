@@ -8,8 +8,10 @@ import {
   graph,
   logEvent,
   taskEvent,
+  unapprovedMerges,
   words,
 } from "./model";
+import type { AuditEntry } from "../../protocol/generated/AuditEntry";
 
 describe("mission view model", () => {
   it("places tasks at longest-path depths with stable plan order", () => {
@@ -108,5 +110,31 @@ describe("mission view model", () => {
         timeoutSecs: 5,
       }),
     ).toBe("`npm test` exits with 0");
+  });
+});
+
+describe("merge into base", () => {
+  it("counts merged tasks with neither a reviewer's approval nor the user's", () => {
+    const task = (key: string, status: string, verdict?: string) =>
+      ({
+        key,
+        status,
+        review: verdict ? { verdict, findings: [] } : null,
+      }) as MissionTask;
+    const merge = (taskKey: string, decision: string) =>
+      ({ decision, detail: { taskKey } }) as unknown as AuditEntry;
+    const tasks = [
+      task("reviewed", "merged", "approve"),
+      task("approved", "merged"),
+      task("validated", "merged"),
+      task("rejected-then-merged", "merged"),
+      task("open", "implementing"),
+    ];
+    expect(
+      unapprovedMerges(tasks, [
+        merge("approved", "approved"),
+        merge("rejected-then-merged", "rejected"),
+      ]),
+    ).toBe(2);
   });
 });

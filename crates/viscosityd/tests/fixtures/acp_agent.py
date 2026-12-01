@@ -96,9 +96,14 @@ while frame := read():
         update("tool_call", toolCallId="tool-1", name="Edit fixture", title="Update sample.txt", rawInput={"file": "sample.txt"}, status="pending")
         emit(dict(id="unsupported", method="fs/read_text_file", params=dict(path="/irrelevant")))
         assert read()["error"]["code"] == -32601
+        tool_call = dict(toolCallId="tool-1", name="Edit fixture", title="Update sample.txt")
+        if "destructive" in prompt:
+            # A sensitive command for the approval scenario (spec 20 F); nothing is run.
+            tool_call = dict(toolCallId="tool-1", name="Run command", kind="execute",
+                             title="rm -rf build", rawInput={"command": "rm -rf build"})
         emit(dict(id="permission", method="session/request_permission", params=dict(
             sessionId="fixture-session",
-            toolCall=dict(toolCallId="tool-1", name="Edit fixture", title="Update sample.txt"),
+            toolCall=tool_call,
             options=[
                 dict(optionId="once", name="Approve this edit", kind="allow_once"),
                 dict(optionId="always", name="Trust these edits", kind="allow_always"),

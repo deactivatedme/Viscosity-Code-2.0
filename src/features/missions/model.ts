@@ -5,6 +5,7 @@ import type { MissionLogChanged } from "../../protocol/generated/MissionLogChang
 import type { MissionCompletion } from "../../protocol/generated/MissionCompletion";
 import type { MissionPlanStep } from "../../protocol/generated/MissionPlanStep";
 import type { MissionTaskSpec } from "../../protocol/generated/MissionTaskSpec";
+import type { AuditEntry } from "../../protocol/generated/AuditEntry";
 
 export function words(input: string): string[] {
   const result: string[] = [];
@@ -174,4 +175,23 @@ export function completionLabel(completion: MissionCompletion | null) {
   return completion.kind === "review_approval"
     ? "Review approval"
     : `\`${completion.argv.join(" ")}\` exits with 0`;
+}
+
+/** Merged tasks that neither a reviewer approved nor the user approved for merging (they
+ * merged on their validation command alone), given the mission's `mission.merge` audit rows. */
+export function unapprovedMerges(
+  tasks: readonly MissionTask[],
+  merges: readonly AuditEntry[],
+): number {
+  const approved = new Set(
+    merges
+      .filter(({ decision }) => decision === "approved")
+      .map(({ detail }) => (detail as Record<string, unknown> | null)?.taskKey),
+  );
+  return tasks.filter(
+    (task) =>
+      task.status === "merged" &&
+      task.review?.verdict !== "approve" &&
+      !approved.has(task.key),
+  ).length;
 }
