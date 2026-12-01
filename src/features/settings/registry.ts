@@ -427,7 +427,7 @@ export const registry = {
   "agents.acp.custom": setting(
     "agents.acp.custom",
     "Custom ACP Agents",
-    "For ACP-compatible agents such as Gemini CLI or OpenCode. The command is run as-is on your machine.",
+    "For ACP-compatible agents that are not built in, such as Gemini CLI. The command is run as-is on your machine.",
     { type: "json-array", default: [] as JsonValue[] },
   ),
   "agents.defaultAdapter": setting(
@@ -738,7 +738,7 @@ export function validSetting<K extends SettingKey>(
 ): value is SettingValue<K> {
   if (key === "workflows.items") return validWorkflows(value);
   if (key === "environments.profiles") return validProfiles(value);
-  if (key === "agents.acp.custom") return validCustomAgents(value);
+  if (key === "agents.acp.custom") return validCustomAgents(value, true);
   if (key === "appearance.accent" || key === "background.animationColor")
     return (
       typeof value === "string" &&

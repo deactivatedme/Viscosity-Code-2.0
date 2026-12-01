@@ -5,19 +5,26 @@ export type CustomAgent = {
   args: string[];
 };
 
-export function validCustomAgents(value: unknown): value is CustomAgent[] {
+export const builtinAgentIds: ReadonlySet<string> = new Set([
+  "claude-code",
+  "codex",
+  "devin-acp",
+  "claude-acp",
+  "codex-acp",
+  "cursor-acp",
+  "antigravity-acp",
+  "opencode-acp",
+  "grok-acp",
+]);
+
+// A list stored by an earlier build may use an ID that has since become a built-in agent's. Reading
+// it must keep every entry so the user can rename or remove the colliding one; only writes are strict.
+export function validCustomAgents(
+  value: unknown,
+  allowBuiltinIds = false,
+): value is CustomAgent[] {
   if (!Array.isArray(value) || value.length > 20) return false;
-  const ids = new Set([
-    "claude-code",
-    "codex",
-    "devin-acp",
-    "claude-acp",
-    "codex-acp",
-    "cursor-acp",
-    "antigravity-acp",
-    "opencode-acp",
-    "grok-acp",
-  ]);
+  const ids = new Set(allowBuiltinIds ? [] : builtinAgentIds);
   for (const item of value as unknown[]) {
     if (
       !item ||

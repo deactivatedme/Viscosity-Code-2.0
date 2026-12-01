@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button, TextInput } from "../../design/primitives/controls";
 import { HostError } from "../../host/connection";
-import { validCustomAgents } from "./acpSettings";
+import { builtinAgentIds, validCustomAgents } from "./acpSettings";
 import type { CustomAgent } from "./acpSettings";
 import { registry } from "./registry";
 import { setSetting, useSetting } from "./settingsStore";
@@ -11,7 +11,7 @@ const key = "agents.acp.custom";
 
 export function AcpSettings() {
   const saved = useSetting(key);
-  const agents = validCustomAgents(saved) ? saved : [];
+  const agents = validCustomAgents(saved, true) ? saved : [];
   const [draft, setDraft] = useState<{
     index: number;
     id: string;
@@ -24,6 +24,13 @@ export function AcpSettings() {
 
   async function write(next: CustomAgent[]) {
     if (busy) return;
+    const taken = next.find((agent) => builtinAgentIds.has(agent.id));
+    if (taken) {
+      setError(
+        `The ID ${taken.id} is now used by a built-in agent. Rename or remove “${taken.name}” first.`,
+      );
+      return;
+    }
     if (!validCustomAgents(next)) {
       setError(
         "Enter a unique ID using 1–32 lowercase letters, numbers or hyphens, and enter a name and command.",
@@ -72,6 +79,12 @@ export function AcpSettings() {
         <div className={styles.acpRow} key={agent.id}>
           <span>{agent.name}</span>
           <code>{agent.command}</code>
+          {builtinAgentIds.has(agent.id) ? (
+            <span role="alert">
+              ID {agent.id} is now a built-in agent. Rename or remove this
+              entry.
+            </span>
+          ) : null}
           <Button
             size="sm"
             disabled={busy}
