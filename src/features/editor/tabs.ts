@@ -14,6 +14,7 @@ export type TabKind =
   | "server"
   | "stack"
   | "timeline"
+  | "dashboard"
   | "arena"
   | "arena-new"
   | "arena-scoreboard"
@@ -43,6 +44,7 @@ const prefixes = [
   "stack",
   "server",
   "timeline",
+  "dashboard",
   "arena",
   "arena-new",
   "arena-scoreboard",
@@ -101,6 +103,7 @@ export function workspaceFile(tab: TabDescriptor) {
     "stack",
     "server",
     "timeline",
+    "dashboard",
     "arena",
     "arena-new",
     "arena-scoreboard",

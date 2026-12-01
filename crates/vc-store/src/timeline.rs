@@ -36,6 +36,7 @@ impl Store {
                         task_key: row.get(7)?,
                         path: row.get(8)?,
                         checkpoint_id: row.get(9)?,
+                        workspace_id: row.get(10)?,
                     })
                 },
             )?
@@ -108,7 +109,7 @@ mod tests {
             connection.execute("INSERT INTO mission_log (mission_id,seq,ts,task_key,kind,message) VALUES('mission',?1,'2026-11-28T03:00:00Z','task',?2,?3)",params![seq,kind,message]).unwrap();
         }
         let base = TimelineQuery {
-            workspace_id: workspace.id,
+            workspace_id: Some(workspace.id),
             kinds: None,
             text: None,
             session_id: None,

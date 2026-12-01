@@ -330,7 +330,7 @@ export class TerminalSession {
     this.show(true);
   }
 
-  async spawn(shell?: ShellInfo, split = false) {
+  async spawn(shell?: ShellInfo, split = false, cwd?: string) {
     if (this.launchInProgress) return;
     this.launchInProgress = true;
     try {
@@ -354,6 +354,7 @@ export class TerminalSession {
             ? { program: source.program, name: source.name }
             : {}),
         cwd:
+          cwd ??
           source?.cwd ??
           profileDirectory(
             this.workspace.rootPath,

@@ -2,7 +2,7 @@ use crate::{Result, Store, timestamp};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use vc_protocol::{AgentEvent, AgentEventEntry, AgentSession, AgentStatus, SessionLifecycle};
 
-const SESSION: &str = "SELECT id,workspace_id,adapter_id,title,model,permission_mode,persona_id,instructions,cwd,vendor_session_id,status,created_at,updated_at,last_seq,mission_id,handoff_from,handoff_json,task_kind,review_of,arena_id,effort FROM agent_sessions";
+pub(crate) const SESSION: &str = "SELECT id,workspace_id,adapter_id,title,model,permission_mode,persona_id,instructions,cwd,vendor_session_id,status,created_at,updated_at,last_seq,mission_id,handoff_from,handoff_json,task_kind,review_of,arena_id,effort FROM agent_sessions";
 
 /// The stored facts a session's lifecycle is derived from.
 #[derive(Clone, Copy, Debug, Default)]
@@ -94,7 +94,10 @@ fn derive(conn: &Connection, session: &mut AgentSession) -> rusqlite::Result<()>
     Ok(())
 }
 
-fn derived(conn: &Connection, mut session: AgentSession) -> rusqlite::Result<AgentSession> {
+pub(crate) fn derived(
+    conn: &Connection,
+    mut session: AgentSession,
+) -> rusqlite::Result<AgentSession> {
     derive(conn, &mut session)?;
     Ok(session)
 }

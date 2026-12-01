@@ -84,10 +84,13 @@ export function MissionGraph({
   data,
   selected,
   select,
+  commands = data.mission.id,
 }: {
   data: MissionDetails;
   selected?: string;
   select(key: string): void;
+  /** Prefix of the node commands: another view showing the same mission uses its own. */
+  commands?: string;
 }) {
   const { columns, nodes, edges } = graph(data.tasks);
   const adapters = agentStore((state) => state.adapters);
@@ -160,7 +163,7 @@ export function MissionGraph({
           return (
             <Node
               key={task.key}
-              id={data.mission.id}
+              id={commands}
               node={node}
               task={task}
               adapter={

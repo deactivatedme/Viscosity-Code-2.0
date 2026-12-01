@@ -30,8 +30,8 @@ fn state<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T
     parse(format!("\"{}\"", row.get::<_, String>(index)?), index)
 }
 
-const SELECT: &str = "SELECT m.*, (SELECT count(*) FROM mission_tasks WHERE mission_id=m.id AND status='merged'), (SELECT count(*) FROM mission_tasks WHERE mission_id=m.id) FROM missions m";
-fn mission(row: &Row<'_>) -> rusqlite::Result<Mission> {
+pub(crate) const SELECT: &str = "SELECT m.*, (SELECT count(*) FROM mission_tasks WHERE mission_id=m.id AND status='merged'), (SELECT count(*) FROM mission_tasks WHERE mission_id=m.id) FROM missions m";
+pub(crate) fn mission(row: &Row<'_>) -> rusqlite::Result<Mission> {
     Ok(Mission {
         id: row.get(0)?,
         workspace_id: row.get(1)?,
@@ -70,7 +70,7 @@ struct TaskExtra {
     previous_sessions: Vec<String>,
 }
 
-fn task(row: &Row<'_>) -> rusqlite::Result<MissionTask> {
+pub(crate) fn task(row: &Row<'_>) -> rusqlite::Result<MissionTask> {
     let extra: TaskExtra = field(row, 25)?;
     Ok(MissionTask {
         key: row.get(1)?,

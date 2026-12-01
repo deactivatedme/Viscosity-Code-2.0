@@ -10,6 +10,7 @@ import { mergeBindings, platformChord } from "./keybindingOverrides";
 
 export const keybindings = new Map([
   ["Mod+Shift+A", "view.showAgents"],
+  ["Mod+Alt+D", "dashboard.open"],
   ["Mod+Alt+B", "view.toggleAgentPanel"],
   ["Mod+Enter", "agents.allowPermission"],
   ["Mod+Backspace", "agents.denyPermission"],

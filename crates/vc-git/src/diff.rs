@@ -267,6 +267,102 @@ fn worktree(path: &Path) -> Result<Content> {
 }
 
 type Counts = (Option<u32>, Option<u32>);
+/// Output read from each command of `Git::diff_stat`; a cut listing is marked truncated.
+const STAT_BYTES: usize = 256 * 1024;
+
+impl super::Git {
+    /// The files changed in `dir`'s working tree against `base` (commits since it, staged and
+    /// unstaged changes) with their line counts, then untracked files under status `?`; at
+    /// most `limit`, and whether more were left out. `None` when `dir` is not the top of a
+    /// checkout inside the registered roots: paths are relative to `dir`.
+    pub fn diff_stat(
+        &self,
+        dir: &Path,
+        base: &str,
+        policy: &PathPolicy,
+        limit: usize,
+    ) -> Result<Option<(Vec<GitChangedFile>, bool)>> {
+        let Ok(dir) = policy.resolve(dir) else {
+            return Ok(None);
+        };
+        if !dir.join(".git").exists() {
+            return Ok(None);
+        }
+        if base.starts_with('-') {
+            return Err(RpcError::invalid_params("Invalid Git base"));
+        }
+        let (output, mut truncated) = self.limited_output(
+            &dir,
+            [
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--raw",
+                "--numstat",
+                "-z",
+                base,
+                "--",
+            ],
+            STAT_BYTES,
+        )?;
+        let text = String::from_utf8_lossy(&output);
+        let mut tokens: Vec<&str> = text.split_terminator('\0').collect();
+        if truncated {
+            tokens.pop();
+        }
+        let mut files: Vec<GitChangedFile> = Vec::new();
+        let mut counts = HashMap::new();
+        let mut tokens = tokens.into_iter();
+        while let Some(token) = tokens.next() {
+            if token.starts_with(':') {
+                let Some(path) = tokens.next() else { break };
+                let status = token.rsplit(' ').next().unwrap_or("M");
+                files.push(GitChangedFile {
+                    path: path.into(),
+                    orig_path: None,
+                    status: status.chars().take(1).collect(),
+                    additions: None,
+                    deletions: None,
+                });
+            } else {
+                let mut columns = token.splitn(3, '\t');
+                if let (Some(added), Some(deleted), Some(path)) =
+                    (columns.next(), columns.next(), columns.next())
+                {
+                    counts.insert(path, (added.parse().ok(), deleted.parse().ok()));
+                }
+            }
+        }
+        for file in &mut files {
+            if let Some((additions, deletions)) = counts.get(file.path.as_str()) {
+                (file.additions, file.deletions) = (*additions, *deletions);
+            }
+        }
+        let (others, cut) = self.limited_output(
+            &dir,
+            ["ls-files", "--others", "--exclude-standard", "-z"],
+            STAT_BYTES,
+        )?;
+        let others = String::from_utf8_lossy(&others);
+        let mut untracked: Vec<&str> = others.split_terminator('\0').collect();
+        if cut {
+            untracked.pop();
+        }
+        truncated |= cut;
+        files.extend(untracked.into_iter().map(|path| GitChangedFile {
+            path: path.into(),
+            orig_path: None,
+            status: "?".into(),
+            additions: None,
+            deletions: None,
+        }));
+        truncated |= files.len() > limit;
+        files.truncate(limit);
+        Ok(Some((files, truncated)))
+    }
+}
+
 fn parse_numstat(output: &str) -> Result<HashMap<&str, Counts>> {
     let mut stats = HashMap::new();
     let mut rows = output.split_terminator('\0');

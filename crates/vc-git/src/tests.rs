@@ -443,3 +443,65 @@ fn independent_worktree_merge_check_merge_and_abort() {
     );
     fixture.cli(["merge", "--abort"]);
 }
+
+#[test]
+fn diff_stat_lists_commits_working_changes_and_untracked_files_against_a_base() {
+    let fixture = Fixture::new();
+    let _runtime = fixture._runtime.enter();
+    let base = fixture.seed(&["kept.txt", "gone.txt", "edited.txt"]);
+    fixture.write("committed.txt", "one\ntwo\n");
+    fixture.cli(["add", "--", "committed.txt"]);
+    fixture.cli(["commit", "-m", "Second"]);
+    fixture.write("edited.txt", "original\nmore\n");
+    fs::remove_file(fixture.root.join("gone.txt")).unwrap();
+    fixture.write("new file.txt", "new\n");
+    let (files, truncated) = fixture
+        .git
+        .diff_stat(&fixture.root, &base, &fixture.policy, 10)
+        .unwrap()
+        .unwrap();
+    assert!(!truncated);
+    let summary: Vec<_> = files
+        .iter()
+        .map(|f| (f.path.as_str(), f.status.as_str(), f.additions, f.deletions))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("committed.txt", "A", Some(2), Some(0)),
+            ("edited.txt", "M", Some(1), Some(0)),
+            ("gone.txt", "D", Some(0), Some(1)),
+            ("new file.txt", "?", None, None),
+        ]
+    );
+    let (files, truncated) = fixture
+        .git
+        .diff_stat(&fixture.root, "HEAD", &fixture.policy, 1)
+        .unwrap()
+        .unwrap();
+    assert!(truncated);
+    assert_eq!(files[0].path, "edited.txt");
+    // A subdirectory is not the top of a checkout: its paths would not match the base's.
+    fs::create_dir(fixture.root.join("sub")).unwrap();
+    assert!(
+        fixture
+            .git
+            .diff_stat(&fixture.root.join("sub"), "HEAD", &fixture.policy, 10)
+            .unwrap()
+            .is_none()
+    );
+    let outside = fixture.home.path();
+    assert!(
+        fixture
+            .git
+            .diff_stat(outside, "HEAD", &fixture.policy, 10)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        fixture
+            .git
+            .diff_stat(&fixture.root, "--output=x", &fixture.policy, 10)
+            .is_err()
+    );
+}

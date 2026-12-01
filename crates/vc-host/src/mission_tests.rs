@@ -2,16 +2,16 @@ use super::*;
 use serde_json::json;
 use std::{fs, os::unix::fs::PermissionsExt, process::Command, time::Duration};
 
-struct Fixture {
+pub(crate) struct Fixture {
     _temp: tempfile::TempDir,
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     data: PathBuf,
-    host: Arc<Host>,
-    workspace: String,
+    pub(crate) host: Arc<Host>,
+    pub(crate) workspace: String,
 }
 
 impl Fixture {
-    async fn new(scenario: Option<Value>) -> Self {
+    pub(crate) async fn new(scenario: Option<Value>) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("repo");
         let data = temp.path().join("data");
@@ -69,11 +69,11 @@ impl Fixture {
         }
     }
 
-    fn marker(&self, name: &str) -> PathBuf {
+    pub(crate) fn marker(&self, name: &str) -> PathBuf {
         self._temp.path().join("markers").join(name)
     }
 
-    async fn wait_for_marker(&self, name: &str) {
+    pub(crate) async fn wait_for_marker(&self, name: &str) {
         tokio::time::timeout(Duration::from_secs(20), async {
             while !self.marker(name).exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -99,7 +99,12 @@ impl Fixture {
     }
 
     /// Creates a mission with any crew, options and (for direct assignment) tasks.
-    async fn create(&self, crew: Value, options: Value, tasks: Option<Value>) -> Result<Mission> {
+    pub(crate) async fn create(
+        &self,
+        crew: Value,
+        options: Value,
+        tasks: Option<Value>,
+    ) -> Result<Mission> {
         let mut params = json!({"workspaceId":self.workspace,"goal":"Implement the fixture tasks.",
             "crew":crew,"options":options});
         if let Some(tasks) = tasks {
@@ -151,7 +156,11 @@ impl Fixture {
         .unwrap()
     }
 
-    async fn wait(&self, id: &str, criteria: impl Fn(&MissionDetails) -> bool) -> MissionDetails {
+    pub(crate) async fn wait(
+        &self,
+        id: &str,
+        criteria: impl Fn(&MissionDetails) -> bool,
+    ) -> MissionDetails {
         let duration = if std::env::var("VISCOSITY_REAL_AGENTS").as_deref() == Ok("1") {
             Duration::from_secs(240)
         } else {
@@ -199,10 +208,10 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn step(key: &str, file: &str, deps: &[&str]) -> Value {
+pub(crate) fn step(key: &str, file: &str, deps: &[&str]) -> Value {
     json!({"key":key,"title":format!("Implement {key}"),"description":format!("Write the {file} file"),"dependsOn":deps,"files":[file]})
 }
-fn terminal(data: &MissionDetails) -> bool {
+pub(crate) fn terminal(data: &MissionDetails) -> bool {
     matches!(
         data.mission.status,
         MissionStatus::Completed | MissionStatus::NeedsAttention | MissionStatus::Failed
@@ -848,10 +857,10 @@ async fn a_handed_off_planner_stays_read_only_and_keeps_the_integration_worktree
 fn claude(mode: &str) -> Value {
     json!({"adapterId":"claude-code","permissionMode":mode,"model":"haiku"})
 }
-fn crew() -> Value {
+pub(crate) fn crew() -> Value {
     json!({"planner":claude("plan"),"implementers":[claude("acceptEdits")],"reviewer":null})
 }
-fn quick(extra: Value) -> Value {
+pub(crate) fn quick(extra: Value) -> Value {
     let mut options = json!({"approvePlan":false,"approveMerges":false});
     options
         .as_object_mut()
@@ -1039,7 +1048,7 @@ async fn automatic_retries_are_bounded_and_never_follow_a_failed_validation() {
     assert_eq!(end.tasks[0].auto_retries, 0);
 }
 
-fn direct(key: &str, file: &str, spec: Value) -> Value {
+pub(crate) fn direct(key: &str, file: &str, spec: Value) -> Value {
     let mut task = step(key, file, &[]);
     task["spec"] = spec;
     task
@@ -1214,6 +1223,23 @@ async fn a_failed_task_is_reassigned_to_another_agent_in_the_same_worktree_and_m
         .unwrap();
     assert_eq!(session["session"]["adapterId"], "codex");
     assert_eq!(session["session"]["cwd"], tree.as_str());
+    // In the overview the replaced agent has no role, pipeline or diff the mission records.
+    let page: AgentOverview = serde_json::from_value(
+        f.call(
+            "agents.overview",
+            json!({"ids":[first, task.session_id.clone().unwrap()]}),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    let row = |id: &str| page.rows.iter().find(|row| row.id == id).unwrap();
+    let replaced = row(&first);
+    assert_eq!(replaced.source, AgentSource::Mission);
+    assert!(replaced.role.is_none() && replaced.milestones.is_none() && replaced.files.is_none());
+    let current = row(task.session_id.as_deref().unwrap());
+    assert_eq!(current.role.as_deref(), Some("implementer"));
+    assert!(current.milestones.is_some());
     // Both agents worked in the one worktree, Claude first.
     let trace = f.agents_trace("t1");
     assert_eq!(trace, [format!("claude {tree}"), format!("codex {tree}")]);

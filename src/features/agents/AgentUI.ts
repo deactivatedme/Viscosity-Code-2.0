@@ -746,6 +746,13 @@ export class AgentUI {
     }
   }
 
+  /** A new terminal in an agent's directory (a mission or arena worktree). */
+  async openTerminal(cwd: string) {
+    const terminal = this.terminal();
+    if (!terminal) throw new Error("Open a workspace terminal first.");
+    await terminal.spawn(undefined, false, cwd);
+  }
+
   async signIn(adapter: AgentAdapterInfo) {
     const terminal = this.terminal();
     if (!terminal || !adapter.status.installed)

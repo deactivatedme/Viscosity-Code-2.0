@@ -50,7 +50,7 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | 2c | Codex account and limit reads, usage corrections | Implemented, not yet reviewed (not yet committed). Codex app-server reads verified only against a scripted stand-in: no Codex binary or account exists here |
 | 3a | Handoff package v2, rate-limit classification, fallback offer | Done (see §7, §10, scenario C) |
 | 3b | Orchestrator: cancelled turn, timeouts, reassignment, retry in place | Implemented, not yet reviewed (see §8). Agents are stand-ins: the mission stand-in as Claude Code and, renamed, as Codex |
-| 3c | Agents dashboard | Not started |
+| 3c | Agents dashboard | Implemented (stand-in agents) |
 | 4a | Audit log, approvals, environment filtering | Not started |
 | 4b | GitHub operations through the user's `gh` | Not started |
 | 4c | Tests for the brief's categories, documentation set | Not started |
@@ -62,7 +62,7 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | Scenario | Status | What works today | What is missing | How it was verified |
 | --- | --- | --- | --- | --- |
 | A Remote coding: connect to an Ubuntu server, open a project, start Codex remotely, live output, inspect changes | Partial | SSH connect with host-key check, helper install from a Linux x86_64 desktop, persistent remote daemon, remote workspace (explorer, editor, terminal), a stand-in agent turn on the remote daemon with live output that continues through an SSH drop | A real Codex turn on a server (no CLI or credentials here); helper install from macOS and Windows desktops (1d: the desktop looks for the helper on every platform and the release workflow bundles it, but no such installer was built or run here); any run against a separate machine | `cargo test -p viscosityd` (`tests/remote.rs`); Playwright `e2e/remote.spec.ts`; loopback sshd only |
-| B Parallel development: three tasks, three agents, one worktree each; progress and test results in the dashboard | Partial | A mission plans, runs implementers in parallel in managed worktrees, validates and reviews; the mission board shows status, changed files and validation results | A dashboard across missions and standalone sessions (3c); three live agents were not run. Since 3b tasks can be written and assigned to chosen agents without a planner turn (`direct_assignment_runs_without_a_planner_in_priority_order`) | `crates/vc-host/src/mission_tests.rs:170`, `:320`; Playwright `e2e/missions.spec.ts`; stand-in agents |
+| B Parallel development: three tasks, three agents, one worktree each; progress and test results in the dashboard | Implemented (stand-ins) | A mission plans, runs implementers in parallel in managed worktrees, validates and reviews; the mission board shows status, changed files and validation results | Three live vendor agents were not run; the dashboard (3c) is exercised with stand-ins (`e2e/dashboard.spec.ts`: three rows, own worktrees, milestones advance, a test result, a diff, cancel). Since 3b tasks can be written and assigned to chosen agents without a planner turn (`direct_assignment_runs_without_a_planner_in_priority_order`) | `crates/vc-host/src/mission_tests.rs:170`, `:320`; Playwright `e2e/missions.spec.ts`; stand-in agents |
 | C Agent handoff: provider hits its limit, transfer to another authorized provider with a structured handoff | Implemented | Claude Code limit (refused report or HTTP 429) and Codex/ACP failures during a reported used-up limit become `rate_limit`; the offer lists eligible agents with reasons; the handoff package v2 continues in the same worktree; metered targets need consent at the host | Vendor limit messages are known only from fixtures (Claude) or the agent's own limit report (Codex, Claude ACP, Codex ACP); other ACP agents report no limit, so their failures stay vendor errors. A mission task is moved with `missions.reassignTask` (3b, `a_failed_task_is_reassigned_to_another_agent_in_the_same_worktree_and_merges`); a rate-limited mission task gets no automatic offer, the board's Reassign… is the way | `crates/vc-host/src/handoff_tests.rs`; `crates/vc-agents/src/tests.rs` `limit_failures_are_rate_limit_errors_and_others_stay_vendor_errors`; Playwright `e2e/routing.spec.ts` |
 | D Connection failure: desktop stays responsive, local sessions available, remote sessions recover known state | Implemented | Remote daemon outlives the connection; the UI follows the host's SSH reconnect with backoff, shows the last diagnostic, offers Work Locally; same `instanceId` continues the turn, a new one shows it interrupted | Text streamed during the gap is not replayed until the final message; `host.eventsLost` is not handled by every view. Unverified on: desktop webview, `systemd --user`, a separate machine | Playwright `e2e/remote.spec.ts` (SSH cut twice, remote service ended once), `e2e/reconnect.spec.ts`; `cargo test -p viscosityd`; Vitest `reconnect.test.ts`, `eventLog.test.ts`, `AgentUI.test.ts` |
 | E Devin: delegate a GitHub issue, inspect real cloud-session status and artifacts | Partial | Devin API account (key in the credential store, organisation id), issue URL validated, prompt shown and spend confirmed against the named account, cloud session created, polled, listed with status as reported, pull requests, structured output, ACUs, messages, send, terminate | Live verification is Blocked without a Devin `cog_` key; GitHub issue references through `gh` (4b); audit record (4a) | `e2e/devin.spec.ts` and `crates/vc-host/src/devin_tests.rs` against a local conformance server only |
@@ -377,23 +377,23 @@ events and what the host observes in the source's working directory
 
 | Requirement | Status | Evidence | Package | Notes |
 | --- | --- | --- | --- | --- |
-| Dedicated visual workspace of all active agents | Planned | — | 3c | Only a per-mission board and an "Active sessions" link list exist |
-| Per agent: provider | Partial | `src/features/missions/MissionGraph.tsx` | 3c | Mission tasks only |
-| Per agent: model | Planned | — | 3c | |
-| Per agent: current task | Partial | `MissionGraph.tsx` | 3c | Mission tasks only |
-| Per agent: execution environment | Planned | — | 3c | |
-| Per agent: session state | Partial | `MissionGraph.tsx` | 3c | Mission tasks only |
-| Per agent: recent actions | Partial | `src/features/timeline/Timeline.tsx` | 3c | Separate, workspace-scoped tab |
-| Per agent: files changed | Partial | `src/features/missions/MissionTaskDetail.tsx` | 3c | Mission tasks only |
-| Per agent: progress based on actual milestones | Partial | `src/features/missions/MissionBoard.tsx` (merged / total) | 3c | Per mission |
-| Per agent: elapsed time | Partial | `MissionGraph.tsx` | 3c | Active mission step only |
-| Per agent: errors | Partial | `MissionTaskDetail.tsx` | 3c | Mission tasks only |
-| Per agent: available usage | Planned | — | 3c | |
-| Select an agent for its detailed session | Partial | `MissionTaskDetail.tsx` (conversation button) | 3c | |
+| Dedicated visual workspace of all active agents | Implemented | `agents.overview`; `src/features/dashboard/Dashboard.tsx`; `three_agents_in_three_worktrees_report_their_own_files_milestones_and_validation` (`vc-host/src/overview_tests.rs`); Playwright `e2e/dashboard.spec.ts` | 3c | Standalone sessions, mission planners/implementers/reviewers, arena contestants, shadow reviews and tracked Devin sessions, active or updated in the last 24 hours, every workspace of the host; paged, refreshed by `agents.overviewChanged` |
+| Per agent: provider | Implemented | adapter name and integration kind on each row; `three_agents_in_three_worktrees_report_their_own_files_milestones_and_validation` (`vc-host/src/overview_tests.rs`); Playwright `e2e/dashboard.spec.ts` | 3c | |
+| Per agent: model | Implemented | session model, else the vendor's `sessionStarted` model, else "Unavailable" | 3c | |
+| Per agent: current task | Implemented | mission task title or the session's first prompt | 3c | |
+| Per agent: execution environment | Implemented | host machine name (the server's when the dashboard runs on a remote workspace), "Devin cloud"; worktree and branch | 3c | |
+| Per agent: session state | Implemented | session lifecycle; Devin's own status | 3c | |
+| Per agent: recent actions | Implemented | last three tool calls, commands and file edits from the event log; `overview_migration_keeps_v19_sessions_and_pages_active_and_recent_agents` | 3c | Stand-ins that write files without tool events show "None recorded" |
+| Per agent: files changed | Implemented | `vc_git::Git::diff_stat` (one `git diff --raw --numstat` and one `git ls-files --others` per directory on the page); `diff_stat_lists_commits_working_changes_and_untracked_files_against_a_base` | 3c | Sessions sharing the workspace checkout show the same directory's changes; a workspace below the repository top reads "Unavailable" |
+| Per agent: progress based on actual milestones | Implemented | `milestoneText` (`src/features/dashboard/model.test.ts`); mission tasks (`a_task_completed_by_review_approval_has_no_validation_step`) and arena contestants including their merge (`arena_isolates_worktrees_and_records_outcomes_pick_merge_cleanup`) | 3c | "N of M steps: …"; agents without a pipeline show their state only |
+| Per agent: elapsed time | Implemented | time since the newest turn's prompt; finished turns show its duration | 3c | |
+| Per agent: errors | Implemented | the newest turn's error, else the task's or contestant's error | 3c | |
+| Per agent: available usage | Implemented | reported tokens and cost summed per session (migration 0020 index), Devin ACUs; otherwise "Unavailable" | 3c | Remaining allowance stays in Subscription Stack |
+| Select an agent for its detailed session | Implemented | `dashboard.openAgent` (conversation, mission task detail, Devin view) | 3c | Agents of another workspace are shown but open in their workspace |
 | Task-dependency visualization | Implemented | `MissionGraph.tsx`; `e2e/missions.spec.ts` | — | |
 | One-click navigation to changed files and diffs | Implemented | `MissionTaskDetail.tsx:85-98` | — | |
-| Unified activity timeline | Implemented | `crates/vc-store/src/timeline.rs` (test); `Timeline.tsx` | — | Workspace-scoped |
-| Intervene, approve, pause, cancel | Partial | `MissionBoard.tsx`; `MissionTaskDetail.tsx` (retry in place, reassign, rebuild, accept out-of-scope changes) | 3c | Per mission and per stopped task; a running task's turn is stopped from its conversation, not from the board |
+| Unified activity timeline | Implemented | `crates/vc-store/src/timeline.rs` (test); `Timeline.tsx`; dashboard Activity panel | 3c | `timeline.query` without `workspaceId` reads every workspace |
+| Intervene, approve, pause, cancel | Implemented | dashboard commands `dashboard.allow`/`deny`/`pauseMission`/`resumeMission`/`cancelMission`/`cancelTurn`/`handOff`/`openTerminal`; Playwright `e2e/dashboard.spec.ts` (each one, against an ACP stand-in and mission stand-ins) | 3c | |
 | No arbitrary progress percentages | Implemented | `MissionBoard.tsx` | — | Audit search for percentages in missions, arena, workflows found none |
 
 ## §10 Usage and subscription manager
@@ -472,11 +472,11 @@ taste are Unverified until the owner reviews the application.
 | Bottom panel: output | Partial | `src/features/lsp/components.tsx` | None | Shown only when the host reports the LSP capability |
 | Bottom panel: problems | Partial | same | None | Same condition |
 | Bottom panel: logs | Planned | — | None | |
-| Bottom panel: test results | Partial | `src/features/health/HealthPanel.tsx` | None | An editor tab, not a bottom-panel tab |
+| Bottom panel: test results | Partial | `src/features/health/HealthPanel.tsx`; dashboard Test Results panel (`e2e/dashboard.spec.ts`) | 3c | Validation runs of mission tasks and arena contestants in the dashboard's bottom panel; not a tab of the IDE bottom panel |
 | Reuse existing editor and terminal | Implemented | `docs/ARCHITECTURE.md` §12.1 | — | |
 | Resizable panes | Partial | settings `layout.*` | None | The agent-panel splitter is pointer-only |
 | Keyboard shortcuts | Implemented | `src/shell/keybindings.ts` (tests) | — | |
-| Saved layouts | Partial | settings `layout.*` | None | Sizes persist; no named layouts |
+| Saved layouts | Partial | settings `layout.*`; dashboard sizes in workspace state `dashboard` | 3c | Sizes persist; no named layouts |
 | Persistent workspace state | Partial | `src/features/workspace/workspaceState.ts`; `groups.test.ts` | None | The active sidebar view and the bottom-panel choice are not persisted |
 | Virtualized lists for large histories | Partial | `Timeline.tsx:216` (VirtualList) | None | Timeline and search are virtualized; conversation and session list are not |
 | Never block the UI on backend work | Unverified | `crates/vc-host/src/lib.rs` (`spawn_blocking`) | 4c | No measurement of rendering under a long event stream |

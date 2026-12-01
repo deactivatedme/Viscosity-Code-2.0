@@ -39,7 +39,8 @@ import { MissionForm } from "../missions/MissionForm";
 import { RefDiffPane } from "../missions/RefDiffPane";
 import { missionStore } from "../missions/MissionUI";
 import type { MissionUI } from "../missions/MissionUI";
-import { describeTab, editableTab, workspaceFile } from "./tabs";
+import { describeTab, editableTab, readRefDiff, workspaceFile } from "./tabs";
+import { Dashboard } from "../dashboard/Dashboard";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { ImagePreview } from "./ImagePreview";
@@ -79,6 +80,7 @@ function Tab({
     "arena-new": "Compare Agents",
     "arena-scoreboard": "Arena Scoreboard",
     timeline: "Agent Timeline",
+    dashboard: "Agents Dashboard",
     "checkpoint-diff": "Checkpoint Diff",
   };
   const doc = editorStore((state) => state.documents.get(tabInfo.path));
@@ -108,7 +110,10 @@ function Tab({
               : tabInfo.kind === "mission"
                 ? (missionName ?? "Mission")
                 : tabInfo.kind === "ref-diff"
-                  ? name + " (Task Diff)"
+                  ? name +
+                    (readRefDiff(path)?.head
+                      ? " (Task Diff)"
+                      : " (Working Tree)")
                   : tabInfo.kind === "git-diff"
                     ? `${name} (${tabInfo.staged ? "Index" : "Working Tree"})`
                     : tabInfo.kind === "diff"
@@ -484,6 +489,8 @@ function EditorGroup({
           <Scoreboard editor={session} />
         ) : tab?.kind === "timeline" ? (
           <Timeline editor={session} agents={agents} missions={missions} />
+        ) : tab?.kind === "dashboard" ? (
+          <Dashboard editor={session} agents={agents} missions={missions} />
         ) : tab?.kind === "checkpoint-diff" && path ? (
           <CheckpointDiffPane
             key={path}

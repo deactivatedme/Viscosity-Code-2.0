@@ -20,7 +20,7 @@ import type { MissionUI } from "../missions/MissionUI";
 import { missionStore } from "../missions/MissionUI";
 import { showCheckpoint } from "../checkpoints/Checkpoints";
 import { gitPath } from "../git/status";
-import { showError } from "../../shell/toasts";
+import { showError, showToast } from "../../shell/toasts";
 import { useAction } from "../../shell/useAction";
 import styles from "./timeline.module.css";
 import { lifecycleText } from "../agents/sessionFacts";
@@ -75,13 +75,18 @@ export function Timeline({
   editor,
   agents,
   missions,
+  allWorkspaces = false,
 }: {
   editor: EditorSession;
   agents?: AgentUI;
   missions?: MissionUI;
+  /** Every agent's activity, whatever its workspace (the dashboard's activity panel). */
+  allWorkspaces?: boolean;
 }) {
   const host = editor.connection,
-    workspaceId = editor.workspace.id;
+    workspaceId = allWorkspaces ? undefined : editor.workspace.id;
+  // Two timelines can be open at once: each registers its own commands.
+  const scope = allWorkspaces ? "dashboard.timeline" : "timeline";
   const [kinds, setKinds] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [entries, setEntries] = useState<TimelineEntry[]>([]);
@@ -130,7 +135,7 @@ export function Timeline({
       host.on("missions.log", refresh),
       host.on("host.eventsLost", refresh),
       host.on("checkpoints.changed", ({ workspaceId: id }) => {
-        if (id === workspaceId) refresh();
+        if (!workspaceId || id === workspaceId) refresh();
       }),
     ];
     refresh();
@@ -141,7 +146,7 @@ export function Timeline({
     };
   }, [host, workspaceId, kinds, text]);
   const more = useAction(
-    "timeline.more",
+    `${scope}.more`,
     "Load Older Entries",
     "Timeline",
     async () => {
@@ -159,6 +164,11 @@ export function Timeline({
     },
   );
   async function open(entry: TimelineEntry) {
+    // An entry of another workspace opens in that workspace, not here.
+    if (entry.workspaceId !== editor.workspace.id)
+      return void showToast(
+        "This entry belongs to another workspace. Open that workspace to see it.",
+      );
     if (entry.kind === "file_change" && entry.path) {
       const path = entry.path;
       editor.open(
@@ -184,7 +194,7 @@ export function Timeline({
   const lines = rows(entries);
   const openKey = active >= 0 && lines[active];
   const invoke = useAction(
-    "timeline.openEntry",
+    `${scope}.openEntry`,
     "Open Timeline Entry",
     "Timeline",
     async () => {
@@ -192,8 +202,11 @@ export function Timeline({
     },
   );
   return (
-    <section className={styles.timeline} aria-label="Agent Timeline">
-      <h2>Agent Timeline</h2>
+    <section
+      className={styles.timeline}
+      aria-label={allWorkspaces ? "Activity of all agents" : "Agent Timeline"}
+    >
+      {!allWorkspaces && <h2>Agent Timeline</h2>}
       <div className={styles.filters}>
         <TextInput
           aria-label="Search timeline"
@@ -255,6 +268,7 @@ export function Timeline({
           )?.title;
           return (
             <TimelineRow
+              scope={scope}
               entry={entry}
               index={index}
               active={active === index}
@@ -263,6 +277,7 @@ export function Timeline({
                 session && lifecycleText(session, false),
                 mission,
                 entry.taskKey,
+                entry.workspaceId !== editor.workspace.id && "Other workspace",
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -280,12 +295,14 @@ export function Timeline({
   );
 }
 function TimelineRow({
+  scope,
   entry,
   index,
   active,
   secondary,
   open,
 }: {
+  scope: string;
   entry: TimelineEntry;
   index: number;
   active: boolean;
@@ -293,7 +310,7 @@ function TimelineRow({
   open(): Promise<void>;
 }) {
   const action = useAction(
-    `timeline.entry:${entry.id}`,
+    `${scope}.entry:${entry.id}`,
     "Open Timeline Entry",
     "Timeline",
     open,

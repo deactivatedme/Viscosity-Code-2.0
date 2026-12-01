@@ -57,6 +57,9 @@ import type { ArenaSummary } from "./generated/ArenaSummary";
 import type { ReviewStart } from "./generated/ReviewStart";
 import type { ReviewStarted } from "./generated/ReviewStarted";
 import type { TimelineQuery } from "./generated/TimelineQuery";
+import type { AgentOverview } from "./generated/AgentOverview";
+import type { AgentOverviewChanged } from "./generated/AgentOverviewChanged";
+import type { AgentOverviewParams } from "./generated/AgentOverviewParams";
 import type { ShareStart } from "./generated/ShareStart";
 import type { ShareState } from "./generated/ShareState";
 import type { ShareStatus } from "./generated/ShareStatus";
@@ -452,6 +455,7 @@ export interface Methods {
   "agents.handoff": { params: AgentHandoffParams; result: AgentSession };
   "agents.handoffPreview": { params: AgentSessionId; result: HandoffPackage };
   "agents.handoffs": { params: AgentSessionId; result: HandoffList };
+  "agents.overview": { params: AgentOverviewParams; result: AgentOverview };
   "servers.list": { params: Empty; result: ServerProfile[] };
   "servers.create": { params: ServerOptions; result: ServerProfile };
   "servers.update": { params: ServerUpdate; result: ServerProfile };
@@ -651,6 +655,7 @@ export interface Events {
   "share.proposal": ShareProposal;
   /** A tracked Devin cloud session changed; `id: null` means it is no longer tracked. */
   "devin.sessionChanged": DevinSessionChanged;
+  "agents.overviewChanged": AgentOverviewChanged;
   /** Sent by a transport that dropped events for this client: refetch what is shown. */
   "host.eventsLost": EventsLost;
 }

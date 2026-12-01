@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use vc_protocol::{ArenaContestant, ArenaDetails, ArenaScore, ArenaSummary};
 
 const SUMMARY: &str = "id,workspace_id,prompt,base_sha,validation_json,status,created_at,finished_at,picked_contestant,pick_note";
-const CONTESTANTS: &str = "idx,adapter_id,adapter_name,model,permission_mode,session_id,worktree_path,branch,commit_sha,status,error,duration_ms,files_changed,additions,deletions,validation_json,usage_json";
+pub(crate) const CONTESTANTS: &str = "idx,adapter_id,adapter_name,model,permission_mode,session_id,worktree_path,branch,commit_sha,status,error,duration_ms,files_changed,additions,deletions,validation_json,usage_json";
 fn read_json<T: serde::de::DeserializeOwned>(
     row: &Row<'_>,
     index: usize,
@@ -34,7 +34,7 @@ fn summary(row: &Row<'_>) -> rusqlite::Result<ArenaSummary> {
         pick_note: row.get(9)?,
     })
 }
-fn contestant(row: &Row<'_>) -> rusqlite::Result<ArenaContestant> {
+pub(crate) fn contestant(row: &Row<'_>) -> rusqlite::Result<ArenaContestant> {
     Ok(ArenaContestant {
         idx: row.get(0)?,
         adapter_id: row.get(1)?,
@@ -177,6 +177,13 @@ impl Store {
         self.connection.execute(
             "UPDATE arenas SET picked_contestant=?2,pick_note=?3 WHERE id=?1",
             params![id, index, note],
+        )?;
+        Ok(())
+    }
+    pub fn arena_merged(&self, id: &str, index: u32, sha: &str) -> Result<()> {
+        self.connection.execute(
+            "UPDATE arena_contestants SET merge_sha=?3 WHERE arena_id=?1 AND idx=?2",
+            params![id, index, sha],
         )?;
         Ok(())
     }

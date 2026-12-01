@@ -4,6 +4,7 @@ import {
   FolderOpen,
   GitBranch,
   Layers,
+  LayoutDashboard,
   Network,
   Plus,
   Search,
@@ -118,6 +119,14 @@ export function ChatNav({
               </button>
             );
           })}
+          <button
+            type="button"
+            disabled={!workspace}
+            onClick={() => void runCommand("dashboard.open")}
+          >
+            <LayoutDashboard size={16} />
+            <span>Agents Dashboard</span>
+          </button>
         </nav>
       )}
     </header>

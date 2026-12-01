@@ -10,6 +10,19 @@ import { readRefDiff } from "../editor/tabs";
 import { gitPath } from "../git/status";
 import styles from "./missions.module.css";
 
+/** The file as it is on disk: an empty head means the working tree, not a commit. */
+async function workingTree(session: EditorSession, path: string) {
+  try {
+    const file = await session.connection.call("fs.readFile", { path });
+    return { content: file.content, binary: false };
+  } catch (error) {
+    const code = HostError.from(error).code;
+    if (code === "not_found") return { content: "", binary: false };
+    if (code === "binary_file") return { content: null, binary: true };
+    throw error;
+  }
+}
+
 export function RefDiffPane({
   session,
   group,
@@ -36,11 +49,13 @@ export function RefDiffPane({
         ref: ref.base,
         path: ref.original,
       }),
-      session.connection.call("git.fileAtRef", {
-        root: ref.root,
-        ref: ref.head,
-        path: ref.path,
-      }),
+      ref.head
+        ? session.connection.call("git.fileAtRef", {
+            root: ref.root,
+            ref: ref.head,
+            path: ref.path,
+          })
+        : workingTree(session, gitPath(ref.root, ref.path)),
       loadMonaco(),
     ])
       .then(([original, modified, monaco]) => {

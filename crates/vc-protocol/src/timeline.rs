@@ -5,7 +5,10 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct TimelineQuery {
-    pub workspace_id: String,
+    /// Absent: every workspace (the dashboard's activity across all agents).
+    #[serde(default)]
+    #[ts(optional)]
+    pub workspace_id: Option<String>,
     #[ts(optional)]
     pub kinds: Option<Vec<String>>,
     #[ts(optional)]
@@ -35,6 +38,8 @@ pub struct TimelineEntry {
     pub task_key: Option<String>,
     pub path: Option<String>,
     pub checkpoint_id: Option<String>,
+    /// The workspace the entry belongs to; an all-workspace query mixes them.
+    pub workspace_id: String,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

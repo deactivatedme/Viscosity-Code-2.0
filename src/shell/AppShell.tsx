@@ -55,6 +55,7 @@ import {
   Files,
   GitBranch,
   Layers,
+  LayoutDashboard,
   Search,
   Server,
   Workflow,
@@ -369,6 +370,12 @@ export function AppShell({
       category: "Timeline",
       run: () => next.openTimeline(),
     });
+    const stopDashboard = registerCommand({
+      id: "dashboard.open",
+      title: "Open Agents Dashboard",
+      category: "Agents Dashboard",
+      run: () => next.openDashboard(),
+    });
     const stopArena = registerCommand({
       id: "arena.new",
       title: "Compare Agents…",
@@ -414,6 +421,7 @@ export function AppShell({
       stopHealth?.();
       stopIntelligence?.();
       stopTimeline();
+      stopDashboard();
       stopArena();
       stopScoreboard();
       gitSession?.dispose();
@@ -1282,6 +1290,14 @@ export function AppShell({
                 <Workflow size={18} />
               </IconButton>
             )}
+            <IconButton
+              className={styles.railButton}
+              label="Agents Dashboard"
+              disabled={!workspace}
+              onClick={() => void runCommand("dashboard.open")}
+            >
+              <LayoutDashboard size={18} />
+            </IconButton>
             {hasStack && (
               <IconButton
                 className={styles.railButton}

@@ -10,6 +10,8 @@ mod handoffs;
 mod health;
 mod memory;
 mod missions;
+mod overview;
+pub use overview::OverviewQuery;
 mod servers;
 mod timeline;
 mod usage;
@@ -117,6 +119,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         19,
         "0019_mission_task_spec.sql",
         include_str!("../migrations/0019_mission_task_spec.sql"),
+    ),
+    (
+        20,
+        "0020_agent_overview.sql",
+        include_str!("../migrations/0020_agent_overview.sql"),
     ),
 ];
 

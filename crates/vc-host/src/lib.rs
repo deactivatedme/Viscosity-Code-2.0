@@ -17,6 +17,7 @@ mod lsp_results;
 mod memory;
 mod missions;
 mod ordering;
+mod overview;
 mod processes;
 pub use ordering::{ConnectionOrder, MAX_IN_FLIGHT};
 mod remote;
@@ -218,6 +219,7 @@ handlers! {
     "agents.handoff" => agents_handoff,
     "agents.handoffPreview" => agents_handoff_preview,
     "agents.handoffs" => agents_handoffs,
+    "agents.overview" => agents_overview,
     "servers.list" => servers_list,
     "servers.create" => servers_create,
     "servers.update" => servers_update,
@@ -649,6 +651,7 @@ impl Host {
             "collab.externalChange",
             "share.proposal",
             DEVIN_CHANGED,
+            overview::OVERVIEW_CHANGED,
             // Delivered by a transport, never sent on the bus.
             EVENTS_LOST,
         ]
@@ -688,6 +691,7 @@ impl Host {
                 Self::watch_health(&host);
                 Self::watch_index(&host);
                 Self::watch_devin(&host);
+                Self::watch_overview(&host);
             }
         });
         let (_, handler) = METHODS
@@ -1272,6 +1276,9 @@ mod tests;
 // integration is not exercised on Windows.
 #[cfg(all(test, unix))]
 mod mission_tests;
+
+#[cfg(all(test, unix))]
+mod overview_tests;
 
 #[cfg(test)]
 mod review_tests;

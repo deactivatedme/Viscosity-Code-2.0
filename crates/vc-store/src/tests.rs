@@ -1401,7 +1401,7 @@ fn handoff_migration_keeps_v17_handoffs_and_lists_new_ones_from_both_sessions() 
         assert_eq!(listed[0].initiator, "fallback");
         let timeline = store
             .timeline(TimelineQuery {
-                workspace_id: "w".into(),
+                workspace_id: Some("w".into()),
                 kinds: Some(vec!["handoff".into()]),
                 text: None,
                 session_id: Some(id.into()),
@@ -1490,4 +1490,276 @@ fn task_spec_migration_keeps_v18_tasks_and_stores_the_task_contract() {
     assert_eq!(task.out_of_scope, ["docs/x.md"]);
     assert_eq!(task.previous_sessions, ["s1"]);
     assert_eq!(store.open_missions().unwrap().len(), 1);
+}
+
+#[test]
+fn overview_migration_keeps_v19_sessions_and_pages_active_and_recent_agents() {
+    use vc_protocol::*;
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("state.db");
+    let earlier = Connection::open(&file).unwrap();
+    earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    for (version, name, sql) in &MIGRATIONS[..19] {
+        earlier.execute_batch(sql).unwrap();
+        earlier
+            .execute(
+                "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                params![version, name],
+            )
+            .unwrap();
+    }
+    let now = timestamp();
+    let session = |id: &str, workspace: &str, status: &str, created: &str, updated: &str| {
+        format!("INSERT INTO agent_sessions (id,workspace_id,adapter_id,title,permission_mode,cwd,status,created_at,updated_at)
+            VALUES('{id}','{workspace}','codex','T','default','/nowhere','{status}','{created}','{updated}');")
+    };
+    earlier
+        .execute_batch(&format!(
+            "INSERT INTO workspaces VALUES ('w','/a','a','old','{{}}');
+             INSERT INTO workspaces VALUES ('v','/b','b','old','{{}}');
+             {}{}{}{}",
+            session(
+                "old",
+                "w",
+                "idle",
+                "2020-01-01T00:00:00Z",
+                "2020-01-01T00:00:00Z"
+            ),
+            session(
+                "waiting",
+                "w",
+                "awaiting_permission",
+                "2020-01-02T00:00:00Z",
+                "2020-01-02T00:00:00Z"
+            ),
+            session("recent", "v", "idle", "2020-01-03T00:00:00Z", &now),
+            session("newest", "w", "running", "2020-01-04T00:00:00Z", &now),
+        ))
+        .unwrap();
+    for (seq, kind, payload) in [
+        (
+            1,
+            "userMessage",
+            json!({"type":"userMessage","text":"Fix the build","context":[]}),
+        ),
+        (
+            2,
+            "toolStarted",
+            json!({"type":"toolStarted","toolCallId":"a","name":"Bash","title":"cargo build","input":{}}),
+        ),
+        (
+            3,
+            "toolFinished",
+            json!({"type":"toolFinished","toolCallId":"a","status":"ok","fileChanges":[{"path":"src/lib.rs","kind":"update"}]}),
+        ),
+        (
+            4,
+            "toolStarted",
+            json!({"type":"toolStarted","toolCallId":"b","name":"Read","title":"","input":{}}),
+        ),
+        (
+            5,
+            "permissionRequested",
+            json!({"type":"permissionRequested","requestId":"r1","toolName":"Bash","title":"Allow rm","input":{},"options":[]}),
+        ),
+    ] {
+        earlier
+            .execute(
+                "INSERT INTO agent_events VALUES ('waiting',?1,'2020-01-02T00:00:00Z',?2,?3)",
+                params![seq, kind, payload.to_string()],
+            )
+            .unwrap();
+    }
+    earlier.execute("INSERT INTO usage_records(ts,session_id,adapter_id,provenance,input_tokens,output_tokens,cost_usd,cost_provenance)
+        VALUES('t','waiting','codex','reported',10,5,0.5,'estimated'),('t','waiting','codex','reported',3,NULL,NULL,NULL)", []).unwrap();
+    drop(earlier);
+    let store = Store::open(&file).unwrap();
+    for index in [
+        "agent_sessions_by_created",
+        "usage_records_by_session",
+        "arena_contestants_by_session",
+    ] {
+        let exists: bool = store
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name=?1)",
+                [index],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(exists, "{index}");
+    }
+    let query = |before: Option<(&str, &str)>, limit, ids: Option<Vec<String>>| {
+        let (items, more) = store
+            .agent_overview(&OverviewQuery {
+                before: before.map(|(ts, _)| ts.into()),
+                before_id: before.map(|(_, id)| id.into()),
+                limit,
+                ids,
+            })
+            .unwrap();
+        (
+            items.into_iter().map(|item| item.row).collect::<Vec<_>>(),
+            more,
+        )
+    };
+    // Active or recent agents, newest first, across workspaces; the idle old one is left out.
+    let (rows, more) = query(None, 50, None);
+    let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, ["newest", "recent", "waiting"]);
+    assert!(!more);
+    let (first, more) = query(None, 2, None);
+    assert!(more);
+    let last = first.last().unwrap();
+    let (rest, more) = query(Some((&last.created_at, &last.id)), 2, None);
+    assert_eq!(
+        rest.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["waiting"]
+    );
+    assert!(!more);
+    let waiting = &rest[0];
+    assert_eq!(waiting.source, AgentSource::Standalone);
+    assert_eq!(
+        waiting.lifecycle,
+        Some(SessionLifecycle::WaitingForApproval)
+    );
+    assert_eq!(waiting.task.as_deref(), Some("Fix the build"));
+    assert!(waiting.milestones.is_none());
+    let actions: Vec<_> = waiting
+        .actions
+        .iter()
+        .map(|a| (a.kind.as_str(), a.title.as_str()))
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            ("tool", "Read"),
+            ("file_edit", "src/lib.rs"),
+            ("command", "cargo build")
+        ]
+    );
+    let pending = waiting.pending_permission.as_ref().unwrap();
+    assert_eq!(
+        (pending.request_id.as_str(), pending.title.as_str()),
+        ("r1", "Allow rm")
+    );
+    let usage = waiting.usage.as_ref().unwrap();
+    assert_eq!(
+        (usage.input_tokens, usage.output_tokens),
+        (Some(13), Some(5))
+    );
+    assert_eq!(usage.cost_usd, Some(0.5));
+    assert_eq!(usage.cost_provenance, Some(Provenance::Estimated));
+    assert_eq!(
+        waiting.turn_started_at.as_deref(),
+        Some("2020-01-02T00:00:00Z")
+    );
+    assert!(rows[0].usage.is_none());
+    // Asked by id, an old row is returned too; a deleted one is not.
+    let (rows, _) = query(None, 50, Some(vec!["old".into(), "gone".into()]));
+    assert_eq!(
+        rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["old"]
+    );
+    // Asked by id, the rows are read by primary key, not by scanning every session.
+    let plan: Vec<String> = store
+        .connection
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN {} WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY created_at DESC, id DESC",
+            crate::agents::SESSION
+        ))
+        .unwrap()
+        .query_map(["[\"old\"]"], |r| r.get(3))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(
+        plan.iter()
+            .any(|step| step.starts_with("SEARCH agent_sessions")),
+        "{plan:?}"
+    );
+    assert!(
+        !plan
+            .iter()
+            .any(|step| step.starts_with("SCAN agent_sessions")),
+        "{plan:?}"
+    );
+    // A merged arena contestant's merge commit has a column.
+    store
+        .connection
+        .prepare("SELECT merge_sha FROM arena_contestants")
+        .unwrap();
+    // A shadow review and a tracked Devin cloud session are rows too, without a pipeline.
+    store
+        .connection
+        .execute_batch(&format!(
+            "INSERT INTO agent_sessions (id,workspace_id,adapter_id,title,permission_mode,cwd,status,created_at,updated_at,review_of,task_kind)
+               VALUES('review','w','codex','Review','read-only','/nowhere','idle','2020-01-05T00:00:00Z','{now}','newest','review');
+             INSERT INTO provider_accounts (id,provider,alias,auth_method,metered,created_at,updated_at)
+               VALUES('acct','devin','Team Devin','api_key',1,'t','t');"
+        ))
+        .unwrap();
+    store
+        .devin_track(
+            &DevinSession {
+                id: None,
+                account_id: "acct".into(),
+                session_id: "d1".into(),
+                url: "https://app.devin.ai/sessions/d1".into(),
+                title: Some("Port the parser".into()),
+                prompt: None,
+                status: "running".into(),
+                status_detail: None,
+                lifecycle: None,
+                environment: String::new(),
+                acus_consumed: Some(1.5),
+                acus_provenance: None,
+                created_at: Some("2020-01-06T00:00:00Z".into()),
+                updated_at: None,
+                pull_requests: Vec::new(),
+                structured_output: None,
+                polled_at: None,
+                poll_error: None,
+            },
+            true,
+            &crate::now(),
+        )
+        .unwrap();
+    let (rows, _) = query(None, 50, None);
+    let review = rows.iter().find(|row| row.id == "review").unwrap();
+    assert_eq!(review.source, AgentSource::Review);
+    assert!(review.milestones.is_none() && review.role.is_none());
+    let devin = rows.iter().find(|row| row.id == "devin:acct:d1").unwrap();
+    assert_eq!(devin.source, AgentSource::Devin);
+    assert_eq!(devin.environment.as_deref(), Some("Devin cloud"));
+    assert_eq!(devin.task.as_deref(), Some("Port the parser"));
+    assert_eq!(devin.usage.as_ref().and_then(|u| u.acus), Some(1.5));
+    assert!(devin.milestones.is_none() && devin.files.is_none());
+    let (rows, _) = query(None, 50, Some(vec!["devin:acct:d1".into()]));
+    assert_eq!(
+        rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["devin:acct:d1"]
+    );
+    // The activity timeline reads every workspace when none is named.
+    let timeline = |workspace: Option<&str>| {
+        store
+            .timeline(TimelineQuery {
+                workspace_id: workspace.map(str::to_owned),
+                kinds: Some(vec!["command".into()]),
+                text: None,
+                session_id: None,
+                mission_id: None,
+                before: None,
+                before_id: None,
+                limit: None,
+            })
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|entry| entry.workspace_id)
+            .collect::<Vec<_>>()
+    };
+    // Each entry names its workspace, so a mixed list can tell which ones this one can open.
+    assert_eq!(timeline(Some("v")), Vec::<String>::new());
+    assert_eq!(timeline(None), ["w"]);
 }

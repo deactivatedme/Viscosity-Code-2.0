@@ -305,6 +305,7 @@
     "agents.handoff",
     "agents.handoffPreview",
     "agents.handoffs",
+    "agents.overview",
     "servers.list",
     "servers.create",
     "servers.connections",

@@ -191,6 +191,7 @@ export function restoreGroups(
               kind === "architecture-map" ||
               kind === "project-memory" ||
               kind === "workflows" ||
+              kind === "dashboard" ||
               kind === "devin") &&
             path === ""
           )

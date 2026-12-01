@@ -248,6 +248,15 @@ export class EditorSession extends EditorDisk {
     this.select(key, group?.id ?? this.layout.activeGroupId);
   }
 
+  openDashboard() {
+    const key = tabKey("dashboard", "");
+    this.select(
+      key,
+      this.layout.groups.find((group) => group.tabs.includes(key))?.id ??
+        this.layout.activeGroupId,
+    );
+  }
+
   openTimeline() {
     const key = tabKey("timeline", "");
     this.select(

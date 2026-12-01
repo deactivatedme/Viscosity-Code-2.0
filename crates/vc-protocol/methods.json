@@ -116,6 +116,7 @@
     "agents.handoff",
     "agents.handoffPreview",
     "agents.handoffs",
+    "agents.overview",
     "servers.list",
     "servers.create",
     "servers.update",
@@ -296,6 +297,7 @@
     "collab.externalChange",
     "share.proposal",
     "devin.sessionChanged",
+    "agents.overviewChanged",
     "host.eventsLost"
   ]
 }

@@ -158,6 +158,7 @@ async fn arena_isolates_worktrees_and_records_outcomes_pick_merge_cleanup() {
     fixture.standins().await;
     fs::write(fixture.root.join("uncommitted.txt"), "keep me").unwrap();
     let before = fixture.snapshot();
+    let mut events = fixture.host.subscribe();
     let created = fixture
         .launch(
             "Make a fixture change",
@@ -173,6 +174,52 @@ async fn arena_isolates_worktrees_and_records_outcomes_pick_merge_cleanup() {
     let final_state = fixture.finished(&id, Duration::from_secs(18)).await;
     assert_eq!(fixture.snapshot(), before);
     assert!(!fixture.root.join("first.txt").exists());
+    // Results are stored after the contestants' turns: the overview names the arena.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let envelope = events.recv().await.unwrap();
+            if envelope.event == "agents.overviewChanged"
+                && envelope.payload["arenaIds"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(id))
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("agents.overviewChanged naming the arena");
+    let winner = &final_state.contestants[0].session_id;
+    let fixture = &fixture;
+    let contestant = |reached: bool| async move {
+        let page: AgentOverview = serde_json::from_value(
+            fixture
+                .call("agents.overview", json!({"ids":[winner]}))
+                .await,
+        )
+        .unwrap();
+        let row = page.rows.into_iter().next().unwrap();
+        assert_eq!(row.source, AgentSource::Arena);
+        let steps: Vec<_> = row
+            .milestones
+            .unwrap()
+            .into_iter()
+            .map(|step| (step.step, step.reached, step.exit_code))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                (MilestoneStep::TurnStarted, true, None),
+                (MilestoneStep::FirstOutput, true, None),
+                (MilestoneStep::Committed, true, None),
+                (MilestoneStep::Validated, true, Some(0)),
+                (MilestoneStep::Merged, reached, None),
+            ]
+        );
+        assert_eq!(row.validation.unwrap().exit_code, Some(0));
+    };
+    contestant(false).await;
     let results = &final_state.contestants;
     assert_eq!(
         results
@@ -223,6 +270,7 @@ async fn arena_isolates_worktrees_and_records_outcomes_pick_merge_cleanup() {
         fs::read_to_string(fixture.root.join("first.txt")).unwrap(),
         "first\n"
     );
+    contestant(true).await;
     assert!(!fixture.root.join("second.txt").exists());
     let results = fixture
         .call("arena.cleanup", json!({"arenaId":id,"confirm":true}))

@@ -119,6 +119,7 @@ const methods = {
   "agents.handoff": true,
   "agents.handoffPreview": true,
   "agents.handoffs": true,
+  "agents.overview": true,
   "servers.list": true,
   "servers.create": true,
   "servers.update": true,
@@ -300,6 +301,7 @@ const events = {
   "collab.externalChange": true,
   "share.proposal": true,
   "devin.sessionChanged": true,
+  "agents.overviewChanged": true,
   "host.eventsLost": true,
 } satisfies Record<keyof Events, true>;
 

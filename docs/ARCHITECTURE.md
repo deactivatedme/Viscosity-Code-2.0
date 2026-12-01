@@ -129,7 +129,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | Unordered (pty) | `pty.shells`, `pty.spawn`, `pty.list` |
 | Unordered (search) | `search.listFiles`, `search.start`, `search.cancel`, `search.replace` |
 | Unordered (backgrounds) | `backgrounds.list`, `backgrounds.add`, `backgrounds.get`, `backgrounds.remove` |
-| Unordered (agents) | `agents.adapters`, `agents.createSession`, `agents.listSessions`, `agents.getSession`, `agents.deleteAllSessions`, `agents.exportSession`, `agents.searchSessions`, `agents.handoff`, `agents.handoffPreview`, `agents.handoffs` |
+| Unordered (agents) | `agents.adapters`, `agents.createSession`, `agents.listSessions`, `agents.getSession`, `agents.deleteAllSessions`, `agents.exportSession`, `agents.searchSessions`, `agents.handoff`, `agents.handoffPreview`, `agents.handoffs`, `agents.overview` |
 | Unordered (git) | `git.info`, `git.status`, `git.diffFile`, `git.branches`, `git.log`, `git.diffRefs`, `git.fileAtRef`, `git.worktrees`, `git.mergeCheck` |
 | Unordered (crews) | `crews.list`, `crews.save`, `crews.delete` |
 | Unordered (missions) | `missions.create`, `missions.list`, `missions.get`, `missions.passport`, `missions.queue` |
@@ -735,6 +735,30 @@ package says its history is unavailable. A mission stopped while planning is `ne
 (plan approvals, merge approvals, out-of-scope changes, permission requests); the decisions are
 mission log entries (`plan_approved`, `merge_approved`, `scope_accepted`) until the audit log
 exists (marked `audit-security:` at each call site).
+
+**Agents dashboard.** `agents.overview` returns one row per agent the host knows to be
+active or recently finished (running or waiting, in a mission that is not finished, in a
+running arena, or updated in the last 24 hours), across workspaces, newest first and paged by
+`(createdAt, id)`; tracked Devin sessions come with the first page. Every value is a stored
+fact or an observation: lifecycle, task, model, the last three tool calls, commands and file
+edits from the event log, the newest turn's start and end, the last error, reported usage
+summed per session, the validation run, an open permission request, and for mission tasks
+and arena contestants the steps of their pipeline (`turn_started`, `first_output`,
+`committed`, `validated` with its exit code, `reviewed` with its verdict, `merged`), each
+reached or not. Other agents have no milestone model. Changed files come from one bounded
+`git diff --raw --numstat <base>` and one `git ls-files --others` per directory on the page
+(base: the task's or arena's base, otherwise `HEAD`); no other process is started.
+A task's `validated` step exists only where the orchestrator validates it (its own
+validation command, or the mission's when the task names no completion; never for review
+approval); an arena contestant's `merged` step is the merge commit `arena.merge` records. A
+mission session the mission no longer names (an earlier reviewer, a replaced implementer) has
+no role, steps or diff. The host folds the bus into
+`agents.overviewChanged {ids, missionIds, arenaIds, reload}` at most every 250 ms (`reload`:
+its watcher lagged and missed changes); the UI reads those rows again with `ids` (by primary
+key, unpaged, at most 200 per call), one read at a time so an older answer never replaces a
+newer one, and keeps one summary row per agent. No value is a percentage, and an unknown one
+is "Unavailable". `timeline.query` without `workspaceId`
+covers every workspace (the dashboard's activity panel).
 
 **Rate-limit classification.** Claude Code: a failed result after a `rate_limit_event` whose
 status is `rejected`, or with `api_error_status` 429, is `rate_limit` (401/403 stay `auth`).

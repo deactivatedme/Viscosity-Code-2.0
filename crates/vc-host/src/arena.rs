@@ -415,6 +415,23 @@ impl Host {
             }
             repo.merge(&selected.branch, true, None)
         })
+        .and_then(|merged| {
+            // The merge commit exists by now: a failure to record it must not read as a failed merge.
+            lock(&self.store)
+                .and_then(|store| {
+                    store
+                        .arena_merged(&req.arena_id, req.contestant, &merged.sha)
+                        .map_err(store_error)
+                })
+                .map_err(|error| {
+                    RpcError::io(format!(
+                        "Merged as {}, but recording the merge failed: {}",
+                        merged.sha, error.message
+                    ))
+                })?;
+            self.announce_arena(&details.arena);
+            Ok(merged)
+        })
     }
     pub(super) fn arena_cleanup(&self, req: ArenaCleanup) -> Result<ArenaDetails> {
         let _changes = lock(&self.arena_changes)?;

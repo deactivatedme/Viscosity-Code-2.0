@@ -29,8 +29,8 @@ Cursor (optional). No force-push, no merge into `main`, no pull request without 
 | 2b Devin REST v3 cloud adapter | Done, reviewed, repaired, confirmed | `a3bf3e2` |
 | 2c Codex account and limit reads, usage corrections | Done, reviewed, repaired, confirmed | `2c83e83` |
 | 3a Handoff package v2, rate-limit classification, fallback offer | Done, reviewed, repaired, confirmed | `ca1d877` |
-| 3b Orchestrator: cancelled turn, timeouts, reassignment, retry in place | Done, reviewed, repaired, confirmed | this commit |
-| 3c Agents dashboard | Not started | |
+| 3b Orchestrator: cancelled turn, timeouts, reassignment, retry in place | Done, reviewed, repaired, confirmed | `acaf215` |
+| 3c Agents dashboard (`agents.overview`, Activity, Test Results) | Done, reviewed, repaired, confirmed | this commit |
 | 4a Audit log, approvals, environment filtering | Not started | |
 | 4b GitHub operations through the user's `gh` | Not started | |
 | 4c Layout, bounded history, retention, terminal signals, remote missions | Not started | |
@@ -76,7 +76,9 @@ is made at every package boundary.
 
 ## Next executable check
 
-Start 3c (`dashboard`) with the package runner; it builds on `tmp/packages/out/orchestrator-final.json`
-(mission queue, direct assignment, reassignment, host-wide process limit). Open minor items from each
+Start 4a (`audit-security`) with the package runner; it builds on `tmp/packages/out/dashboard-final.json`
+(dashboard row actions are registered commands; 3b left `audit-security:` markers at the queue-decision
+call sites). Not done in 3c, by decision: a Logs tab (no host log tail for a local workspace) and named
+saved layouts (no layout model for them); 4c owns layout. Open minor items from each
 package's verification are kept in `tmp/packages/out/<package>-final.json` and are assigned to
 package 4d.
