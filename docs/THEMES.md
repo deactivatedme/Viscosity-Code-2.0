@@ -50,7 +50,7 @@ The optional `shape` object accepts `radius-1` for controls and `radius-2` for p
 | `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`                                                 | Standard ANSI colors                                            |
 | `brightBlack`, `brightRed`, `brightGreen`, `brightYellow`, `brightBlue`, `brightMagenta`, `brightCyan`, `brightWhite` | Bright ANSI colors                                              |
 
-Optional `typography` controls the display and prose font stacks. Each of `display` and `prose` accepts `"sans"` (the UI font stack) or `"serif"` (bundled Source Serif 4 with serif fallbacks). Omitted keys use the UI font stack. Automatic appearance (the default) follows the system color scheme using Mono Light and Mono Dark. Clay, Clay Dark, Ink, Paper, and the Femboy themes remain available in Settings → Themes.
+Optional `typography` controls the display and prose font stacks. Each of `display` and `prose` accepts `"sans"` (the UI font stack) or `"serif"` (bundled Source Serif 4 with serif fallbacks). Omitted keys use the UI font stack. New profiles start on Mono Dark (owner brief of 2026-11-30). Automatic appearance follows the system color scheme using Mono Light and Mono Dark; it was the default before, and a profile that was already in use without a chosen theme keeps it (migration 0022 records `auto` for it). Clay, Clay Dark, Ink, Paper, and the Femboy themes remain available in Settings → Themes.
 
 ## Monochrome accents
 

@@ -18,6 +18,7 @@ import { fileName } from "../editor/groups";
 import { lspStore, problems } from "./store";
 import { position } from "./positions";
 import type { LanguageClient } from "./client";
+import { PanelTestResults } from "../dashboard/PanelTestResults";
 import styles from "./lsp.module.css";
 
 export function PanelTabs({ terminal }: { terminal?: TerminalSession }) {
@@ -44,6 +45,12 @@ export function PanelTabs({ terminal }: { terminal?: TerminalSession }) {
     "Show Output Panel",
     "View",
     () => lspStore.setState({ panel: "output" }),
+  );
+  const selectTests = useAction(
+    "panel.testResults",
+    "Show Test Results",
+    "View",
+    () => lspStore.setState({ panel: "tests" }),
   );
   return (
     <div className={styles.tabs} role="tablist" aria-label="Bottom panel">
@@ -72,6 +79,14 @@ export function PanelTabs({ terminal }: { terminal?: TerminalSession }) {
         onClick={selectOutput}
       >
         Output
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={panel === "tests"}
+        onClick={selectTests}
+      >
+        Test results
       </button>
     </div>
   );
@@ -119,7 +134,11 @@ export function ProblemsOutput({
     <section
       className={styles.panel}
       aria-label={
-        state.panel === "problems" ? "Problems panel" : "Output panel"
+        state.panel === "problems"
+          ? "Problems panel"
+          : state.panel === "tests"
+            ? "Test results panel"
+            : "Output panel"
       }
     >
       <header className={styles.header}>
@@ -128,7 +147,12 @@ export function ProblemsOutput({
           <X size={14} />
         </IconButton>
       </header>
-      {state.panel === "output" ? (
+      {state.panel === "tests" ? (
+        <PanelTestResults
+          host={session.connection}
+          workspaceId={session.workspace.id}
+        />
+      ) : state.panel === "output" ? (
         <>
           <div className={styles.filter}>
             <Select

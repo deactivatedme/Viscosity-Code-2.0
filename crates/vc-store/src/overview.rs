@@ -17,6 +17,8 @@ pub struct OverviewQuery {
     pub before_id: Option<String>,
     pub limit: u32,
     pub ids: Option<Vec<String>>,
+    /// Only this workspace's sessions; Devin sessions belong to no workspace.
+    pub workspace_id: Option<String>,
 }
 
 /// A row and the directory and base its changed files are read from (by the host).
@@ -60,11 +62,18 @@ impl Store {
                        OR mission_id IN (SELECT id FROM missions WHERE status NOT IN ('completed','failed','cancelled'))
                        OR arena_id IN (SELECT id FROM arenas WHERE status='running'))
                      AND (?2 IS NULL OR created_at<?2 OR (created_at=?2 AND ?3 IS NOT NULL AND id<?3))
+                     AND (?5 IS NULL OR workspace_id=?5)
                      ORDER BY created_at DESC, id DESC LIMIT ?4",
                     agents::SESSION
                 ))?
                 .query_map(
-                    params![since, query.before, query.before_id, (limit + 1) as u32],
+                    params![
+                        since,
+                        query.before,
+                        query.before_id,
+                        (limit + 1) as u32,
+                        query.workspace_id
+                    ],
                     agents::row,
                 )?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -77,7 +86,7 @@ impl Store {
             .map(|session| item(&self.connection, session))
             .collect::<Result<Vec<_>>>()?;
         // Devin sessions are a short tracked list: they come with the first page.
-        if query.before.is_none() {
+        if query.before.is_none() && query.workspace_id.is_none() {
             items.extend(
                 self.devin_sessions()?
                     .into_iter()

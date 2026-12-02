@@ -31,6 +31,7 @@ impl Host {
                 before_id: params.before_id,
                 limit: params.limit.unwrap_or(PAGE),
                 ids: params.ids,
+                workspace_id: params.workspace_id,
             })
             .map_err(store_error)?;
         let environment = agents::environment();

@@ -401,6 +401,24 @@ payload!(PtyInfo {
     created_at: String,
 });
 payload!(PtyId { pty_id: String });
+/// A signal for the foreground process group of a terminal.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PtySignal {
+    /// SIGINT on Unix; Ctrl+C typed into the console on Windows.
+    Interrupt,
+    /// SIGTERM on Unix; ends the terminal's process tree on Windows.
+    Terminate,
+    /// SIGKILL on Unix; ends the terminal's process tree on Windows.
+    Kill,
+    /// SIGHUP on Unix; ends the terminal's process tree on Windows.
+    Hangup,
+}
+payload!(PtySignalParams {
+    pty_id: String,
+    signal: PtySignal
+});
 payload!(PtyWriteParams {
     pty_id: String,
     data: String

@@ -22,6 +22,7 @@ vc-checkpoints.workspace = true
 vc-ssh.workspace = true
 vc-share.workspace = true
 globset = "0.4.22"
+flate2 = "1.1.11"
 yrs = "0.28"
 tokio-tungstenite = "0.30"
 futures-util = "0.3"

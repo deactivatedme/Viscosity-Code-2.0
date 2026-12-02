@@ -13,7 +13,9 @@ mod health;
 mod memory;
 mod missions;
 mod overview;
+mod retention;
 pub use overview::OverviewQuery;
+pub use retention::{KEPT_KINDS, RetentionPolicy, StoredEvent};
 mod servers;
 mod timeline;
 mod usage;
@@ -131,6 +133,16 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         21,
         "0021_audit_log.sql",
         include_str!("../migrations/0021_audit_log.sql"),
+    ),
+    (
+        22,
+        "0022_dark_default.sql",
+        include_str!("../migrations/0022_dark_default.sql"),
+    ),
+    (
+        23,
+        "0023_event_archive.sql",
+        include_str!("../migrations/0023_event_archive.sql"),
     ),
 ];
 

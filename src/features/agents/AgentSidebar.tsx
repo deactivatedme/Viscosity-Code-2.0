@@ -21,7 +21,11 @@ import { availability, visibleAdapters } from "./catalog";
 import type { AgentUI } from "./AgentUI";
 import { codeshareStore } from "../codeshare/store";
 import { ProposalBadge } from "../codeshare/SharedSessions";
+import { VirtualList } from "../../design/primitives/VirtualList";
 import styles from "./agents.module.css";
+
+/** Height of one session row in the IDE list: a title line and a facts line. */
+const SESSION_ROW_HEIGHT = 56;
 import { lifecycleText } from "./sessionFacts";
 import { DevinSessionRows } from "../devin/DevinSessionRows";
 
@@ -53,6 +57,7 @@ export function AgentSidebar({
   const missions = missionStore((state) => state.missions);
   const [search, setSearch] = useState(query);
   const [editing, setEditing] = useState<string>();
+  const [activeRow, setActiveRow] = useState(-1);
   const target = useRef<AgentSession | undefined>(undefined);
   const newChat = useText("agents.newChat");
   const showCli = useSetting("agents.showCliIntegrations");
@@ -185,6 +190,96 @@ export function AgentSidebar({
       (showMissionSessions || !session.missionId) &&
       (showArenaSessions || !session.arenaId),
   );
+  function row(session: AgentSession | string) {
+    if (typeof session === "string")
+      return (
+        <h3 key={session} className={styles.sessionGroup}>
+          {session}
+        </h3>
+      );
+    const mission = missions.find((m) => m.id === session.missionId);
+    const label =
+      adapters.find(({ descriptor }) => descriptor.id === session.adapterId)
+        ?.descriptor.name ??
+      (session.adapterId.startsWith("api:")
+        ? guest
+          ? "API account"
+          : "API account unavailable"
+        : session.adapterId);
+    return editing === session.id ? (
+      <form
+        key={session.id}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          void ui
+            .update({
+              sessionId: session.id,
+              title: String(form.get("title")),
+            })
+            .then(() => setEditing(undefined))
+            .catch(showError);
+        }}
+      >
+        <TextInput
+          name="title"
+          aria-label="Rename session"
+          defaultValue={session.title}
+          autoFocus
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setEditing(undefined);
+          }}
+        />
+      </form>
+    ) : (
+      <div key={session.id} className={styles.sessionRow}>
+        <button
+          type="button"
+          key={session.id}
+          className={styles.session}
+          aria-pressed={selected?.id === session.id}
+          onClick={() => void ui.select(session.id).catch(showError)}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            event.currentTarget.focus();
+            sessionMenu(session, { x: event.clientX, y: event.clientY });
+          }}
+        >
+          <span className={styles.sessionTitle}>{session.title}</span>
+          <ProposalBadge sessionId={session.id} />
+          {session.status !== "idle" && (
+            <span
+              className={styles.dot}
+              data-status={session.status}
+              aria-label={session.status}
+            />
+          )}
+          {!chat && (
+            <small>
+              {label} ·{" "}
+              {lifecycleText(
+                session,
+                recovering && selected?.id === session.id,
+              )}{" "}
+              · {relative(session.updatedAt)}
+              {mission && ` · ${mission.title}`}
+            </small>
+          )}
+        </button>
+        {chat && (
+          <IconButton
+            label={`Options for ${session.title}`}
+            className={styles.rowMenu}
+            onClick={(event) =>
+              sessionMenu(session, { anchor: event.currentTarget })
+            }
+          >
+            <Ellipsis size={14} />
+          </IconButton>
+        )}
+      </div>
+    );
+  }
   return (
     <section
       className={styles.sidebar}
@@ -278,106 +373,54 @@ export function AgentSidebar({
         </div>
       )}
       <div className={styles.sessionList}>
-        {(chat
-          ? chatGroups.flatMap((group) => {
+        {chat ? (
+          chatGroups
+            .flatMap((group) => {
               const items = visibleSessions.filter(
                 (session) => chatGroup(session.updatedAt) === group,
               );
               return items.length ? [group, ...items] : [];
             })
-          : visibleSessions
-        ).map((session) => {
-          if (typeof session === "string")
-            return (
-              <h3 key={session} className={styles.sessionGroup}>
-                {session}
-              </h3>
-            );
-          const mission = missions.find((m) => m.id === session.missionId);
-          const label =
-            adapters.find(
-              ({ descriptor }) => descriptor.id === session.adapterId,
-            )?.descriptor.name ??
-            (session.adapterId.startsWith("api:")
-              ? guest
-                ? "API account"
-                : "API account unavailable"
-              : session.adapterId);
-          return editing === session.id ? (
-            <form
-              key={session.id}
-              onSubmit={(event) => {
+            .map(row)
+        ) : (
+          // The IDE list can grow without bound: only the rows in view are rendered.
+          <VirtualList
+            items={visibleSessions}
+            active={activeRow}
+            rowHeight={SESSION_ROW_HEIGHT}
+            label="Sessions"
+            itemId={(index) =>
+              `agent-session-${visibleSessions[index]?.id ?? index}`
+            }
+            render={(session) => row(session)}
+            onKeyDown={(event) => {
+              const step =
+                event.key === "ArrowDown"
+                  ? 1
+                  : event.key === "ArrowUp"
+                    ? -1
+                    : 0;
+              const target = visibleSessions[activeRow];
+              if (event.key === "Enter" && target) {
                 event.preventDefault();
-                const form = new FormData(event.currentTarget);
-                void ui
-                  .update({
-                    sessionId: session.id,
-                    title: String(form.get("title")),
-                  })
-                  .then(() => setEditing(undefined))
-                  .catch(showError);
-              }}
-            >
-              <TextInput
-                name="title"
-                aria-label="Rename session"
-                defaultValue={session.title}
-                autoFocus
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") setEditing(undefined);
-                }}
-              />
-            </form>
+                void ui.select(target.id).catch(showError);
+              }
+              if (!step) return;
+              event.preventDefault();
+              setActiveRow((index) =>
+                Math.min(visibleSessions.length - 1, Math.max(0, index + step)),
+              );
+            }}
+          />
+        )}
+        {!guest &&
+          (chat ? (
+            <DevinSessionRows relative={relative} detailed={false} />
           ) : (
-            <div key={session.id} className={styles.sessionRow}>
-              <button
-                type="button"
-                key={session.id}
-                className={styles.session}
-                aria-pressed={selected?.id === session.id}
-                onClick={() => void ui.select(session.id).catch(showError)}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  event.currentTarget.focus();
-                  sessionMenu(session, { x: event.clientX, y: event.clientY });
-                }}
-              >
-                <span className={styles.sessionTitle}>{session.title}</span>
-                <ProposalBadge sessionId={session.id} />
-                {session.status !== "idle" && (
-                  <span
-                    className={styles.dot}
-                    data-status={session.status}
-                    aria-label={session.status}
-                  />
-                )}
-                {!chat && (
-                  <small>
-                    {label} ·{" "}
-                    {lifecycleText(
-                      session,
-                      recovering && selected?.id === session.id,
-                    )}{" "}
-                    · {relative(session.updatedAt)}
-                    {mission && ` · ${mission.title}`}
-                  </small>
-                )}
-              </button>
-              {chat && (
-                <IconButton
-                  label={`Options for ${session.title}`}
-                  className={styles.rowMenu}
-                  onClick={(event) =>
-                    sessionMenu(session, { anchor: event.currentTarget })
-                  }
-                >
-                  <Ellipsis size={14} />
-                </IconButton>
-              )}
+            <div className={styles.trackedRows}>
+              <DevinSessionRows relative={relative} detailed />
             </div>
-          );
-        })}
-        {!guest && <DevinSessionRows relative={relative} detailed={!chat} />}
+          ))}
       </div>
       {chat && !guest && (
         <details className={styles.adaptersDisclosure}>

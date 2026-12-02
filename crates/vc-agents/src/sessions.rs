@@ -456,6 +456,7 @@ impl SessionManager {
             worktree: None,
             task: None,
             last_error: None,
+            archived_events: 0,
         };
         let record = HandoffRecord {
             id: uuid::Uuid::new_v4().to_string(),
@@ -646,6 +647,7 @@ impl SessionManager {
             worktree: None,
             task: None,
             last_error: None,
+            archived_events: 0,
         };
         store.agent_insert(&session).map_err(db)?;
         drop(store);

@@ -19,7 +19,7 @@ export const lspStore = create<{
   diagnostics: Record<string, Problem[]>;
   markers: Record<string, Problem[]>;
   symbols: Record<string, SymbolEntry[]>;
-  panel: "problems" | "output" | null;
+  panel: "problems" | "output" | "tests" | null;
   channel: string;
   output: Record<string, string>;
 }>(() => ({

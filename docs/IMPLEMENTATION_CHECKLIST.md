@@ -99,9 +99,9 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | Local: offline access to projects and history | Implemented | `crates/vc-store/src/lib.rs` (local `state.db`) | — | The local host runs in the desktop process |
 | Remote: persistent agent sessions | Implemented | `viscosityd/tests/remote.rs` (persistent test); `e2e/remote.spec.ts` | 1a | Unverified on `systemd --user` and on a separate machine |
 | Remote: command execution | Implemented | `crates/vc-ssh/src/transport.rs`; `vc-ssh/tests/openssh.rs` | — | |
-| Remote: background task queues | Unverified | `crates/viscosityd/src/main.rs:91-93` (same `Host`) | None | Missions run on the server by construction; no mission test through the tunnel |
-| Remote: parallel agent execution | Unverified | as above | None | Same |
-| Remote: Git worktrees | Unverified | as above | None | Same; implemented and tested locally |
+| Remote: background task queues | Implemented | `crates/viscosityd/tests/remote.rs` (`remote_mission_progresses_through_a_dropped_connection`) | 4c | Two-task mission with stand-in agents through the persistent daemon over the SSH fixture, connection dropped mid-mission |
+| Remote: parallel agent execution | Implemented | as above (both tasks run at once, `maxParallel` 2) | 4c | Stand-in agents only |
+| Remote: Git worktrees | Implemented | as above (worktrees intact with the agents' commits after the reconnect) | 4c | |
 | Remote: isolated dev environments | Partial | `crates/vc-orchestrator/src/services.rs:97-171` | None | One worktree per task; no containers (see §14) |
 | Remote: compile and test | Unverified | as above | None | Tasks and validation run on the remote host by construction; untested there |
 | Remote: process monitoring | Implemented | `host.processes`, `servers.processes`; `owned_processes_are_listed_and_only_they_can_be_stopped` (vc-host), `owned_agent_turn_is_listed_restarted_and_stopped` (viscosityd `tests/agents.rs`) | 1c | Memory and CPU time on Linux only; "Unavailable" elsewhere |
@@ -432,7 +432,7 @@ taste are Unverified until the owner reviews the application.
 | --- | --- | --- | --- | --- |
 | Serious professional developer tool | Unverified | — | — | Owner review |
 | Black and white | Implemented | `src/design/themes/mono-dark.json`; `docs/ROADMAP.md` (monochrome redesign) | — | |
-| Dark default | Partial | `src/features/settings/registry.ts:469-474` | None | Default is `auto` (follows the OS), an earlier owner request; owner decision needed |
+| Dark default | Implemented | `src/features/settings/registry.ts` (`appearance.theme` default `mono-dark`); migration 0022; `crates/vc-store/src/tests.rs` (`dark_default_migration_keeps_the_appearance_of_profiles_in_use`); `automaticTheme.test.ts` | 4c | New profiles start on Mono Dark; a profile in use without a stored theme gets `auto` written (it followed the OS before); stored choices, `auto` included, are kept. No token or theme value changed |
 | Minimal | Unverified | — | — | Owner review |
 | Subtle gray gradients | Unverified | — | — | Owner review |
 | Careful typography | Unverified | — | — | Owner review |
@@ -449,14 +449,14 @@ taste are Unverified until the owner reviews the application.
 | Avoid: fake statistics | Implemented | Audit search for simulated or placeholder data found none outside tests | — | Unknown values render "Unavailable" |
 | Avoid: unnecessary scrollbars | Unverified | — | — | Owner review |
 | Avoid: repetitive layouts | Unverified | — | — | Owner review |
-| Sidebar: Projects | Partial | workspace switcher (`src/features/chat/ChatChrome.tsx:126-139`) | None | Chat-layout footer and a quick pick; no entry in the IDE rail |
-| Sidebar: Sessions | Partial | list inside the Agents view | None | |
+| Sidebar: Projects | Implemented | IDE rail button Projects (`workspace.switch`); chat footer | 4c | Routes to the existing workspace switcher; `e2e/layout-history.spec.ts` |
+| Sidebar: Sessions | Implemented | rail button Agents opens the session list (`AgentSidebar`, virtualised in the IDE layout) | 4c | Already reachable; no separate destination was added |
 | Sidebar: Agents | Implemented | `src/shell/AppShell.tsx:1133-1271` | — | |
-| Sidebar: Workflows | Partial | `src/features/workflows/*` | None | Missions entry; saved workflows only by command |
+| Sidebar: Workflows | Implemented | rail button and chat nav entry Workflows (`workflows.open`) | 4c | Routes to the existing Workflows view; `e2e/layout-history.spec.ts` |
 | Sidebar: Remote servers | Implemented | `AppShell.tsx:1133-1271` | — | Hidden while attached to a remote |
 | Sidebar: Git | Implemented | same (Source Control) | — | |
 | Sidebar: Usage | Implemented | same (Subscription Stack) | — | A section inside Subscription Stack |
-| Sidebar: Settings | Partial | footer in the chat layout | None | No rail entry in the IDE layout |
+| Sidebar: Settings | Implemented | IDE rail button Settings (`settings.open`); chat footer | 4c | `e2e/layout-history.spec.ts` |
 | Main: code editor | Implemented | `e2e/editor.spec.ts` | — | |
 | Main: AI conversation | Implemented | `e2e/agents.spec.ts` | — | |
 | Main: agent activity | Implemented | `e2e/timeline.spec.ts` | — | |
@@ -471,14 +471,14 @@ taste are Unverified until the owner reviews the application.
 | Bottom panel: terminal | Implemented | `src/features/terminal/TerminalPanel.tsx` | — | |
 | Bottom panel: output | Partial | `src/features/lsp/components.tsx` | None | Shown only when the host reports the LSP capability |
 | Bottom panel: problems | Partial | same | None | Same condition |
-| Bottom panel: logs | Planned | — | None | |
-| Bottom panel: test results | Partial | `src/features/health/HealthPanel.tsx`; dashboard Test Results panel (`e2e/dashboard.spec.ts`) | 3c | Validation runs of mission tasks and arena contestants in the dashboard's bottom panel; not a tab of the IDE bottom panel |
+| Bottom panel: logs | Planned | — | None | Not done in 4c: the local host has no log-tail method (`servers.daemonLog` reads a remote daemon's log and is shown in the server view); no empty tab was added |
+| Bottom panel: test results | Implemented | `src/features/dashboard/PanelTestResults.tsx` (+ `PanelTestResults.test.tsx`); `e2e/layout-history.spec.ts` | 4c | Test results tab of the bottom panel: recorded validation runs of this workspace's active and recent agents (`agents.overview` with `workspaceId`, first 200 rows); a failed read is reported once and the next change reads again; shown with the other tabs when the host reports the LSP capability |
 | Reuse existing editor and terminal | Implemented | `docs/ARCHITECTURE.md` §12.1 | — | |
 | Resizable panes | Partial | settings `layout.*` | None | The agent-panel splitter is pointer-only |
 | Keyboard shortcuts | Implemented | `src/shell/keybindings.ts` (tests) | — | |
-| Saved layouts | Partial | settings `layout.*`; dashboard sizes in workspace state `dashboard` | 3c | Sizes persist; no named layouts |
+| Saved layouts | Implemented | `src/features/workspace/layouts.ts` (+ test); commands `layout.save`, `layout.apply`, `layout.delete`; `e2e/layout-history.spec.ts` | 4c | Named per workspace in workspace state `layouts`: sidebar width and collapse, agent panel width and visibility, sidebar view, terminal and bottom panel |
 | Persistent workspace state | Partial | `src/features/workspace/workspaceState.ts`; `groups.test.ts` | None | The active sidebar view and the bottom-panel choice are not persisted |
-| Virtualized lists for large histories | Partial | `Timeline.tsx:216` (VirtualList) | None | Timeline and search are virtualized; conversation and session list are not |
+| Virtualized lists for large histories | Partial | `VirtualList` in `Timeline.tsx`, `AuditLog.tsx`, `TestResults.tsx`, and now the IDE session list (`AgentSidebar.tsx`; tracked Devin rows below it, `e2e/devin.spec.ts`) | 4c | The conversation is not virtualised (variable-height items; `VirtualList` has fixed rows): it renders a 300-item window of a store bounded at 5,000 events (10,000 while reading back) and pages back on scroll. The chat-layout session list is not virtualised. The mission log is not virtualised; the host returns at most its newest 200 entries (`vc-store` `missions.rs`) |
 | Never block the UI on backend work | Unverified | `crates/vc-host/src/lib.rs` (`spawn_blocking`) | 4c | No measurement of rendering under a long event stream |
 
 ## §12 Remote terminal and filesystem
@@ -487,12 +487,12 @@ taste are Unverified until the owner reviews the application.
 | --- | --- | --- | --- | --- |
 | PTY: interactive shell | Implemented | `crates/vc-pty/src/tests.rs`; `e2e/terminal.spec.ts` | — | Windows ConPTY verified on CI only |
 | PTY: resize | Implemented | same | — | |
-| PTY: Unicode | Unverified | `crates/vc-host/src/lib.rs:391` (raw bytes) | None | No test sends non-ASCII |
-| PTY: signals | Partial | `pty.kill` | None | Kill only; Ctrl+C works as bytes; no signal method |
+| PTY: Unicode | Implemented | `crates/vc-pty/src/tests.rs` (`unicode_round_trips_byte_for_byte_when_split_across_writes_and_reads`) | 4c | Multi-byte, wide and combining characters, split across writes and across reads |
+| PTY: signals | Implemented | `pty.signal`; `crates/vc-pty/src/tests.rs` (interrupt to the foreground job, terminate, hangup, kill); terminal commands `terminal.signal.*` | 4c | Unix. Windows: interrupt types Ctrl+C, the others end the process tree; written, not run |
 | PTY: exit codes | Implemented | `crates/vc-pty/src/tests.rs` (exit code 7) | — | |
 | PTY: reconnection | Partial | `e2e/terminal.spec.ts` (reattach after reload) | 1a, 1c | Local: tested. Remote PTYs live in the persistent daemon, but no test reattaches one after a drop. Direct SSH terminals are listed again after a reload (`servers.terminal.list`, 1c) |
 | PTY: output buffering | Implemented | `crates/vc-pty/src/stream.rs`; scrollback cap test | — | |
-| PTY: bounded memory | Partial | 2 MiB per terminal | None | No limit on the number of terminals |
+| PTY: bounded memory | Implemented | 2 MiB per terminal; at most 32 terminals per host (`vc_pty::MAX_TERMINALS`), local PTYs and direct SSH terminals (`servers.terminal.*`) together, error kind `terminal_limit`; `refuses_terminals_beyond_the_host_limit_until_one_is_closed`, `crates/viscosityd/tests/remote.rs` (`host_writes_the_daemons_roots_from_the_profiles_projects`) | 4c | The shared count is checked before each spawn; concurrent spawns can pass it together |
 | PTY: secure execution | Partial | `vc-host/src/tests.rs:155` (cwd outside workspace refused) | 4a | User terminals keep the user's environment by design (4a); no PTY is started for agents |
 | PTY: local and remote | Implemented | `vc-ssh/tests/openssh.rs:243`; `e2e/remote.spec.ts` | — | |
 | Remote filesystem: browse | Implemented | `e2e/remote.spec.ts` | — | Same `fs.*` surface on the remote host |
@@ -504,7 +504,7 @@ taste are Unverified until the owner reviews the application.
 | Remote filesystem: detect changes | Unverified | `fs.watch` on the remote host | None | By construction; no remote test |
 | Remote filesystem: conflicting edits | Unverified | `crates/vc-fs` (`atomic_write_conflict_and_force`) | None | Tested locally; no remote test |
 | Remote filesystem: prevent path traversal | Implemented | `crates/vc-fs/src/tests.rs` (`path_scope_and_traversal`) | — | The same code runs on the server |
-| Remote filesystem: enforce access restrictions | Partial | `viscosityd --root` exists | None | The helper is started without it: any directory the SSH user can read can be opened |
+| Remote filesystem: enforce access restrictions | Implemented | `<data_dir>/daemon.roots` written on attach, project add and project remove; `crates/viscosityd/tests/remote.rs` (`remote_daemon_opens_only_the_profiles_project_directories`, `host_writes_the_daemons_roots_from_the_profiles_projects`, `roots_set_while_reconnecting_are_written_on_reattach`) | 4c | `workspace.open` outside the profile's project directories is `path_outside_workspace`. Removing a project does not close a workspace the daemon already has open: that root stays in its path policy until the workspace is closed or the daemon restarts. Profiles that reach the same remote account overwrite each other's list (the other profile's projects are refused until it attaches again) |
 | No silent copying of whole repositories | Implemented | `src/main.tsx` (second `HostConnection`) | — | Nothing is copied |
 
 ## §13 Git and GitHub
@@ -570,10 +570,10 @@ taste are Unverified until the owner reviews the application.
 | Persist settings | Implemented | table `settings` | — | |
 | Persist audit records | Implemented | `crates/vc-store/src/audit.rs` | 4a | |
 | Schema migrations, safe upgrades | Partial | `crates/vc-store/src/tests.rs` | 4c | No backup before migrating; no rollback test; no upgrade tests from v8 to v11 |
-| No high-frequency streams in inefficient frontend state | Partial | deltas are not persisted | None | The UI store appends every event and never trims |
+| No high-frequency streams in inefficient frontend state | Implemented | `EVENT_WINDOW` in `src/features/agents/AgentUI.ts`, applied to every load (stream, select, catch-up, earlier pages); `AgentUI.test.ts` (50,000 streamed events, catch-up after a 50,000-event gap, a 30,000-event selection, reading back and returning) | 4c | Deltas are still not persisted |
 | Event pagination | Implemented | `vc-store` test (`beforeSeq` paging); `AgentUI.test.ts` | 1b | |
-| Bounded retention | Partial | `prune_usage`; 500-row connection log | None | `agent_events` grows until a session is deleted |
-| Archival | Planned | — | None | Export exists; no archived state |
+| Bounded retention | Implemented | `crates/vc-host/src/retention.rs`; `retention_tests.rs` (incl. a handoff package built after retention); `crates/vc-store/src/retention.rs` (+ tests) | 4c | Settings `agents.eventRetentionDays`, `agents.eventsPerSession` (both off by default). Tool calls and the newest plan, options and session start are kept |
+| Archival | Implemented | per-session compressed archive under the data directory, `agents.archive` (at most 50,000 events and 32 MiB per reply), Open Archive in the conversation | 4c | Archive written and synced before the delete transaction; each pass streams the existing archive into the new file (one read of it per pass). No e2e test drives the download |
 | Recovery for partially completed operations | Partial | `vc-host/src/tests.rs:427`; `mission_tests.rs:454` | 3b | Interrupted work is marked; Retry discards the worktree |
 
 ## §16 Performance
@@ -581,7 +581,7 @@ taste are Unverified until the owner reviews the application.
 | Requirement | Status | Evidence | Package | Notes |
 | --- | --- | --- | --- | --- |
 | Nonblocking UI | Unverified | — | 4c | Not measured |
-| Bounded event buffers | Partial | `crates/viscosityd/src/server.rs` (128-frame writer queue); bus of 256 | None | Backend buffers are bounded and tested; the UI event store is not bounded |
+| Bounded event buffers | Implemented | backend as before; UI event store bounded (`EVENT_WINDOW`) on every load path | 4c | |
 | Incremental rendering | Partial | `src/features/agents/AgentConversation.tsx` | None | The conversation refolds the whole array on each event |
 | Streaming transport | Implemented | `terminal_data_round_trip_over_websocket` | — | |
 | Efficient session indexing | Unverified | — | 4c | The session list is unpaged; no figure at scale |

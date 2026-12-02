@@ -188,7 +188,20 @@ impl Host {
         &self,
         req: RemoteTerminalSpawn,
     ) -> Result<RemoteTerminalId> {
+        self.terminal_room()?;
         wait(self.remote.spawn_terminal(req))
+    }
+    /// Local and SSH terminals share one host-wide limit: each keeps at most the same
+    /// scrollback, so the count bounds the host's scrollback memory. shortcut: checked
+    /// before the spawn, so concurrent spawns can pass it together (vc-pty checks its own
+    /// terminals again under its lock); a shared reservation would close that gap.
+    pub(super) fn terminal_room(&self) -> Result<()> {
+        let open = self.pty.open()
+            + tokio::runtime::Handle::current().block_on(self.remote.terminal_count());
+        if open >= vc_pty::MAX_TERMINALS {
+            return Err(vc_pty::limit_error(vc_pty::MAX_TERMINALS));
+        }
+        Ok(())
     }
     pub(super) fn servers_terminal_write(&self, req: RemoteTerminalWrite) -> Result<Empty> {
         if req.data.len() > 1024 * 1024 {
@@ -256,11 +269,27 @@ impl Host {
             wait(self.remote.daemon_stop(&req.connection_id))
         })
     }
+    /// The directories a server's daemon may open: the profile's project directories.
+    fn project_roots(&self, server: &str) -> Result<Vec<String>> {
+        Ok(lock(&self.store)?
+            .server_projects(server)
+            .map_err(store_error)?
+            .into_iter()
+            .map(|project| project.path)
+            .collect())
+    }
     pub(super) fn servers_attach(&self, req: ServerAttach) -> Result<ServerAttached> {
         let connection = req.connection_id.clone();
-        let attached = wait(self.remote.attach(req))?;
+        let server = self.server_of(&connection);
+        let _changes = lock(&self.project_changes)?;
+        // The daemon may open the profile's project directories and the one being opened.
+        let roots = server
+            .as_deref()
+            .map(|server| self.project_roots(server))
+            .transpose()?;
+        let attached = wait(self.remote.attach(req, roots))?;
         // The directory was opened: keep it among the server's project directories.
-        if let Some(server) = self.server_of(&connection) {
+        if let Some(server) = server {
             lock(&self.store)?
                 .server_project_save(&server, &attached.directory)
                 .map_err(store_error)?;
@@ -341,21 +370,47 @@ impl Host {
             return Err(RpcError::invalid_params("Enter a directory on the server"));
         }
         let resolved = wait(self.remote.project_directory(&req.connection_id, directory))?;
-        let store = lock(&self.store)?;
-        store
+        let _changes = lock(&self.project_changes)?;
+        // The daemon's list is written first: a failure leaves the profile unchanged, so the
+        // error the caller sees is the whole outcome.
+        let mut roots = self.project_roots(&server)?;
+        if !roots.contains(&resolved) {
+            roots.push(resolved.clone());
+        }
+        wait(self.remote.allowed_roots(&req.connection_id, &roots))?;
+        lock(&self.store)?
             .server_project_save(&server, &resolved)
             .map_err(store_error)?;
-        store.server_projects(&server).map_err(store_error)
+        lock(&self.store)?
+            .server_projects(&server)
+            .map_err(store_error)
     }
     pub(super) fn servers_project_remove(
         &self,
         req: ServerProjectRemove,
     ) -> Result<Vec<ServerProject>> {
-        let store = lock(&self.store)?;
-        store
+        let _changes = lock(&self.project_changes)?;
+        // A connected server's daemon stops accepting the directory first, so a failed write
+        // leaves the profile unchanged and the error is the outcome. A reconnecting one gets
+        // the list when it reattaches; a disconnected one on its next attach.
+        let roots: Vec<String> = self
+            .project_roots(&req.server_id)?
+            .into_iter()
+            .filter(|root| *root != req.path)
+            .collect();
+        let connections = tokio::runtime::Handle::current().block_on(self.remote.connections());
+        for state in connections.iter().filter(|state| {
+            state.server_id == req.server_id
+                && matches!(state.state.as_str(), "connected" | "reconnecting")
+        }) {
+            wait(self.remote.allowed_roots(&state.connection_id, &roots))?;
+        }
+        lock(&self.store)?
             .server_project_remove(&req.server_id, &req.path)
             .map_err(store_error)?;
-        store.server_projects(&req.server_id).map_err(store_error)
+        lock(&self.store)?
+            .server_projects(&req.server_id)
+            .map_err(store_error)
     }
     pub(super) fn servers_terminal_list(
         &self,

@@ -45,7 +45,7 @@ async function command(page: Page, title: string) {
 }
 
 base(
-  "fresh profile follows system colors, local time and Femboy voice",
+  "fresh profile starts dark, follows system colors on automatic, local time and Femboy voice",
   async ({ page }) => {
     const temp = await mkdtemp(join(resolve("tmp"), "mono-fresh-"));
     const root = join(temp, "workspace");
@@ -73,6 +73,18 @@ base(
       await expect(
         nav(page).getByRole("button", { name: "Chats", exact: true }),
       ).toBeVisible();
+      // New profiles start on Mono Dark whatever the system prefers.
+      await theme(page, "#0b0b0b");
+      const settings = wsConnection(daemon.endpoint, daemon.token);
+      try {
+        await settings.call("settings.set", {
+          scope: "user",
+          key: "appearance.theme",
+          value: "auto",
+        });
+      } finally {
+        settings.close();
+      }
       await theme(page, "#ffffff");
       await expectNoGreetingMark(page);
       await screenshot(page, "mono-light-welcome.png");
@@ -222,6 +234,12 @@ printf '%s\\n' '${serialize(final)}' '${serialize(usage)}'
         scope: "user",
         key: "agents.claude.executable",
         value: join(root, "mono-fixture"),
+      });
+      // Follows the system colours (new profiles start dark).
+      await host.call("settings.set", {
+        scope: "user",
+        key: "appearance.theme",
+        value: "auto",
       });
     } finally {
       host.close();

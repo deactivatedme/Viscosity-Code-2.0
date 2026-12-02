@@ -16,7 +16,7 @@ import {
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, IconButton } from "../../design/primitives/controls";
 import type { AgentEventEnvelope } from "../../protocol/generated/AgentEventEnvelope";
-import { showError } from "../../shell/toasts";
+import { showError, showToast } from "../../shell/toasts";
 import { copyMarkdownText, MarkdownContent } from "../editor/MarkdownPreview";
 import { displayAgentPath } from "./agentPaths";
 import { useText } from "../voice/strings";
@@ -193,6 +193,52 @@ function Permission({
   );
 }
 
+/** Older events of the session that retention moved to its archive, and a way to open it. */
+function ArchiveNote({
+  ui,
+  sessionId,
+  count,
+}: {
+  ui: AgentUI;
+  sessionId: string;
+  count: number;
+}) {
+  const openArchive = useAction(
+    "agents.openArchive",
+    "Open Archived Agent Events",
+    "Agents",
+    async () => {
+      const archive = await ui.editor.connection.call("agents.archive", {
+        sessionId,
+      });
+      // A download, never a file in the workspace, like the audit export.
+      const url = URL.createObjectURL(
+        new Blob([archive.content], { type: "application/x-ndjson" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `agent-session-${sessionId}-archive.jsonl`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      showToast(
+        archive.truncated
+          ? `Downloaded the oldest ${archive.count} archived events.`
+          : `Downloaded ${archive.count} archived events.`,
+      );
+    },
+  );
+  return (
+    <p className={styles.archived} role="note">
+      {count === 1
+        ? "1 older event is archived."
+        : `${count.toLocaleString()} older events are archived.`}{" "}
+      <Button size="sm" onClick={openArchive}>
+        Open Archive
+      </Button>
+    </p>
+  );
+}
+
 export function AgentConversation({
   ui,
   events,
@@ -293,16 +339,39 @@ export function AgentConversation({
       target.focus({ preventScroll: true });
     }
   }, [focusSeq, items]);
+  // The host has nothing stored before the event that was first when a page came back
+  // empty (retention may have archived the rest). Once the window drops that event, the
+  // dropped ones page back in again.
+  const [start, setStart] = useState<{ sessionId?: string; first: number }>();
+  const oldest = start?.sessionId === sessionId && start?.first === first;
+  const more = items.length > limit || (first > 1 && !oldest);
+  const paging = useRef(false);
   async function showEarlier() {
-    const node = scroll.current;
-    const height = node?.scrollHeight ?? 0;
-    stick.current = false;
-    if (first > 1) await earlier();
-    setLimit((previous) => previous + 300);
-    requestAnimationFrame(() => {
-      if (node) node.scrollTop += node.scrollHeight - height;
-    });
+    if (paging.current) return;
+    paging.current = true;
+    try {
+      const node = scroll.current;
+      const height = node?.scrollHeight ?? 0;
+      stick.current = false;
+      ui.follow(false);
+      // Loaded items not yet rendered come first: a fetch with the window full would drop
+      // the newest, which are on screen.
+      if (
+        items.length <= limit &&
+        first > 1 &&
+        !oldest &&
+        (await earlier()) === false
+      )
+        setStart({ sessionId, first });
+      setLimit((previous) => previous + 300);
+      requestAnimationFrame(() => {
+        if (node) node.scrollTop += node.scrollHeight - height;
+      });
+    } finally {
+      paging.current = false;
+    }
   }
+  const archived = agentStore((state) => state.selected?.archivedEvents ?? 0);
   return (
     <div
       ref={scroll}
@@ -313,10 +382,16 @@ export function AgentConversation({
         const node = event.currentTarget;
         stick.current =
           node.scrollHeight - node.scrollTop - node.clientHeight < 48;
+        ui.follow(stick.current);
         if (chat) setNearLatest(stick.current);
+        // Scrolling back to the top loads the page before it.
+        if (node.scrollTop < 48 && more) void showEarlier().catch(showError);
       }}
     >
-      {(items.length > limit || first > 1) && (
+      {archived > 0 && sessionId && (
+        <ArchiveNote ui={ui} sessionId={sessionId} count={archived} />
+      )}
+      {more && (
         <Button size="sm" onClick={() => void showEarlier().catch(showError)}>
           Show earlier
         </Button>

@@ -306,6 +306,9 @@ import type { ReadBinaryResult } from "./generated/ReadBinaryResult";
 import type { DeleteParams } from "./generated/DeleteParams";
 import type { DirEntry } from "./generated/DirEntry";
 import type { Empty } from "./generated/Empty";
+import type { PtySignalParams } from "./generated/PtySignalParams";
+import type { AgentArchiveParams } from "./generated/AgentArchiveParams";
+import type { AgentArchive } from "./generated/AgentArchive";
 import type { EventsLost } from "./generated/EventsLost";
 import type { FsChangedEvent } from "./generated/FsChangedEvent";
 import type { HelloResult } from "./generated/HelloResult";
@@ -367,6 +370,7 @@ export interface Methods {
   "pty.write": { params: PtyWriteParams; result: Empty };
   "pty.resize": { params: PtyResizeParams; result: Empty };
   "pty.kill": { params: PtyId; result: Empty };
+  "pty.signal": { params: PtySignalParams; result: Empty };
   "pty.close": { params: PtyId; result: Empty };
   "pty.list": { params: Empty; result: PtyListResult };
   "pty.attach": { params: PtyId; result: PtyAttachResult };
@@ -487,6 +491,7 @@ export interface Methods {
   "agents.handoffPreview": { params: AgentSessionId; result: HandoffPackage };
   "agents.handoffs": { params: AgentSessionId; result: HandoffList };
   "agents.overview": { params: AgentOverviewParams; result: AgentOverview };
+  "agents.archive": { params: AgentArchiveParams; result: AgentArchive };
   "servers.list": { params: Empty; result: ServerProfile[] };
   "servers.create": { params: ServerOptions; result: ServerProfile };
   "servers.update": { params: ServerUpdate; result: ServerProfile };

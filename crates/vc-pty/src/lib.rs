@@ -23,7 +23,11 @@ use stream::OutputThreads;
 pub use stream::{Attach, Scrollback};
 use uuid::Uuid;
 use vc_protocol::RpcError;
-pub use vc_protocol::{PtyInfo, ShellInfo};
+pub use vc_protocol::{PtyInfo, PtySignal, ShellInfo};
+
+/// Terminals one host keeps open at once, running or exited and not yet closed. Each keeps at
+/// most `SCROLLBACK_CAP` of output, so this also bounds the host's scrollback memory.
+pub const MAX_TERMINALS: usize = 32;
 
 pub enum PtyEvent {
     Data {
@@ -60,6 +64,7 @@ struct Session {
 pub struct PtyManager {
     sessions: Mutex<BTreeMap<String, Arc<Session>>>,
     sink: Arc<dyn Fn(PtyEvent) + Send + Sync>,
+    max_terminals: usize,
 }
 
 impl PtyManager {
@@ -67,10 +72,15 @@ impl PtyManager {
         Self {
             sessions: Mutex::new(BTreeMap::new()),
             sink: Arc::new(sink),
+            max_terminals: MAX_TERMINALS,
         }
     }
 
     pub fn spawn(&self, options: SpawnOptions) -> Result<PtyInfo, RpcError> {
+        let open = lock(&self.sessions)?.len();
+        if open >= self.max_terminals {
+            return Err(limit_error(self.max_terminals));
+        }
         let path = options
             .env
             .get("PATH")
@@ -161,6 +171,14 @@ impl PtyManager {
         };
 
         let mut sessions = lock(&self.sessions)?;
+        // Checked again under the lock: two spawns may have passed the first check together.
+        if sessions.len() >= self.max_terminals {
+            drop(sessions);
+            let _ = kill_session(&session);
+            let _ = child.wait();
+            threads.join();
+            return Err(limit_error(self.max_terminals));
+        }
         sessions.insert(pty_id.clone(), session.clone());
         let wait_session = session.clone();
         let sink = self.sink.clone();
@@ -242,12 +260,59 @@ impl PtyManager {
         kill_session(&session)
     }
 
+    /// Sends `signal` to the terminal's foreground process group (the job in front, else the
+    /// shell). On Windows, which has no process groups for a console, `Interrupt` types
+    /// Ctrl+C and the other signals end the terminal's process tree like `kill`.
+    pub fn signal(&self, id: &str, signal: PtySignal) -> Result<(), RpcError> {
+        let session = self.session(id)?;
+        if session.reaped.load(Ordering::Acquire) {
+            return Err(RpcError::unavailable("Terminal process has exited"));
+        }
+        #[cfg(unix)]
+        {
+            use rustix::process::{Pid, Signal, kill_process_group};
+            let foreground = lock(&session.master)?
+                .as_ref()
+                .and_then(|master| master.process_group_leader())
+                .and_then(Pid::from_raw);
+            let shell = lock(&session.info)?
+                .pid
+                .and_then(|pid| i32::try_from(pid).ok())
+                .and_then(Pid::from_raw);
+            let group = foreground.or(shell).ok_or_else(|| {
+                RpcError::unavailable("The terminal has no process group to signal")
+            })?;
+            let signal = match signal {
+                PtySignal::Interrupt => Signal::INT,
+                PtySignal::Terminate => Signal::TERM,
+                PtySignal::Kill => Signal::KILL,
+                PtySignal::Hangup => Signal::HUP,
+            };
+            match kill_process_group(group, signal) {
+                Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+                Err(error) => Err(io::Error::from(error).into()),
+            }
+        }
+        #[cfg(windows)]
+        {
+            match signal {
+                PtySignal::Interrupt => self.write(id, b"\x03"),
+                _ => kill_session(&session),
+            }
+        }
+    }
+
     pub fn close(&self, id: &str) -> Result<(), RpcError> {
         let mut sessions = lock(&self.sessions)?;
         let session = sessions.get(id).ok_or_else(|| unknown(id))?;
         kill_session(session)?;
         sessions.remove(id);
         Ok(())
+    }
+
+    /// How many terminals are open, running or exited and not yet closed.
+    pub fn open(&self) -> usize {
+        self.sessions.lock().map_or(0, |sessions| sessions.len())
     }
 
     pub fn list(&self) -> Vec<PtyInfo> {
@@ -356,6 +421,19 @@ fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, RpcError> {
     mutex
         .lock()
         .map_err(|_| RpcError::internal("PTY service lock is poisoned"))
+}
+/// The error a host gives when it already has `limit` terminals open (details kind
+/// `terminal_limit`); hosts that count other terminals against the limit use it too.
+pub fn limit_error(limit: usize) -> RpcError {
+    RpcError::unavailable(format!(
+        "This host already has {limit} terminals open, holding up to {} MiB of scrollback. Close a terminal to open another.",
+        limit * stream::SCROLLBACK_CAP / (1024 * 1024)
+    ))
+    .with_details(serde_json::json!({
+        "kind": "terminal_limit",
+        "limit": limit,
+        "scrollbackLimitBytes": limit * stream::SCROLLBACK_CAP,
+    }))
 }
 fn unknown(id: &str) -> RpcError {
     RpcError::not_found(format!("Unknown terminal: {id}"))

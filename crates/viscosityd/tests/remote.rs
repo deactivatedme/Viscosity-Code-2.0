@@ -66,6 +66,17 @@ fn running(binary: &str) -> bool {
             fs::read_link(entry.path().join("exe")).ok().as_deref() == Some(Path::new(binary))
         })
 }
+/// Whether no process runs `binary` within a few seconds: a daemon removes its record as
+/// the last step of a clean shutdown, so its process may still be ending when a stop returns.
+async fn exits(binary: &str) -> bool {
+    for _ in 0..50 {
+        if !running(binary) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    false
+}
 
 #[tokio::test]
 async fn helper_install_attach_recover_detach_and_uninstall() -> Result<()> {
@@ -129,7 +140,7 @@ async fn helper_install_attach_recover_detach_and_uninstall() -> Result<()> {
         connection_id: id.clone(),
         directory: Some(directory.to_string_lossy().into_owned()),
     };
-    let remote = manager.attach(request.clone()).await?;
+    let remote = manager.attach(request.clone(), None).await?;
     assert_eq!(remote.hello.protocol_version, PROTOCOL_VERSION);
     assert!(running(&installed_path));
     let (mut socket, _) = connect_async(&remote.url).await?;
@@ -203,7 +214,7 @@ async fn helper_install_attach_recover_detach_and_uninstall() -> Result<()> {
     })
     .await
     .context("Waiting for the restored SSH connection and helper")?;
-    let attached = manager.attach(request.clone()).await?;
+    let attached = manager.attach(request.clone(), None).await?;
     assert_ne!(remote.token.expose(), attached.token.expose());
     manager.detach(&id).await?;
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -248,7 +259,7 @@ async fn helper_install_attach_recover_detach_and_uninstall() -> Result<()> {
     )?;
     fs::set_permissions(&installed_path, fs::Permissions::from_mode(0o755))?;
     let wrong = manager
-        .attach(request)
+        .attach(request, None)
         .await
         .err()
         .context("Expected protocol mismatch")?;
@@ -400,7 +411,7 @@ async fn persistent_daemon_outlives_the_transport_and_stops_only_explicitly() ->
         directory: Some(directory.to_string_lossy().into_owned()),
     };
 
-    let remote = manager.attach(request.clone()).await?;
+    let remote = manager.attach(request.clone(), None).await?;
     let instance = remote.hello.instance_id.clone().context("No instance id")?;
     let status = manager.daemon_status(&id).await?;
     assert!(status.running);
@@ -492,7 +503,7 @@ printf '%s\n' '{"type":"assistant","message":{"id":"fixture-message","content":[
     fs::write(directory.join("release"), "")?;
     fixture.start(false).await?;
     state(&mut events, "connected").await?;
-    let again = manager.attach(request.clone()).await?;
+    let again = manager.attach(request.clone(), None).await?;
     assert_eq!(again.hello.instance_id.as_deref(), Some(instance.as_str()));
     assert_eq!(again.token.expose(), remote.token.expose());
     let mut socket = open(&again).await?;
@@ -550,7 +561,7 @@ printf '%s\n' '{"type":"assistant","message":{"id":"fixture-message","content":[
 
     // (c) The daemon itself dies mid-turn: the next attach finds a new instance and the turn
     // is interrupted, never completed.
-    let reattached = manager.attach(request.clone()).await?;
+    let reattached = manager.attach(request.clone(), None).await?;
     assert_eq!(
         reattached.hello.instance_id.as_deref(),
         Some(instance.as_str())
@@ -593,7 +604,7 @@ printf '%s\n' '{"type":"assistant","message":{"id":"fixture-message","content":[
     .context("Waiting for the killed daemon to exit")?;
     assert!(record.exists(), "A killed daemon leaves its record behind");
     assert!(!manager.daemon_status(&id).await?.running);
-    let restarted = manager.attach(request.clone()).await?;
+    let restarted = manager.attach(request.clone(), None).await?;
     let next = restarted
         .hello
         .instance_id
@@ -639,7 +650,7 @@ printf '%s\n' '{"type":"assistant","message":{"id":"fixture-message","content":[
     .await
     .context("Waiting for the health check to restart the daemon")??;
     assert_ne!(recovered, next);
-    let held = manager.attach(request.clone()).await?;
+    let held = manager.attach(request.clone(), None).await?;
     assert_eq!(held.hello.instance_id.as_deref(), Some(recovered.as_str()));
     // The periodic tick also measures both round trips and publishes them. Nothing in this
     // test asks for a measurement, so one that arrives was made by the timer.
@@ -695,13 +706,13 @@ printf '%s\n' '{"type":"assistant","message":{"id":"fixture-message","content":[
     // (f) Stopping is explicit and real; uninstall stops a running daemon before removing it.
     let stopped = manager.daemon_stop(&id).await?;
     assert!(!stopped.running && stopped.pid.is_none() && !stopped.forced);
-    assert!(!running(&installed_path));
+    assert!(exits(&installed_path).await);
     assert!(!record.exists(), "A clean shutdown removes the record");
-    manager.attach(request).await?;
+    manager.attach(request, None).await?;
     assert!(running(&installed_path));
     let removed = manager.helper_uninstall(&id).await?;
     assert_eq!(removed.removed.len(), 2);
-    assert!(!running(&installed_path));
+    assert!(exits(&installed_path).await);
     assert!(!fixture.home.join(".viscosity-code/daemon").exists());
     manager.disconnect(&id).await?;
     Ok(())
@@ -882,7 +893,7 @@ esac
         directory: None,
     };
     let start_log = fixture.home.join(".viscosity-code/daemon/daemon.start.log");
-    manager.attach(attach()).await?;
+    manager.attach(attach(), None).await?;
     let status = manager.daemon_status(&id).await?;
     assert_eq!(status.managed_by, Some(DaemonManager::Detached));
     assert_eq!(status.service_note, None);
@@ -919,7 +930,7 @@ esac
             && note.contains(&format!("loginctl enable-linger {}", fixture.username)),
         "{note}"
     );
-    manager.attach(attach()).await?;
+    manager.attach(attach(), None).await?;
     assert_eq!(manager.daemon_status(&id).await?.pid, status.pid);
     fs::write(fixture.home.join("linger"), "")?;
     let status = manager.daemon_status(&id).await?;
@@ -934,7 +945,7 @@ esac
     fs::write(&start_log, "Another viscosityd is already running")?;
     fs::write(fixture.home.join("start.fails"), "")?;
     let down = manager
-        .attach(attach())
+        .attach(attach(), None)
         .await
         .err()
         .context("Attached to a unit that did not start")?;
@@ -954,7 +965,7 @@ esac
 
     let starts = |calls: &str| calls.matches("--user start viscosityd.service").count();
     let before = starts(&fs::read_to_string(fixture.home.join("systemctl.calls"))?);
-    let remote = manager.attach(attach()).await?;
+    let remote = manager.attach(attach(), None).await?;
     let status = manager.daemon_status(&id).await?;
     // Still the unit's main process: adopting the recorded PATH kept its PID.
     assert_eq!(status.managed_by, Some(DaemonManager::Systemd));
@@ -990,7 +1001,7 @@ esac
     // The unit started it, not the detached start, which leaves its own start log.
     assert!(!start_log.exists());
     assert!(!manager.daemon_stop(&id).await?.running);
-    assert!(!running(&installed_path));
+    assert!(exits(&installed_path).await);
     let calls = fs::read_to_string(fixture.home.join("systemctl.calls"))?;
     assert_eq!(starts(&calls), before + 1);
     assert!(calls.contains("--user stop viscosityd.service"));
@@ -1026,10 +1037,13 @@ async fn daemon_behind_forbidden_forwarding_is_still_reported_stopped_and_uninst
     let version = env!("CARGO_PKG_VERSION");
     let (manager, id, _events) = connected(&fixture, profile.clone(), version).await?;
     let remote = manager
-        .attach(ServerAttach {
-            connection_id: id.clone(),
-            directory: None,
-        })
+        .attach(
+            ServerAttach {
+                connection_id: id.clone(),
+                directory: None,
+            },
+            None,
+        )
         .await?;
     let before = manager.daemon_status(&id).await?;
     let pid = before.pid.context("No pid")?;
@@ -1059,10 +1073,13 @@ async fn daemon_behind_forbidden_forwarding_is_still_reported_stopped_and_uninst
     assert_eq!(status.host_version, None);
     assert!(manager.helper_status(&id).await?.running);
     let refused = manager
-        .attach(ServerAttach {
-            connection_id: id.clone(),
-            directory: None,
-        })
+        .attach(
+            ServerAttach {
+                connection_id: id.clone(),
+                directory: None,
+            },
+            None,
+        )
         .await
         .err()
         .context("Attached without forwarding")?;
@@ -1300,7 +1317,7 @@ async fn session_helper_is_reattached_while_the_server_still_holds_the_old_conne
         connection_id: id.clone(),
         directory: None,
     };
-    let first = manager.attach(request.clone()).await?;
+    let first = manager.attach(request.clone(), None).await?;
     let lock = fixture.home.join(".viscosity-code/daemon/daemon.lock");
     let holder = || -> Result<u64> {
         let record: Value = serde_json::from_slice(&fs::read(&lock)?)?;
@@ -1329,7 +1346,7 @@ async fn session_helper_is_reattached_while_the_server_still_holds_the_old_conne
         "{:?}",
         restored.diagnostic.map(|diagnostic| diagnostic.detail)
     );
-    let second = manager.attach(request).await?;
+    let second = manager.attach(request, None).await?;
     assert_ne!(second.token.expose(), first.token.expose());
     assert_ne!(second.hello.instance_id, first.hello.instance_id);
     let current = holder()?;
@@ -1355,7 +1372,7 @@ async fn daemon_started_by_another_version_is_reported_and_replaced_only_after_a
     };
     let version = env!("CARGO_PKG_VERSION");
     let (old, old_id, _) = connected(&fixture, profile.clone(), version).await?;
-    let started = old.attach(attach(&old_id)).await?;
+    let started = old.attach(attach(&old_id), None).await?;
     old.disconnect(&old_id).await?;
 
     // The same build installed under another version stands in for an upgraded desktop.
@@ -1364,7 +1381,7 @@ async fn daemon_started_by_another_version_is_reported_and_replaced_only_after_a
     assert_eq!(status.compatible, Some(true));
     assert!(status.running);
     let outdated = new
-        .attach(attach(&id))
+        .attach(attach(&id), None)
         .await
         .err()
         .context("Attached to a daemon of another version")?;
@@ -1380,7 +1397,7 @@ async fn daemon_started_by_another_version_is_reported_and_replaced_only_after_a
     assert_eq!(running.host_version.as_deref(), Some(version));
 
     assert!(!new.daemon_stop(&id).await?.running);
-    let restarted = new.attach(attach(&id)).await?;
+    let restarted = new.attach(attach(&id), None).await?;
     assert_ne!(restarted.hello.instance_id, started.hello.instance_id);
     let pid = new.daemon_status(&id).await?.pid.context("No pid")?;
     assert_eq!(
@@ -1441,7 +1458,7 @@ async fn persistent_daemon_path_log_processes_and_pairing_causes() -> Result<()>
 
     let (cause, detail) = kind(
         manager
-            .attach(attach(Some(format!("{home}/missing"))))
+            .attach(attach(Some(format!("{home}/missing"))), None)
             .await,
     )?;
     assert_eq!(cause, "workdir_invalid");
@@ -1449,7 +1466,7 @@ async fn persistent_daemon_path_log_processes_and_pairing_causes() -> Result<()>
     // Refused before anything was started.
     assert!(!manager.daemon_status(&id).await?.running);
 
-    let remote = manager.attach(attach(None)).await?;
+    let remote = manager.attach(attach(None), None).await?;
     let pid = manager.daemon_status(&id).await?.pid.context("No pid")?;
     let environment = fs::read(format!("/proc/{pid}/environ"))?;
     let path = environment
@@ -1550,7 +1567,7 @@ async fn persistent_daemon_path_log_processes_and_pairing_causes() -> Result<()>
     manager.detach(&id).await?;
     let token = fs::read(data.join("daemon.token"))?;
     fs::write(data.join("daemon.token"), "0".repeat(64))?;
-    let (cause, detail) = kind(manager.attach(attach(None)).await)?;
+    let (cause, detail) = kind(manager.attach(attach(None), None).await)?;
     assert_eq!(cause, "pairing_invalid");
     assert!(detail.contains("rejected the token"), "{detail}");
     let status = manager.daemon_status(&id).await.err().context("status")?;
@@ -1561,7 +1578,7 @@ async fn persistent_daemon_path_log_processes_and_pairing_causes() -> Result<()>
     let mut other: Value = serde_json::from_slice(&record)?;
     other["instanceId"] = json!("another-instance");
     fs::write(data.join("daemon.json"), other.to_string())?;
-    let (cause, detail) = kind(manager.attach(attach(None)).await)?;
+    let (cause, detail) = kind(manager.attach(attach(None), None).await)?;
     assert_eq!(cause, "pairing_invalid");
     assert!(detail.contains("another-instance"), "{detail}");
     // Reported only: the daemon was neither signalled nor replaced.
@@ -1570,7 +1587,7 @@ async fn persistent_daemon_path_log_processes_and_pairing_causes() -> Result<()>
     assert_eq!(manager.daemon_status(&id).await?.pid, Some(pid));
 
     manager.helper_uninstall(&id).await?;
-    let (cause, _) = kind(manager.attach(attach(None)).await)?;
+    let (cause, _) = kind(manager.attach(attach(None), None).await)?;
     assert_eq!(cause, "helper_not_installed");
     manager.disconnect(&id).await?;
     Ok(())
@@ -1594,10 +1611,13 @@ async fn attach_to_a_server_that_forbids_forwarding_names_port_forwarding() -> R
             connected(&fixture, profile, env!("CARGO_PKG_VERSION")).await?;
         let installed = manager.helper_status(&id).await?.path;
         let refused = manager
-            .attach(ServerAttach {
-                connection_id: id.clone(),
-                directory: None,
-            })
+            .attach(
+                ServerAttach {
+                    connection_id: id.clone(),
+                    directory: None,
+                },
+                None,
+            )
             .await
             .err()
             .with_context(|| format!("{mode:?} attach succeeded without forwarding"))?;
@@ -1646,10 +1666,13 @@ async fn attach_is_not_held_by_what_the_login_profile_leaves_running() -> Result
             connected(&fixture, profile, env!("CARGO_PKG_VERSION")).await?;
         let start = std::time::Instant::now();
         let remote = manager
-            .attach(ServerAttach {
-                connection_id: id.clone(),
-                directory: None,
-            })
+            .attach(
+                ServerAttach {
+                    connection_id: id.clone(),
+                    directory: None,
+                },
+                None,
+            )
             .await
             .with_context(|| format!("{mode:?} attach with a job left running by the profile"))?;
         eprintln!("{mode:?} attach took {:?}", start.elapsed());
@@ -1865,10 +1888,13 @@ async fn restricted_account_forwarding_rule_still_reaches_the_remote_service() -
     profile.options.helper_mode = Some(HelperMode::Persistent);
     let (manager, id, _events) = connected(&fixture, profile, env!("CARGO_PKG_VERSION")).await?;
     let remote = manager
-        .attach(ServerAttach {
-            connection_id: id.clone(),
-            directory: None,
-        })
+        .attach(
+            ServerAttach {
+                connection_id: id.clone(),
+                directory: None,
+            },
+            None,
+        )
         .await?;
     assert!(remote.hello.instance_id.is_some());
     assert!(manager.daemon_status(&id).await?.running);
@@ -1887,6 +1913,510 @@ async fn restricted_account_forwarding_rule_still_reaches_the_remote_service() -
         Some("forwarding_prohibited")
     );
     assert!(!manager.daemon_stop(&id).await?.running);
+    manager.disconnect(&id).await?;
+    Ok(())
+}
+
+/// Sends one request and returns its error, failing if it succeeded.
+async fn refusal(socket: &mut Socket, id: u32, method: &str, params: Value) -> Result<Value> {
+    socket
+        .send(Message::Text(
+            json!({ "id":id, "method":method, "params":params })
+                .to_string()
+                .into(),
+        ))
+        .await?;
+    loop {
+        let result = read(socket).await?;
+        if result["id"] == id {
+            ensure!(result["ok"] == false, "Remote {method} succeeded: {result}");
+            return Ok(result["error"].clone());
+        }
+    }
+}
+
+/// The remote daemon opens only the directories the desktop lists from the server profile's
+/// project directories (`<data_dir>/daemon.roots`, read on every open); anything else is
+/// refused with path_outside_workspace, also after the list changes under a running daemon.
+#[tokio::test]
+async fn remote_daemon_opens_only_the_profiles_project_directories() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let _stray = Stray(fixture.home.join(".viscosity-code/daemon/daemon.json"));
+    let mut profile = fixture.profile("roots");
+    profile.options.helper_mode = Some(HelperMode::Persistent);
+    let (manager, id, _events) = connected(&fixture, profile, env!("CARGO_PKG_VERSION")).await?;
+    let [project, listed, other, later] =
+        ["project", "listed", "other", "later"].map(|name| fixture.home.join(name));
+    for directory in [&project, &listed, &other, &later] {
+        fs::create_dir(directory)?;
+    }
+    fs::create_dir(project.join("sub"))?;
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let remote = manager
+        .attach(
+            ServerAttach {
+                connection_id: id.clone(),
+                directory: Some(text(&project)),
+            },
+            Some(vec![text(&listed)]),
+        )
+        .await?;
+    let roots = fixture.home.join(".viscosity-code/daemon/daemon.roots");
+    assert_eq!(fs::metadata(&roots)?.permissions().mode() & 0o777, 0o600);
+    let listed_roots: Value = serde_json::from_slice(&fs::read(&roots)?)?;
+    assert_eq!(
+        listed_roots["roots"],
+        json!([text(&listed), text(&project)])
+    );
+    let mut socket = open(&remote).await?;
+    call(&mut socket, 1, "workspace.open", json!({"path":project})).await?;
+    call(&mut socket, 2, "workspace.open", json!({"path":listed})).await?;
+    call(
+        &mut socket,
+        3,
+        "workspace.open",
+        json!({"path":project.join("sub")}),
+    )
+    .await?;
+    let refused = refusal(&mut socket, 4, "workspace.open", json!({"path":other})).await?;
+    assert_eq!(refused["code"], "path_outside_workspace", "{refused}");
+    // A path that leaves an allowed root through `..` is outside it too.
+    let escape = format!("{}/../other", text(&project));
+    let refused = refusal(&mut socket, 5, "workspace.open", json!({"path":escape})).await?;
+    assert_eq!(refused["code"], "path_outside_workspace");
+
+    // Added to the profile while attached: the running daemon accepts it at once.
+    manager
+        .allowed_roots(&id, &[text(&project), text(&other)])
+        .await?;
+    call(&mut socket, 6, "workspace.open", json!({"path":other})).await?;
+    let refused = refusal(&mut socket, 7, "workspace.open", json!({"path":later})).await?;
+    assert_eq!(refused["code"], "path_outside_workspace");
+    // An unreadable list allows nothing rather than everything.
+    fs::write(&roots, "not json")?;
+    let refused = refusal(&mut socket, 8, "workspace.open", json!({"path":later})).await?;
+    assert_eq!(refused["code"], "path_outside_workspace");
+    drop(socket);
+    manager.daemon_stop(&id).await?;
+    manager.disconnect(&id).await?;
+    Ok(())
+}
+
+/// The host writes the daemon's allowed directories from the server profile's project
+/// directories through its RPCs: on servers.attach, on servers.projectAdd (before the
+/// profile changes, so a failed write leaves it unchanged) and on servers.projectRemove (the same).
+#[tokio::test]
+async fn host_writes_the_daemons_roots_from_the_profiles_projects() -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let fixture = Fixture::new().await?;
+    let _stray = Stray(fixture.home.join(".viscosity-code/daemon/daemon.json"));
+    let binary = fixture.dir.path().join("viscosityd");
+    let stripped = std::process::Command::new("strip")
+        .args(["--strip-debug", "-o"])
+        .arg(&binary)
+        .arg(env!("CARGO_BIN_EXE_viscosityd"))
+        .status()?;
+    ensure!(stripped.success(), "Could not strip the helper fixture");
+    let data = tempfile::tempdir()?;
+    let mut daemon = tokio::process::Command::new(env!("CARGO_BIN_EXE_viscosityd"))
+        .arg("--data-dir")
+        .arg(data.path())
+        .arg("--insecure-memory-secrets")
+        .arg("--helper-binary")
+        .arg(&binary)
+        // The user's own known_hosts is not this test's business.
+        .env("HOME", &fixture.home)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut lines = BufReader::new(daemon.stdout.take().context("No stdout")?).lines();
+    let listening: Value = serde_json::from_str(
+        &tokio::time::timeout(Duration::from_secs(10), lines.next_line())
+            .await??
+            .context("The daemon stopped")?,
+    )?;
+    let token = fs::read_to_string(listening["tokenFile"].as_str().context("No token file")?)?;
+    let (mut socket, _) =
+        connect_async(format!("ws://127.0.0.1:{}/rpc", listening["port"])).await?;
+    socket
+        .send(Message::Text(
+            json!({"type":"auth","token":token}).to_string().into(),
+        ))
+        .await?;
+    assert_eq!(read(&mut socket).await?["type"], "ready");
+
+    let mut options = serde_json::to_value(fixture.profile("roots-host").options)?;
+    options["helperMode"] = json!("persistent");
+    let server = call(&mut socket, 1, "servers.create", options).await?["id"].clone();
+    let unknown = refusal(
+        &mut socket,
+        2,
+        "servers.connect",
+        json!({ "serverId": server }),
+    )
+    .await?;
+    let trust = json!({
+        "fingerprintSha256": unknown["details"]["fingerprintSha256"],
+        "remember": true,
+    });
+    let connection = call(
+        &mut socket,
+        3,
+        "servers.connect",
+        json!({ "serverId": server, "acceptHostKey": trust }),
+    )
+    .await?["connectionId"]
+        .clone();
+    call(
+        &mut socket,
+        4,
+        "servers.helperInstall",
+        json!({ "connectionId": connection }),
+    )
+    .await?;
+    let [project, other] = ["project", "other"].map(|name| fixture.home.join(name));
+    for directory in [&project, &other] {
+        fs::create_dir(directory)?;
+    }
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let roots = fixture.home.join(".viscosity-code/daemon/daemon.roots");
+    let listed = || -> Result<Vec<String>> {
+        let file: Value = serde_json::from_slice(&fs::read(&roots)?)?;
+        let mut roots: Vec<String> = serde_json::from_value(file["roots"].clone())?;
+        roots.sort();
+        Ok(roots)
+    };
+    call(
+        &mut socket,
+        5,
+        "servers.attach",
+        json!({ "connectionId": connection, "directory": project }),
+    )
+    .await?;
+    assert_eq!(listed()?, [text(&project)]);
+    call(
+        &mut socket,
+        6,
+        "servers.projectAdd",
+        json!({ "connectionId": connection, "directory": other }),
+    )
+    .await?;
+    assert_eq!(listed()?, [text(&other), text(&project)]);
+    call(
+        &mut socket,
+        7,
+        "servers.projectRemove",
+        json!({ "serverId": server, "path": other }),
+    )
+    .await?;
+    assert_eq!(listed()?, [text(&project)]);
+
+    // The list cannot be written (its path is a directory now): the profile is unchanged.
+    fs::remove_file(&roots)?;
+    fs::create_dir(&roots)?;
+    refusal(
+        &mut socket,
+        8,
+        "servers.projectAdd",
+        json!({ "connectionId": connection, "directory": other }),
+    )
+    .await?;
+    let projects = call(
+        &mut socket,
+        9,
+        "servers.projects",
+        json!({ "serverId": server }),
+    )
+    .await?;
+    let paths: Vec<&str> = projects
+        .as_array()
+        .context("No project list")?
+        .iter()
+        .filter_map(|project| project["path"].as_str())
+        .collect();
+    assert_eq!(paths, [text(&project)]);
+    // Removing a project cannot narrow the daemon's list either: refused, profile unchanged.
+    refusal(
+        &mut socket,
+        10,
+        "servers.projectRemove",
+        json!({ "serverId": server, "path": project }),
+    )
+    .await?;
+    let projects = call(
+        &mut socket,
+        11,
+        "servers.projects",
+        json!({ "serverId": server }),
+    )
+    .await?;
+    assert_eq!(projects.as_array().map(Vec::len), Some(1), "{projects}");
+    fs::remove_dir(&roots)?;
+
+    // Local and SSH terminals share the host-wide terminal limit.
+    let local = tempfile::tempdir()?;
+    call(
+        &mut socket,
+        12,
+        "workspace.open",
+        json!({ "path": local.path() }),
+    )
+    .await?;
+    let terminal = json!({ "cwd": local.path(), "program": "/bin/sh", "cols": 80, "rows": 24 });
+    for id in 0..31 {
+        call(&mut socket, 100 + id, "pty.spawn", terminal.clone()).await?;
+    }
+    let remote_terminal = json!({ "connectionId": connection, "cols": 80, "rows": 24 });
+    let ssh = call(
+        &mut socket,
+        13,
+        "servers.terminal.spawn",
+        remote_terminal.clone(),
+    )
+    .await?;
+    for (id, method, params) in [
+        (14, "pty.spawn", &terminal),
+        (15, "servers.terminal.spawn", &remote_terminal),
+    ] {
+        let refused = refusal(&mut socket, id, method, params.clone()).await?;
+        assert_eq!(refused["details"]["kind"], "terminal_limit", "{refused}");
+        assert_eq!(refused["details"]["limit"], 32);
+    }
+    call(&mut socket, 16, "servers.terminal.close", ssh).await?;
+    call(&mut socket, 17, "pty.spawn", terminal).await?;
+
+    call(
+        &mut socket,
+        10,
+        "servers.daemonStop",
+        json!({ "connectionId": connection, "confirm": true }),
+    )
+    .await?;
+    call(
+        &mut socket,
+        11,
+        "servers.disconnect",
+        json!({ "connectionId": connection }),
+    )
+    .await?;
+    socket.close(None).await?;
+    let _ = std::process::Command::new("kill")
+        .args(["-TERM", &daemon.id().context("No pid")?.to_string()])
+        .status()?;
+    tokio::time::timeout(Duration::from_secs(10), daemon.wait()).await??;
+    Ok(())
+}
+
+/// A two-task mission runs on the server through the persistent daemon with stand-in agents;
+/// the SSH connection drops while both agents work, they finish while nothing is connected,
+/// and after the reconnect the mission has moved on and its worktrees are intact.
+/// The allowed directories set while the connection is down are written when the
+/// reconnect reattaches: a project removed meanwhile is not left allowed.
+#[tokio::test]
+async fn roots_set_while_reconnecting_are_written_on_reattach() -> Result<()> {
+    let mut fixture = Fixture::new().await?;
+    let _stray = Stray(fixture.home.join(".viscosity-code/daemon/daemon.json"));
+    let mut profile = fixture.profile("roots-reconnect");
+    profile.options.helper_mode = Some(HelperMode::Persistent);
+    profile.options.auto_reconnect = true;
+    let (manager, id, mut events) = connected(&fixture, profile, env!("CARGO_PKG_VERSION")).await?;
+    let [project, removed] = ["project", "removed"].map(|name| fixture.home.join(name));
+    for directory in [&project, &removed] {
+        fs::create_dir(directory)?;
+    }
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let roots = fixture.home.join(".viscosity-code/daemon/daemon.roots");
+    let listed = || -> Result<Vec<String>> {
+        let file: Value = serde_json::from_slice(&fs::read(&roots)?)?;
+        let mut roots: Vec<String> = serde_json::from_value(file["roots"].clone())?;
+        roots.sort();
+        Ok(roots)
+    };
+    let request = ServerAttach {
+        connection_id: id.clone(),
+        directory: Some(text(&project)),
+    };
+    manager
+        .attach(request, Some(vec![text(&project), text(&removed)]))
+        .await?;
+    assert_eq!(listed()?, [text(&project), text(&removed)]);
+
+    fixture.stop();
+    state(&mut events, "reconnecting").await?;
+    manager.allowed_roots(&id, &[text(&project)]).await?;
+    fixture.start(false).await?;
+    state(&mut events, "connected").await?;
+    assert_eq!(listed()?, [text(&project)]);
+    manager.daemon_stop(&id).await?;
+    manager.disconnect(&id).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_mission_progresses_through_a_dropped_connection() -> Result<()> {
+    let mut fixture = Fixture::new().await?;
+    let _stray = Stray(fixture.home.join(".viscosity-code/daemon/daemon.json"));
+    let mut profile = fixture.profile("mission");
+    profile.options.helper_mode = Some(HelperMode::Persistent);
+    profile.options.auto_reconnect = true;
+    let (manager, id, mut events) = connected(&fixture, profile, env!("CARGO_PKG_VERSION")).await?;
+    let repo = fixture.home.join("mission");
+    let markers = fixture.dir.path().join("markers");
+    fs::create_dir_all(&repo)?;
+    fs::create_dir(&markers)?;
+    let git = |args: &[&str]| -> Result<String> {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(String::from_utf8(output.stdout)?)
+    };
+    for args in [
+        &["init", "-b", "main"][..],
+        &["config", "--local", "user.name", "Mission Fixture"],
+        &["config", "--local", "user.email", "fixture@example.test"],
+        &["config", "--local", "commit.gpgsign", "false"],
+    ] {
+        git(args)?;
+    }
+    let step = |key: &str, file: &str| json!({"key":key,"title":format!("Implement {key}"),"description":format!("Write the {file} file"),"dependsOn":[],"files":[file]});
+    let tasks = json!([step("t1", "one.txt"), step("t2", "two.txt")]);
+    fs::write(repo.join("README.md"), "Base project\n")?;
+    fs::write(
+        repo.join("mission-fixture.json"),
+        json!({"hold":true,"markerDir":markers,"tasks":tasks}).to_string(),
+    )?;
+    git(&["add", "-A", "--"])?;
+    git(&["commit", "-m", "Base fixture"])?;
+    let agent = fixture.dir.path().join("claude-fixture");
+    fs::write(
+        &agent,
+        include_bytes!("../../vc-host/tests/fixtures/mission-agent.py"),
+    )?;
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755))?;
+
+    let request = ServerAttach {
+        connection_id: id.clone(),
+        directory: Some(repo.to_string_lossy().into_owned()),
+    };
+    let remote = manager.attach(request.clone(), Some(vec![])).await?;
+    let instance = remote.hello.instance_id.clone().context("No instance id")?;
+    let mut socket = open(&remote).await?;
+    let workspace = call(&mut socket, 1, "workspace.open", json!({"path":repo})).await?;
+    call(
+        &mut socket,
+        2,
+        "settings.set",
+        json!({"scope":"user","key":"agents.claude.executable","value":agent}),
+    )
+    .await?;
+    let claude =
+        |mode: &str| json!({"adapterId":"claude-code","permissionMode":mode,"model":"haiku"});
+    let mission = call(
+        &mut socket,
+        3,
+        "missions.create",
+        json!({"workspaceId":workspace["id"],"goal":"Implement the fixture tasks.",
+            "crew":{"planner":claude("plan"),"implementers":[claude("acceptEdits")],"reviewer":null},
+            "options":{"approvePlan":false,"approveMerges":true,"maxParallel":2},
+            "tasks":tasks}),
+    )
+    .await?;
+    let mission = mission["id"].as_str().context("No mission id")?.to_owned();
+    let marker = |name: &str| markers.join(name);
+    let appear = |names: [&'static str; 2]| {
+        let paths = names.map(marker);
+        async move {
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while !paths.iter().all(|path| path.exists()) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .with_context(|| format!("Missing mission markers {names:?}"))
+        }
+    };
+    appear(["t1.started", "t2.started"]).await?;
+    let running = call(&mut socket, 4, "missions.get", json!({"missionId":mission})).await?;
+    assert_eq!(running["mission"]["status"], "running", "{running}");
+    drop(socket);
+
+    // The connection drops while both agents work; they finish while nothing is connected.
+    fixture.stop();
+    state(&mut events, "reconnecting").await?;
+    fs::write(marker("release"), "")?;
+    appear(["t1.finished", "t2.finished"]).await?;
+    fixture.start(false).await?;
+    state(&mut events, "connected").await?;
+    let again = manager.attach(request, Some(vec![])).await?;
+    assert_eq!(again.hello.instance_id.as_deref(), Some(instance.as_str()));
+    let mut socket = open(&again).await?;
+    let mut details = Value::Null;
+    for attempt in 0..300 {
+        details = call(
+            &mut socket,
+            100 + attempt,
+            "missions.get",
+            json!({"missionId":mission}),
+        )
+        .await?;
+        let tasks = details["tasks"].as_array().context("No mission tasks")?;
+        if tasks
+            .iter()
+            .all(|task| task["status"] == "awaiting_merge_approval")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let tasks = details["tasks"].as_array().context("No mission tasks")?;
+    assert!(
+        tasks
+            .iter()
+            .all(|task| task["status"] == "awaiting_merge_approval"),
+        "{details}"
+    );
+    for (task, file) in tasks.iter().zip(["one.txt", "two.txt"]) {
+        let key = task["key"].as_str().context("No task key")?;
+        let worktree = Path::new(task["worktreePath"].as_str().context("No worktree")?);
+        // The worktree is intact: the agent's file is committed on the task's branch.
+        assert_eq!(
+            fs::read_to_string(worktree.join(file))?,
+            format!("first content {key}\n")
+        );
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(worktree)
+            .args(["status", "--porcelain", "--untracked-files=no"])
+            .output()?;
+        assert!(status.status.success() && status.stdout.is_empty());
+        let log = std::process::Command::new("git")
+            .arg("-C")
+            .arg(worktree)
+            .args(["log", "--format=%s", "-1"])
+            .output()?;
+        assert_ne!(String::from_utf8_lossy(&log.stdout).trim(), "Base fixture");
+        // Each task ran once: the reconnect did not start its agent again.
+        assert_eq!(
+            fs::read_to_string(marker(&format!("{key}.agents")))?
+                .lines()
+                .count(),
+            1
+        );
+    }
+    // The base checkout was not touched.
+    assert_eq!(git(&["status", "--porcelain"])?, "");
+    drop(socket);
+    manager.daemon_stop(&id).await?;
     manager.disconnect(&id).await?;
     Ok(())
 }

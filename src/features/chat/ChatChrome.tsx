@@ -5,6 +5,7 @@ import {
   GitBranch,
   Layers,
   LayoutDashboard,
+  ListChecks,
   Network,
   Plus,
   Search,
@@ -126,6 +127,13 @@ export function ChatNav({
           >
             <LayoutDashboard size={16} />
             <span>Agents Dashboard</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void runCommand("workflows.open")}
+          >
+            <ListChecks size={16} />
+            <span>Workflows</span>
           </button>
         </nav>
       )}

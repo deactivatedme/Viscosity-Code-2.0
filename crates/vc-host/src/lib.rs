@@ -23,6 +23,7 @@ mod overview;
 mod processes;
 pub use ordering::{ConnectionOrder, MAX_IN_FLIGHT};
 mod remote;
+mod retention;
 pub use vc_ssh::Configuration as RemoteConfiguration;
 mod review;
 mod routing;
@@ -63,6 +64,8 @@ pub struct Host {
     store: Arc<Mutex<Store>>,
     checkpoints: Arc<vc_checkpoints::Engine>,
     arena_changes: Arc<Mutex<()>>,
+    /// Serialises reading a server's projects, writing its daemon.roots and saving the profile.
+    project_changes: Arc<Mutex<()>>,
     data_dir: PathBuf,
     git: Arc<Mutex<vc_git::Git>>,
     paths: Arc<Mutex<PathPolicy>>,
@@ -83,6 +86,8 @@ pub struct Host {
     missions: Arc<vc_orchestrator::Orchestrator>,
     events: broadcast::Sender<EventEnvelope>,
     allowed_roots: Option<Arc<Vec<PathBuf>>>,
+    /// A file listing further allowed roots, read on every `workspace.open` (remote daemon).
+    roots_file: Arc<std::sync::OnceLock<PathBuf>>,
     host_version: String,
     instance_id: String,
     /// Milliseconds between polls of tracked Devin sessions.
@@ -136,6 +141,7 @@ handlers! {
     "pty.write" => pty_write,
     "pty.resize" => pty_resize,
     "pty.kill" => pty_kill,
+    "pty.signal" => pty_signal,
     "pty.close" => pty_close,
     "pty.list" => pty_list,
     "pty.attach" => pty_attach,
@@ -231,6 +237,7 @@ handlers! {
     "agents.handoffPreview" => agents_handoff_preview,
     "agents.handoffs" => agents_handoffs,
     "agents.overview" => agents_overview,
+    "agents.archive" => agents_archive,
     "servers.list" => servers_list,
     "servers.create" => servers_create,
     "servers.update" => servers_update,
@@ -576,6 +583,7 @@ impl Host {
             store,
             checkpoints,
             arena_changes: Arc::new(Mutex::new(())),
+            project_changes: Arc::new(Mutex::new(())),
             agents,
             accounts,
             data_dir: config.data_dir,
@@ -608,6 +616,7 @@ impl Host {
             origins,
             events,
             allowed_roots,
+            roots_file: Arc::default(),
             host_version: config.host_version,
             instance_id: uuid::Uuid::new_v4().to_string(),
             devin_interval: Arc::new(devin::INTERVAL_MS.into()),
@@ -707,6 +716,7 @@ impl Host {
                 Self::watch_devin(&host);
                 Self::watch_overview(&host);
                 Self::watch_audit(&host);
+                Self::watch_event_retention(&host);
             }
         });
         let (_, handler) = METHODS
@@ -749,6 +759,47 @@ impl Host {
         vc_platform::terminate_owned()
     }
 
+    /// Restricts `workspace.open` to the directories listed in `path` (JSON
+    /// `{"roots": [absolute paths]}`), read again on every open, as well as to the configured
+    /// allowed roots. No file: no further restriction. An unreadable file allows nothing.
+    /// The remote daemon uses `<data_dir>/daemon.roots`, which the desktop writes from the
+    /// server profile's project directories.
+    pub fn restrict_to_roots_file(&self, path: PathBuf) {
+        if self.roots_file.set(path).is_err() {
+            tracing::warn!("The allowed-roots file was already set");
+        }
+    }
+
+    /// The roots the roots file allows, or None when there is no file.
+    fn file_roots(&self) -> Result<Option<Vec<PathBuf>>> {
+        let Some(path) = self.roots_file.get() else {
+            return Ok(None);
+        };
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                tracing::warn!(%error, "Could not read the allowed-roots file");
+                return Ok(Some(Vec::new()));
+            }
+        };
+        let Some(roots) = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|value| value["roots"].as_array().cloned())
+        else {
+            tracing::warn!("The allowed-roots file is not a {{\"roots\": [...]}} object");
+            return Ok(Some(Vec::new()));
+        };
+        // A listed directory that no longer exists allows nothing.
+        Ok(Some(
+            roots
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(|root| vc_platform::canonicalize(Path::new(root)).ok())
+                .collect(),
+        ))
+    }
+
     /// Identifies this start of the host; `host.hello` reports the same value.
     pub fn instance_id(&self) -> &str {
         &self.instance_id
@@ -785,13 +836,20 @@ impl Host {
     }
 
     fn open(&self, params: PathParams) -> Result<Workspace> {
+        let file_roots = self.file_roots()?;
         let workspace = lock(&self.paths)?.add_root_with(Path::new(&params.path), |root| {
-            if self.allowed_roots.as_ref().is_some_and(|roots| {
+            let outside = |roots: &[PathBuf]| {
                 !roots
                     .iter()
                     .any(|allowed| vc_platform::path_within(root, allowed))
-            }) {
-                return Err(RpcError::permission_denied(
+            };
+            if self
+                .allowed_roots
+                .as_deref()
+                .is_some_and(|roots| outside(roots))
+                || file_roots.as_deref().is_some_and(outside)
+            {
+                return Err(RpcError::path_outside_workspace(
                     "Directory is outside the host's allowed roots",
                 ));
             }
@@ -925,6 +983,7 @@ impl Host {
             tasks::profiles(params.value.clone())?;
         }
         audit::validate_setting(&params.scope, &params.key, &params.value)?;
+        retention::validate_setting(&params.scope, &params.key, &params.value)?;
         if params.key == vc_agents::sessions::MEMORY_LIMIT_SETTING
             && (params.scope != "user"
                 || !params.value.as_u64().is_some_and(|mib| mib <= 1024 * 1024))
@@ -1221,6 +1280,7 @@ impl Host {
                 "Terminal environment contains an invalid setting",
             ));
         }
+        self.terminal_room()?;
         self.pty.spawn(SpawnOptions {
             program,
             args,
@@ -1247,6 +1307,11 @@ impl Host {
 
     fn pty_kill(&self, params: PtyId) -> Result<Empty> {
         self.pty.kill(&params.pty_id)?;
+        Ok(Empty {})
+    }
+
+    fn pty_signal(&self, params: PtySignalParams) -> Result<Empty> {
+        self.pty.signal(&params.pty_id, params.signal)?;
         Ok(Empty {})
     }
 
@@ -1320,6 +1385,8 @@ fn emit(events: &broadcast::Sender<EventEnvelope>, event: &str, payload: impl Se
 mod audit_tests;
 #[cfg(all(test, unix))]
 mod github_tests;
+#[cfg(test)]
+mod retention_tests;
 #[cfg(test)]
 mod tests;
 

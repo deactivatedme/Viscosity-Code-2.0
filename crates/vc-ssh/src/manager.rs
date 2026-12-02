@@ -42,6 +42,9 @@ struct Connection {
     transport: RwLock<Option<Arc<Transport>>>,
     terminals: RwLock<BTreeMap<String, Arc<Terminal>>>,
     helper: Mutex<Option<Helper>>,
+    /// The daemon's allowed directories as last set; written again when a reconnect
+    /// reattaches, so a change made while the connection was down is not lost.
+    roots: Mutex<Option<Vec<String>>>,
     ended: AtomicBool,
     stop: tokio::sync::Notify,
 }
@@ -135,6 +138,7 @@ impl Manager {
             transport: RwLock::default(),
             terminals: RwLock::default(),
             helper: Mutex::new(None),
+            roots: Mutex::new(None),
             ended: AtomicBool::new(false),
             stop: tokio::sync::Notify::new(),
         });
@@ -239,6 +243,7 @@ impl Manager {
                     &self.version,
                     Some(directory),
                     connection.persistent(),
+                    connection.roots.lock().await.clone(),
                 )
                 .await
                 {
@@ -395,6 +400,7 @@ impl Manager {
                                 &self.version,
                                 Some(directory),
                                 connection.persistent(),
+                                connection.roots.lock().await.clone(),
                             )
                             .await
                             {
@@ -483,6 +489,21 @@ impl Manager {
         self.connections.write().await.remove(id);
         self.state(&connection, "disconnected", None).await;
         Ok(())
+    }
+    /// How many terminals are open across every connection.
+    pub async fn terminal_count(&self) -> usize {
+        let connections = self
+            .connections
+            .read()
+            .await
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut count = 0;
+        for connection in connections {
+            count += connection.terminals.read().await.len();
+        }
+        count
     }
     pub async fn connections(&self) -> Vec<ServerState> {
         let connections = self
@@ -691,7 +712,26 @@ impl Manager {
         }
         helper::stop_daemon(&transport, &self.version).await
     }
-    pub async fn attach(&self, req: ServerAttach) -> Result<ServerAttached> {
+    /// Replaces the directories the attached server's daemon may open (`daemon.roots`).
+    /// While the connection is reconnecting the list is kept and written when it reattaches.
+    pub async fn allowed_roots(&self, id: &str, roots: &[String]) -> Result<()> {
+        let connection = self.connection(id).await?;
+        // A reconnect sets the transport and reattaches under this lock.
+        let _transition = connection.transition.lock().await;
+        let transport = connection.transport.read().await.clone();
+        if let Some(transport) = transport.filter(|transport| !transport.is_closed()) {
+            helper::allowed_roots(&transport, &self.version, roots).await?;
+        }
+        *connection.roots.lock().await = Some(roots.to_vec());
+        Ok(())
+    }
+    /// Attaches to the server's daemon. `roots`: the directories it may open besides the
+    /// one being opened; None leaves its allowed-roots file as it is.
+    pub async fn attach(
+        &self,
+        req: ServerAttach,
+        roots: Option<Vec<String>>,
+    ) -> Result<ServerAttached> {
         let (connection, transport) = self.connected(&req.connection_id).await?;
         let mut helper = connection.helper.lock().await;
         let directory = req
@@ -717,8 +757,12 @@ impl Manager {
             &self.version,
             directory,
             connection.persistent(),
+            roots.clone(),
         )
         .await?;
+        if roots.is_some() {
+            *connection.roots.lock().await = roots;
+        }
         let info = attached.info.clone();
         *helper = Some(attached);
         Ok(info)

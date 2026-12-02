@@ -174,7 +174,12 @@ async function conformanceServer() {
 const flags = ["--insecure-memory-secrets"];
 const test = workspaceTest(
   async () => {
-    flags.splice(1, Infinity, "--devin-test-endpoint", await conformanceServer());
+    flags.splice(
+      1,
+      Infinity,
+      "--devin-test-endpoint",
+      await conformanceServer(),
+    );
   },
   undefined,
   false,
@@ -186,8 +191,13 @@ test.afterEach(() => {
 });
 
 async function addAccount(page: Page, alias: string, key: string) {
-  const accounts = page.getByRole("region", { name: "API accounts", exact: true });
-  await accounts.getByRole("button", { name: "Add Account", exact: true }).click();
+  const accounts = page.getByRole("region", {
+    name: "API accounts",
+    exact: true,
+  });
+  await accounts
+    .getByRole("button", { name: "Add Account", exact: true })
+    .click();
   const form = page.getByRole("dialog", { name: "Add Account", exact: true });
   await form.getByRole("button", { name: "Provider", exact: true }).click();
   await form.getByRole("option", { name: "Devin", exact: true }).click();
@@ -195,7 +205,9 @@ async function addAccount(page: Page, alias: string, key: string) {
   // The base URL is fixed to Devin's documented host: the form offers no field for it.
   await expect(form.getByRole("textbox", { name: "Base URL" })).toHaveCount(0);
   await form.getByLabel("API key", { exact: true }).fill(key);
-  await form.getByRole("textbox", { name: "Organisation ID", exact: true }).fill(org);
+  await form
+    .getByRole("textbox", { name: "Organisation ID", exact: true })
+    .fill(org);
   await form.getByRole("button", { name: "Add Account", exact: true }).click();
   return accounts.getByRole("row", { name: new RegExp(alias) });
 }
@@ -207,14 +219,18 @@ test("delegates a GitHub issue to Devin and follows the cloud session", async ({
   expect(workspace).toBeTruthy();
   const frames: string[] = [];
   page.on("websocket", (socket) =>
-    socket.on("framereceived", ({ payload }) => frames.push(payload.toString())),
+    socket.on("framereceived", ({ payload }) =>
+      frames.push(payload.toString()),
+    ),
   );
   await page.reload();
   await expect(page.getByRole("tree")).toBeVisible();
   const activity = page.getByRole("navigation", { name: "Activity" });
 
   // A Devin API account: key to the credential store, organisation id from the user.
-  await activity.getByRole("button", { name: "Subscription Stack", exact: true }).click();
+  await activity
+    .getByRole("button", { name: "Subscription Stack", exact: true })
+    .click();
   const account = await addAccount(page, "Team Devin", credential);
   await expect(account).toContainText("OK");
   await expect(account).toContainText("Principal type: service_user");
@@ -234,9 +250,13 @@ test("delegates a GitHub issue to Devin and follows the cloud session", async ({
   // The Devin view lists what the vendor lists, with its status as reported.
   await activity.getByRole("button", { name: "Agents", exact: true }).click();
   const agents = page.getByRole("region", { name: "Agents view" });
-  await agents.getByRole("button", { name: "Devin Cloud", exact: true }).click();
+  await agents
+    .getByRole("button", { name: "Devin Cloud", exact: true })
+    .click();
   const devin = page.getByRole("region", { name: "Devin cloud", exact: true });
-  await expect(devin).toContainText("Sessions run in Devin's cloud, not on this machine.");
+  await expect(devin).toContainText(
+    "Sessions run in Devin's cloud, not on this machine.",
+  );
   await expect(devin).toContainText("Remaining quota: Unavailable");
   const table = devin.getByRole("table", { name: "Devin sessions" });
   const seeded = table.getByRole("row", { name: /Started in Devin's web app/ });
@@ -246,23 +266,39 @@ test("delegates a GitHub issue to Devin and follows the cloud session", async ({
 
   // Delegating an issue: the prompt is shown before anything is sent, the app says whose
   // access Devin needs, and the spend is confirmed against the named account.
-  await devin.getByRole("button", { name: "New Session…", exact: true }).click();
-  const form = page.getByRole("dialog", { name: "New Devin Session", exact: true });
+  await devin
+    .getByRole("button", { name: "New Session…", exact: true })
+    .click();
+  const form = page.getByRole("dialog", {
+    name: "New Devin Session",
+    exact: true,
+  });
   await expect(form).toContainText(
     "Devin needs its own access to the repository, set up in Devin (its GitHub connection). This app does not grant Devin access to GitHub.",
   );
-  const start = form.getByRole("button", { name: "Review and Start…", exact: true });
-  const url = form.getByRole("textbox", { name: "GitHub issue URL", exact: true });
+  const start = form.getByRole("button", {
+    name: "Review and Start…",
+    exact: true,
+  });
+  const url = form.getByRole("textbox", {
+    name: "GitHub issue URL",
+    exact: true,
+  });
   await url.fill("https://github.com/acme/widgets/pull/42");
   await expect(form).toContainText("Enter a GitHub issue URL like");
   await expect(start).toBeDisabled();
   await url.fill(issue);
-  const prompt = form.getByRole("textbox", { name: "Prompt sent to Devin", exact: true });
+  const prompt = form.getByRole("textbox", {
+    name: "Prompt sent to Devin",
+    exact: true,
+  });
   await expect(prompt).toHaveValue(
     `Resolve this GitHub issue and open a pull request with the fix: ${issue}`,
   );
   await prompt.fill(`Fix the crash described in ${issue} and add a test.`);
-  await form.getByRole("textbox", { name: "Session title", exact: true }).fill("Fix #42");
+  await form
+    .getByRole("textbox", { name: "Session title", exact: true })
+    .fill("Fix #42");
   await page.screenshot({ path: "tmp/shots/devin-new-session.png" });
   await start.click();
   const confirm = page.getByRole("dialog", { name: "Start a Devin session?" });
@@ -273,10 +309,15 @@ test("delegates a GitHub issue to Devin and follows the cloud session", async ({
     `Fix the crash described in ${issue} and add a test.`,
   );
   expect(vendor.bodies).toEqual([]);
-  await confirm.getByRole("button", { name: "Start Session", exact: true }).click();
+  await confirm
+    .getByRole("button", { name: "Start Session", exact: true })
+    .click();
   await expect(form).toBeHidden();
   expect(vendor.bodies).toEqual([
-    { prompt: `Fix the crash described in ${issue} and add a test.`, title: "Fix #42" },
+    {
+      prompt: `Fix the crash described in ${issue} and add a test.`,
+      title: "Fix #42",
+    },
   ]);
 
   // The detail view: status as the vendor reports it, then what polling brings.
@@ -284,9 +325,9 @@ test("delegates a GitHub issue to Devin and follows the cloud session", async ({
   const facts = detail.getByLabel("Devin session details");
   await expect(facts).toContainText("Created");
   await expect(facts).toContainText("Devin cloud");
-  await expect(detail.getByRole("list", { name: "Devin messages" })).toContainText(
-    `Fix the crash described in ${issue} and add a test.`,
-  );
+  await expect(
+    detail.getByRole("list", { name: "Devin messages" }),
+  ).toContainText(`Fix the crash described in ${issue} and add a test.`);
   const created = vendor.sessions[1];
   Object.assign(created, {
     status: "running",
@@ -310,25 +351,38 @@ test("delegates a GitHub issue to Devin and follows the cloud session", async ({
   // Waiting for the user's input is not an approval request: the vendor's words are shown.
   await expect(facts).toContainText("running · waiting_for_user");
   await expect(facts).toContainText("2.5 (reported by Devin)");
-  await expect(facts.getByRole("button", { name: "acme/widgets/pull/43" })).toBeVisible();
+  await expect(
+    facts.getByRole("button", { name: "acme/widgets/pull/43" }),
+  ).toBeVisible();
   await expect(facts).toContainText("open");
-  await expect(detail.getByRole("list", { name: "Devin messages" })).toContainText(
-    "Which branch should the fix target?",
+  await expect(
+    detail.getByRole("list", { name: "Devin messages" }),
+  ).toContainText("Which branch should the fix target?");
+  await expect(detail.getByLabel("Structured output")).toContainText(
+    '"tests": "passing"',
   );
-  await expect(detail.getByLabel("Structured output")).toContainText('"tests": "passing"');
   await devin.getByRole("button", { name: "Refresh", exact: true }).click();
   const row = table.getByRole("row", { name: /Fix #42/ });
   await expect(row).toContainText("running · waiting_for_user");
   await expect(row.getByRole("button", { name: "Following" })).toBeVisible();
+  // A followed session is a row of the IDE session list, below the virtualised agent
+  // sessions, which keep their space.
+  await expect(agents.getByRole("button", { name: /Fix #42/ })).toBeVisible();
+  const sessionList = await agents
+    .getByRole("tree", { name: "Sessions" })
+    .boundingBox();
+  expect(sessionList?.height ?? 0).toBeGreaterThan(100);
   await expect(devin).toContainText(
     "ACUs consumed by followed sessions: 2.5 (reported by Devin)",
   );
 
-  await detail.getByRole("textbox", { name: "Message to Devin" }).fill("Target main.");
+  await detail
+    .getByRole("textbox", { name: "Message to Devin" })
+    .fill("Target main.");
   await detail.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(detail.getByRole("list", { name: "Devin messages" })).toContainText(
-    "Target main.",
-  );
+  await expect(
+    detail.getByRole("list", { name: "Devin messages" }),
+  ).toContainText("Target main.");
   expect(vendor.bodies[1]).toEqual({ message: "Target main." });
 
   // The unified session list shows the cloud session with where it runs.
@@ -340,9 +394,9 @@ test("delegates a GitHub issue to Devin and follows the cloud session", async ({
   // A session started elsewhere can be followed, and is then polled too.
   await seeded.getByRole("button", { name: "Follow", exact: true }).click();
   await expect(seeded.getByRole("button", { name: "Following" })).toBeVisible();
-  await expect(agents.getByRole("button", { name: /Started in Devin's web app/ })).toContainText(
-    "unknown (hibernating)",
-  );
+  await expect(
+    agents.getByRole("button", { name: /Started in Devin's web app/ }),
+  ).toContainText("unknown (hibernating)");
 
   // Terminating asks first and shows what the vendor then reports.
   await detail.getByRole("button", { name: "Terminate…", exact: true }).click();
@@ -351,8 +405,12 @@ test("delegates a GitHub issue to Devin and follows the cloud session", async ({
     .getByRole("button", { name: "Terminate Session", exact: true })
     .click();
   await expect(facts).toContainText("exit");
-  await expect(detail.getByRole("button", { name: "Terminate…", exact: true })).toBeDisabled();
-  expect(vendor.requests).toContain(`DELETE /v3/organizations/${org}/sessions/devin-2`);
+  await expect(
+    detail.getByRole("button", { name: "Terminate…", exact: true }),
+  ).toBeDisabled();
+  expect(vendor.requests).toContain(
+    `DELETE /v3/organizations/${org}/sessions/devin-2`,
+  );
   expect(vendor.requests).toContain(
     `GET /v3/organizations/${org}/sessions?qs%5Bfirst%5D=20`,
   );

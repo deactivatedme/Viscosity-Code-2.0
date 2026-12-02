@@ -32,4 +32,8 @@ task?: string,
 /**
  * The error of the latest turn, when it had one.
  */
-lastError?: string, };
+lastError?: string, 
+/**
+ * Older events moved to the session's archive by retention (`agents.archive` reads it).
+ */
+archivedEvents: number, };

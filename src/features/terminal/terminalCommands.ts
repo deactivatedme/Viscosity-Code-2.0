@@ -64,6 +64,22 @@ export function registerTerminalCommands(
         if (session?.paneId) await session.closePane(session.paneId);
       },
     },
+    ...(
+      [
+        ["interrupt", "Send Interrupt (SIGINT) to Foreground Process"],
+        ["terminate", "Send Terminate (SIGTERM) to Foreground Process"],
+        ["hangup", "Send Hangup (SIGHUP) to Foreground Process"],
+        ["kill", "Send Kill (SIGKILL) to Foreground Process"],
+      ] as const
+    ).map(([signal, title]): Command => ({
+      id: `terminal.signal.${signal}`,
+      title,
+      category: "Terminal",
+      when: pane,
+      async run() {
+        await current()?.signal(signal);
+      },
+    })),
     {
       id: "terminal.clear",
       title: "Clear Terminal",

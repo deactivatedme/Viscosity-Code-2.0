@@ -45,9 +45,19 @@ type State = {
   fetching: boolean;
   /** This view is reading the events it missed (after a reconnect or lost events). */
   recovering: boolean;
+  /** The conversation is scrolled to its latest output. */
+  following: boolean;
   error?: string;
   query: string;
 };
+
+/**
+ * Events of the displayed session kept in memory while the user follows the latest output;
+ * the oldest are dropped as new ones arrive and are paged back in from the host on scroll.
+ * While the user reads further back, up to twice as many are kept and the newest are
+ * dropped instead; they load again when the user returns to the latest output.
+ */
+export const EVENT_WINDOW = 5000;
 const empty: State = {
   adapters: [],
   policy: undefined,
@@ -58,6 +68,7 @@ const empty: State = {
   probing: false,
   fetching: false,
   recovering: false,
+  following: true,
   query: "",
   selected: undefined,
   sessionOptions: undefined,
@@ -87,6 +98,10 @@ export class AgentUI {
   private syncing = 0;
   /** Deltas that arrived after events were lost and before the gap was refetched. */
   private late = new WeakSet<AgentEventEnvelope>();
+  /** The newest events were dropped while the user read back: the view is not caught up. */
+  private behind = false;
+  /** A timeline jump is paging back: scroll reports from the conversation wait for it. */
+  private jumping = false;
   constructor(
     public host: HostConnection,
     public editor: EditorSession,
@@ -121,17 +136,17 @@ export class AgentUI {
       host.on("agents.event", (entry) => {
         if (!this.alive || entry.sessionId !== this.displayed) return;
         if (entry.seq === null && this.syncing) this.late.add(entry);
-        agentStore.setState(({ events }) =>
-          // A persisted event that a fetch already delivered is not applied twice.
-          entry.seq !== null && entry.seq <= lastSeq(events)
+        agentStore.setState(({ events }) => ({
+          // A persisted event that a fetch already delivered is not applied twice; while
+          // the view is behind, the stream waits for the catch-up when the user returns.
+          ...(this.behind ||
+          (entry.seq !== null && entry.seq <= lastSeq(events))
             ? {}
-            : {
-                events: [...events, entry],
-                ...(entry.event.type === "sessionOptions"
-                  ? { sessionOptions: entry.event.options }
-                  : {}),
-              },
-        );
+            : { events: this.bound([...events, entry]) }),
+          ...(entry.event.type === "sessionOptions"
+            ? { sessionOptions: entry.event.options }
+            : {}),
+        }));
       }),
       // The transport dropped events: catch up from the cursors instead of trusting the view.
       host.on("host.eventsLost", () => void this.sync().catch(showError)),
@@ -236,14 +251,17 @@ export class AgentUI {
   async select(sessionId: string, open = true, limit = 700) {
     const request = ++this.selection;
     const old = agentStore.getState();
-    if (sessionId !== this.displayed)
+    if (sessionId !== this.displayed) {
+      this.behind = false;
       agentStore.setState({
         selected: old.sessions.find((item) => item.id === sessionId),
         events: [],
+        following: true,
         focusSeq: undefined,
         sessionOptions: undefined,
         error: undefined,
       });
+    }
     this.displayed = sessionId;
     agentStore.setState({ fetching: true });
     try {
@@ -284,16 +302,70 @@ export class AgentUI {
     sessionId: string,
     page: AgentEventEntry[],
   ) {
-    return mergeEvents(
-      shown,
-      page.map((event) => ({ ...event, sessionId })),
-      this.late,
+    return this.bound(
+      mergeEvents(
+        shown,
+        page.map((event) => ({ ...event, sessionId })),
+        this.late,
+      ),
     );
+  }
+
+  /** Applies the event window to the displayed session's events (see EVENT_WINDOW). */
+  private bound(events: AgentEventEnvelope[]) {
+    if (agentStore.getState().following)
+      return events.length > EVENT_WINDOW
+        ? events.slice(-EVENT_WINDOW)
+        : events;
+    if (events.length <= 2 * EVENT_WINDOW) return events;
+    this.behind = true;
+    return events.slice(0, 2 * EVENT_WINDOW);
+  }
+
+  /** The conversation reports whether it is scrolled to the latest output. */
+  follow(following: boolean) {
+    if (this.jumping || agentStore.getState().following === following) return;
+    agentStore.setState({ following });
+    if (following && this.behind) void this.catchUp().catch(showError);
+  }
+
+  /**
+   * Back at the latest output after the newest events were dropped: loads the newest page
+   * (the window keeps no more than that), then what arrived after it. The view stays behind
+   * until the page is in, so a failed request is retried on the next return.
+   */
+  private async catchUp() {
+    const sessionId = this.displayed;
+    const request = this.selection;
+    const current = () =>
+      this.alive &&
+      this.selection === request &&
+      this.displayed === sessionId &&
+      agentStore.getState().following;
+    if (!sessionId) return;
+    try {
+      const { session, events, options } = await this.host.call(
+        "agents.getSession",
+        { sessionId, limit: EVENT_WINDOW },
+      );
+      if (!current()) return;
+      this.behind = false;
+      agentStore.setState((state) => ({
+        selected: session,
+        sessionOptions: options ?? state.sessionOptions,
+        events: this.merge([], sessionId, events),
+      }));
+    } catch (error) {
+      if (current()) agentStore.setState({ following: false });
+      throw error;
+    }
+    await this.sync();
   }
 
   /** Loads the page before the oldest loaded event; false when there is none. */
   async earlier(limit = 1000) {
     const sessionId = this.displayed;
+    const request = this.selection;
     const beforeSeq = agentStore
       .getState()
       .events.find(({ seq }) => seq !== null)?.seq;
@@ -303,7 +375,13 @@ export class AgentUI {
       beforeSeq,
       limit,
     });
-    if (!this.alive || this.displayed !== sessionId) return false;
+    // A switch away and back makes a new view of the same session: this page is not its.
+    if (
+      !this.alive ||
+      this.selection !== request ||
+      this.displayed !== sessionId
+    )
+      return false;
     agentStore.setState((state) => ({
       events: this.merge(state.events, sessionId, events),
     }));
@@ -331,8 +409,10 @@ export class AgentUI {
     this.syncing++;
     agentStore.setState({ recovering: true });
     try {
-      for (let more = !!sessionId; sessionId && more;) {
-        const afterSeq = lastSeq(agentStore.getState().events);
+      // Pages follow the host's sequence, not the view: a live event that arrives meanwhile
+      // must not move the cursor past events still to be read.
+      let afterSeq = lastSeq(agentStore.getState().events);
+      for (let more = !!sessionId; sessionId && more && !this.behind;) {
         // Nothing persisted is loaded yet (a first page is still on its way): paging
         // from the start would leave a hole before the newest page, so load that page.
         if (!afterSeq) {
@@ -345,6 +425,7 @@ export class AgentUI {
         );
         if (!this.alive || this.displayed !== sessionId) break;
         more = events.length === limit;
+        afterSeq = events.at(-1)?.seq ?? afterSeq;
         agentStore.setState((state) => ({
           selected: session,
           sessionOptions: options ?? state.sessionOptions,
@@ -360,11 +441,26 @@ export class AgentUI {
   }
 
   async focusTimeline(sessionId: string, sequence: number) {
-    await this.select(sessionId, true, 20_000);
-    // The target may be older than the newest page: page back until it is loaded.
+    await this.select(sessionId, true, EVENT_WINDOW);
+    // Another session was picked meanwhile: there is nothing to focus.
+    if (this.displayed !== sessionId) return;
+    const request = this.selection;
+    // The target may be older than the newest page: page back until it is loaded. Pages
+    // no larger than the window keep each loaded page whole when the newest are dropped.
     const oldest = () =>
       agentStore.getState().events.find(({ seq }) => seq !== null)?.seq ?? 0;
-    while (oldest() > sequence && (await this.earlier(20_000)));
+    this.jumping = true;
+    try {
+      if (oldest() > sequence) agentStore.setState({ following: false });
+      // Stops when a page did not move the oldest event back (nothing is left to read).
+      while (this.selection === request && oldest() > sequence) {
+        const before = oldest();
+        if (!(await this.earlier(EVENT_WINDOW)) || oldest() >= before) break;
+      }
+    } finally {
+      this.jumping = false;
+    }
+    if (this.selection !== request) return;
     const events = agentStore.getState().events;
     const target = events.find((entry) => entry.seq === sequence)?.event;
     const resolved =
@@ -558,6 +654,8 @@ export class AgentUI {
   }
 
   async send(text: string, context: ContextItem[]) {
+    // A probe in flight (Refresh Adapters, a sign-in) decides whether the adapter is ready.
+    await this.pending;
     const { selected, adapters } = agentStore.getState();
     if (!selected || !text.trim()) return false;
     const adapter = adapters.find(

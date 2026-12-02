@@ -195,6 +195,7 @@ fn agent_v2_upgrade_sequence_and_workspace_cascade() {
         worktree: None,
         task: None,
         last_error: None,
+        archived_events: 0,
     };
     store.agent_insert(&session).unwrap();
     for seq in 1..=3 {
@@ -349,6 +350,7 @@ fn usage_preserves_null_zero_provenance_and_prunes_local_days() {
         worktree: None,
         task: None,
         last_error: None,
+        archived_events: 0,
     };
     let mut session = start;
     store.agent_insert(&session).unwrap();
@@ -1596,6 +1598,7 @@ fn overview_migration_keeps_v19_sessions_and_pages_active_and_recent_agents() {
                 before_id: before.map(|(_, id)| id.into()),
                 limit,
                 ids,
+                workspace_id: None,
             })
             .unwrap();
         (
@@ -1608,6 +1611,24 @@ fn overview_migration_keeps_v19_sessions_and_pages_active_and_recent_agents() {
     let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
     assert_eq!(ids, ["newest", "recent", "waiting"]);
     assert!(!more);
+    // One workspace's agents only, paged within it.
+    let (scoped, scoped_more) = store
+        .agent_overview(&OverviewQuery {
+            before: None,
+            before_id: None,
+            limit: 1,
+            ids: None,
+            workspace_id: Some("w".into()),
+        })
+        .unwrap();
+    assert_eq!(
+        scoped
+            .iter()
+            .map(|item| item.row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["newest"]
+    );
+    assert!(scoped_more);
     let (first, more) = query(None, 2, None);
     assert!(more);
     let last = first.last().unwrap();
@@ -1843,4 +1864,242 @@ fn audit_migration_keeps_v20_sessions_and_records_permission_answers_past_deleti
         rows[1].detail["request"],
         json!({"command":"rm -rf build","token":"[redacted]"})
     );
+}
+
+#[test]
+fn dark_default_migration_keeps_the_appearance_of_profiles_in_use() {
+    let upgrade = |seed: &str| {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("state.db");
+        let earlier = Connection::open(&file).unwrap();
+        earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+        for (version, name, sql) in &MIGRATIONS[..21] {
+            earlier.execute_batch(sql).unwrap();
+            earlier
+                .execute(
+                    "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                    params![version, name],
+                )
+                .unwrap();
+        }
+        earlier.execute_batch(seed).unwrap();
+        drop(earlier);
+        let store = Store::open(&file).unwrap();
+        (store.get_all("user").unwrap(), temp)
+    };
+    // In use, never chose a theme: it followed the OS and keeps doing so.
+    let (user, _temp) =
+        upgrade("INSERT INTO settings VALUES ('user','editor.fontSize','14','old');");
+    assert_eq!(user.get("appearance.theme"), Some(&json!("auto")));
+    assert_eq!(user.get("editor.fontSize"), Some(&json!(14)));
+    let (user, _temp) = upgrade(
+        "INSERT INTO workspaces (id,root_path,name,last_opened_at) VALUES ('w','/tmp/w','w','old');",
+    );
+    assert_eq!(user.get("appearance.theme"), Some(&json!("auto")));
+    // A stored choice, 'auto' or another theme, is kept as it is.
+    for stored in ["auto", "paper"] {
+        let (user, _temp) = upgrade(&format!(
+            "INSERT INTO settings VALUES ('user','appearance.theme','\"{stored}\"','old');"
+        ));
+        assert_eq!(user.get("appearance.theme"), Some(&json!(stored)));
+    }
+    // Unused profile, and a fresh one: nothing is written, the UI default (dark) applies.
+    let (user, _temp) = upgrade("");
+    assert!(user.is_empty());
+    let temp = tempfile::tempdir().unwrap();
+    let fresh = Store::open(temp.path().join("state.db")).unwrap();
+    assert!(fresh.get_all("user").unwrap().is_empty());
+}
+
+#[test]
+fn retention_never_selects_kept_kinds_the_newest_turn_or_unsettled_sessions() {
+    use vc_protocol::*;
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = Store::open(temp.path().join("state.db")).unwrap();
+    let workspace = store.upsert_by_root(temp.path()).unwrap();
+    let session = |id: &str| AgentSession {
+        id: id.into(),
+        workspace_id: workspace.id.clone(),
+        adapter_id: "claude-code".into(),
+        title: "Fixture".into(),
+        model: None,
+        permission_mode: "default".into(),
+        persona_id: None,
+        instructions: None,
+        cwd: temp.path().display().to_string(),
+        vendor_session_id: None,
+        status: AgentStatus::Idle,
+        created_at: timestamp(),
+        updated_at: timestamp(),
+        last_seq: 0,
+        mission_id: None,
+        task_kind: TaskKind::Edit,
+        review_of: None,
+        arena_id: None,
+        handoff_from: None,
+        handoff: None,
+        effort: None,
+        lifecycle: SessionLifecycle::Created,
+        environment: None,
+        branch: None,
+        worktree: None,
+        task: None,
+        last_error: None,
+        archived_events: 0,
+    };
+    let turn = |text: &str| AgentEvent::UserMessage {
+        text: text.into(),
+        context: vec![],
+        proposed_by: None,
+    };
+    let thinking = AgentEvent::Thinking {
+        message_id: "m".into(),
+        text: Some("private".into()),
+    };
+    let tool = AgentEvent::ToolStarted {
+        tool_call_id: "t".into(),
+        name: "Bash".into(),
+        title: "ls".into(),
+        input: json!({}),
+    };
+    let reply = AgentEvent::AssistantMessage {
+        message_id: "m".into(),
+        text: "answer".into(),
+    };
+    let options = AgentEvent::SessionOptions {
+        options: AgentSessionOptions {
+            resume: true,
+            models: vec![],
+            permission_modes: vec![],
+            capabilities: None,
+            efforts: vec![],
+            effort: None,
+            effort_config_id: None,
+            model_config_id: None,
+            mode_config_id: None,
+        },
+    };
+    let plan = |content: &str| AgentEvent::PlanUpdated {
+        entries: vec![AgentPlanEntry {
+            content: content.into(),
+            status: AgentPlanStatus::Completed,
+            priority: None,
+        }],
+    };
+    let mut events = vec![
+        options.clone(),
+        plan("older plan"),
+        turn("first"),
+        thinking.clone(),
+        tool.clone(),
+        reply.clone(),
+        plan("current plan"),
+    ];
+    events.extend([options, turn("second"), thinking.clone(), tool, reply]);
+    let mut stored = Vec::new();
+    for id in ["idle", "running", "mission"] {
+        let mut row = session(id);
+        store.agent_insert(&row).unwrap();
+        for event in &events {
+            store.agent_append(&mut row, event).unwrap();
+        }
+        stored.push(row);
+    }
+    store
+        .connection
+        .execute_batch(
+            "UPDATE agent_events SET ts='2001-01-01T00:00:00.000000000Z';
+             UPDATE agent_sessions SET status='running' WHERE id='running';
+             INSERT INTO missions (id, workspace_id, title, goal, status, base_ref, base_sha,
+               integration_branch, integration_worktree, crew_json, options_json, created_at, updated_at)
+               VALUES ('m', (SELECT id FROM workspaces), 't', 'g', 'paused', 'main', 'x', 'b', 'w', '{}', '{}', 'old', 'old');
+             UPDATE agent_sessions SET mission_id='m' WHERE id='mission';",
+        )
+        .unwrap();
+    let old = RetentionPolicy {
+        before: Some("2020-01-01T00:00:00.000000000Z"),
+        max_events: None,
+        budget: 1000,
+    };
+    let found = store.retention_candidates(old).unwrap();
+    // seq 1 options and 2 plan (older ones), 4 thinking; the newest turn (from seq 9), the
+    // newest options (8) and plan (7), prompts, tool calls (5) and answers stay. Running
+    // and open-mission sessions are not touched.
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0, "idle");
+    let seqs: Vec<u64> = found[0].1.iter().map(|event| event.seq).collect();
+    assert_eq!(seqs, [1, 2, 4]);
+    assert!(found[0].1[2].payload.contains("private"));
+    // Nothing is old: neither policy part selects anything.
+    let recent = RetentionPolicy {
+        before: Some("2000-01-01T00:00:00.000000000Z"),
+        ..old
+    };
+    assert!(store.retention_candidates(recent).unwrap().is_empty());
+    // A count limit of 10 removes the oldest two removable events, no more.
+    let count = RetentionPolicy {
+        before: None,
+        max_events: Some(10),
+        budget: 1000,
+    };
+    let found = store.retention_candidates(count).unwrap();
+    assert_eq!(
+        found[0].1.iter().map(|event| event.seq).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    // The budget bounds one pass.
+    let small = RetentionPolicy { budget: 2, ..old };
+    assert_eq!(store.retention_candidates(small).unwrap()[0].1.len(), 2);
+
+    // Deleting checks again: a session that started a turn meanwhile keeps its events.
+    assert_eq!(store.retention_delete("running", &[1, 2, 4]).unwrap(), 0);
+    // Kept kinds and the newest plan are never deleted even if asked.
+    assert_eq!(
+        store.retention_delete("idle", &[1, 2, 3, 4, 5, 7]).unwrap(),
+        3
+    );
+    let idle = store.agent_session("idle").unwrap().unwrap();
+    assert_eq!(idle.archived_events, 3);
+    let left: Vec<u64> = store
+        .agent_events("idle", None, None, 100)
+        .unwrap()
+        .iter()
+        .map(|entry| entry.seq)
+        .collect();
+    assert_eq!(left, [3, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert_eq!(idle.lifecycle, SessionLifecycle::Completed);
+    assert!(store.agent_session_options("idle").unwrap().is_some());
+    assert!(store.retention_candidates(old).unwrap().is_empty());
+    assert_eq!(store.agent_session_ids().unwrap().len(), 3);
+    let _ = stored;
+}
+
+#[test]
+fn event_archive_migration_keeps_v22_sessions_with_nothing_archived() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("state.db");
+    let earlier = Connection::open(&file).unwrap();
+    earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    for (version, name, sql) in &MIGRATIONS[..22] {
+        earlier.execute_batch(sql).unwrap();
+        earlier
+            .execute(
+                "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                params![version, name],
+            )
+            .unwrap();
+    }
+    earlier
+        .execute_batch(
+            "INSERT INTO workspaces (id,root_path,name,last_opened_at) VALUES ('w','/tmp/w','w','old');
+             INSERT INTO agent_sessions (id,workspace_id,adapter_id,title,permission_mode,cwd,status,created_at,updated_at,last_seq)
+               VALUES ('old','w','claude-code','Old','default','/tmp/w','idle','old','old',2);
+             INSERT INTO agent_events VALUES ('old',1,'old','thinking','{\"type\":\"thinking\",\"messageId\":\"m\",\"text\":null}');",
+        )
+        .unwrap();
+    drop(earlier);
+    let store = Store::open(&file).unwrap();
+    let old = store.agent_session("old").unwrap().unwrap();
+    assert_eq!((old.archived_events, old.last_seq), (0, 2));
+    assert_eq!(store.agent_events("old", None, None, 10).unwrap().len(), 1);
 }

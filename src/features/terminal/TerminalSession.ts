@@ -4,6 +4,7 @@ import { lspStore } from "../lsp/store";
 import { pick } from "../../design/primitives/QuickPick";
 import { HostError } from "../../host/connection";
 import type { HostConnection } from "../../host/connection";
+import type { PtySignal } from "../../protocol/generated/PtySignal";
 import type { PtySpawnParams } from "../../protocol/generated/PtySpawnParams";
 import type { PtyData } from "../../protocol/generated/PtyData";
 import type { PtyExit } from "../../protocol/generated/PtyExit";
@@ -385,6 +386,12 @@ export class TerminalSession {
     }
   }
 
+  /** Signals the active terminal's foreground process group (the job in front, else the shell). */
+  async signal(signal: PtySignal) {
+    const id = this.paneId;
+    if (id) await this.host.call("pty.signal", { ptyId: id, signal });
+  }
+
   async closePane(id: string) {
     if (this.closing.has(id)) return;
     this.closing.add(id);
@@ -528,7 +535,9 @@ export class TerminalSession {
         this.inputRefused.add(id);
         this.streams
           .get(id)
-          ?.view.write(`\r\n\x1b[2m[${missingPermission("terminal")}]\x1b[0m\r\n`);
+          ?.view.write(
+            `\r\n\x1b[2m[${missingPermission("terminal")}]\x1b[0m\r\n`,
+          );
       }
       return;
     }

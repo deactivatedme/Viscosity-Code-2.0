@@ -301,6 +301,18 @@ export const registry = {
     "Only the newest entries are kept. Never fewer than 10,000.",
     { type: "number", default: 100000, min: 10000, max: 1000000 },
   ),
+  "agents.eventRetentionDays": setting(
+    "agents.eventRetentionDays",
+    "Agent event retention days",
+    "Older agent events move to a compressed archive per session; 0 keeps everything. Messages, tool results, permission decisions and the latest turn are never moved, nor anything of a running, interrupted or resumable session.",
+    { type: "number", default: 0, min: 0, max: 3650 },
+  ),
+  "agents.eventsPerSession": setting(
+    "agents.eventsPerSession",
+    "Agent events kept per session",
+    "Beyond this many stored events, the oldest move to the session's archive; 0 keeps everything, otherwise at least 1,000. The same events are never moved as for the age limit.",
+    { type: "number", default: 0, min: 0, max: 10000000 },
+  ),
   "privacy.usageRetentionDays": setting(
     "privacy.usageRetentionDays",
     "Usage retention days",
@@ -502,7 +514,7 @@ export const registry = {
     "appearance.theme",
     "Theme",
     "Active color theme",
-    { type: "string", default: "auto" },
+    { type: "string", default: "mono-dark" },
   ),
   "appearance.accent": setting(
     "appearance.accent",

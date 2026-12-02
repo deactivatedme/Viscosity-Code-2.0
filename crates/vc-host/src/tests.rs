@@ -38,7 +38,7 @@ async fn dispatch_checks_methods_params_and_paths() {
         (
             "workspace.open",
             json!({"path":denied.path()}),
-            ErrorCode::PermissionDenied,
+            ErrorCode::PathOutsideWorkspace,
         ),
     ] {
         assert_eq!(host.dispatch(method, params).await.unwrap_err().code, code);

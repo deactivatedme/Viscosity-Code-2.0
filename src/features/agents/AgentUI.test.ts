@@ -5,7 +5,7 @@ import type { AgentEventEntry } from "../../protocol/generated/AgentEventEntry";
 import type { AgentSession } from "../../protocol/generated/AgentSession";
 import type { EditorSession } from "../editor/EditorSession";
 import { connectSettings } from "../settings/settingsStore";
-import { agentStore, AgentUI } from "./AgentUI";
+import { agentStore, AgentUI, EVENT_WINDOW } from "./AgentUI";
 import { conversation } from "./conversation";
 
 const session = { id: "s", workspaceId: "w", lastSeq: 0 } as AgentSession;
@@ -213,11 +213,100 @@ test("the timeline reaches an event older than the newest page", async () => {
   vi.unstubAllGlobals();
   expect(agentStore.getState().focusSeq).toBe(7);
   expect(seqs()[0]).toBe(1);
-  expect(seqs()).toHaveLength(45_000);
+  // Reading back keeps the pages read (the oldest) within twice the window.
+  expect(seqs()).toHaveLength(2 * EVENT_WINDOW);
   expect(page.requests).toEqual([
-    { sessionId: "s", limit: 20000 },
-    { sessionId: "s", beforeSeq: 25001, limit: 20000 },
-    { sessionId: "s", beforeSeq: 5001, limit: 20000 },
+    { sessionId: "s", limit: EVENT_WINDOW },
+    ...[40001, 35001, 30001, 25001, 20001, 15001, 10001, 5001].map(
+      (beforeSeq) => ({ sessionId: "s", beforeSeq, limit: EVENT_WINDOW }),
+    ),
+  ]);
+});
+
+test("a scroll report while the timeline pages back does not cut the jump short", async () => {
+  const log = Array.from({ length: 20_000 }, (_, index) => user(index + 1));
+  const page = open(log);
+  ui = page.ui;
+  await connectSettings(page.ui.host);
+  // The conversation mounts and auto-scrolls to the bottom while the first page is read.
+  Object.defineProperty(page.hold, "at", {
+    get: () =>
+      page.requests.length === 2
+        ? Promise.resolve().then(() => page.ui.follow(true))
+        : undefined,
+  });
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => run());
+  await ui.focusTimeline("s", 7);
+  vi.unstubAllGlobals();
+  expect(agentStore.getState().focusSeq).toBe(7);
+  expect(seqs()[0]).toBe(1);
+  expect(page.requests).toHaveLength(4);
+});
+
+test("a timeline jump whose session was replaced meanwhile focuses nothing", async () => {
+  const log = Array.from({ length: 20_000 }, (_, index) => user(index + 1));
+  const page = open(log);
+  ui = page.ui;
+  await connectSettings(page.ui.host);
+  // The getter is read twice per answer; the user picks the other session once.
+  let switched: Promise<void> | undefined;
+  Object.defineProperty(page.hold, "at", {
+    get: () =>
+      page.requests.length === 1
+        ? (switched ??= Promise.resolve().then(
+            () => void page.ui.select("other", false),
+          ))
+        : undefined,
+  });
+  await ui.focusTimeline("s", 7);
+  // Only the two selections were read: the other session was not paged back.
+  expect(page.requests).toHaveLength(2);
+  expect(agentStore.getState().focusSeq).toBeUndefined();
+});
+
+test("a page that comes back after switching away and back is not merged", async () => {
+  const log = Array.from({ length: 2_000 }, (_, index) => user(index + 1));
+  const page = open(log);
+  ui = page.ui;
+  await page.ui.select("s", false);
+  let release = () => {};
+  page.hold.at = new Promise((resolve) => (release = resolve));
+  const stale = page.ui.earlier();
+  page.hold.at = undefined;
+  await page.ui.select("other", false);
+  await page.ui.select("s", false);
+  release();
+  expect(await stale).toBe(false);
+  expect(seqs()).toEqual(log.slice(-700).map(({ seq }) => seq));
+});
+
+test("returning to the latest output reloads the newest page and retries after a failure", async () => {
+  const log = Array.from({ length: 30_000 }, (_, index) => user(index + 1));
+  const page = open(log);
+  ui = page.ui;
+  await connectSettings(page.ui.host);
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => run());
+  await ui.focusTimeline("s", 7);
+  vi.unstubAllGlobals();
+  // The window kept the oldest pages; live output is held back.
+  expect(seqs()[0]).toBe(1);
+  page.live(user(30_001));
+  expect(seqs().at(-1)).toBeLessThan(30_001);
+  log.push(user(30_001));
+  const calls = page.requests.length;
+  page.hold.at = Promise.reject(new Error("offline"));
+  page.hold.at.catch(() => {});
+  page.ui.follow(true);
+  await vi.waitFor(() => expect(agentStore.getState().following).toBe(false));
+  expect(seqs()[0]).toBe(1);
+  page.hold.at = undefined;
+  page.ui.follow(true);
+  await vi.waitFor(() => expect(seqs().at(-1)).toBe(30_001));
+  expect(seqs()).toHaveLength(EVENT_WINDOW);
+  // The newest page, then what came after it: not a walk through the gap.
+  expect(page.requests.slice(calls + 1)).toEqual([
+    { sessionId: "s", limit: EVENT_WINDOW },
+    { sessionId: "s", afterSeq: 30_001, limit: 20000 },
   ]);
 });
 
@@ -254,6 +343,51 @@ test("a change event keeps the branch that was read with the session", async () 
     worktree: "/work/side",
   });
   view.ui.dispose();
+});
+
+test("sending waits for an adapter probe that is in flight", async () => {
+  const calls: string[] = [];
+  const cli = (state: string) => ({
+    descriptor: { id: "claude-acp", kind: "acp", capabilities: {} },
+    status: { installed: true, auth: { state } },
+  });
+  let release = () => {};
+  let probes = 0;
+  const host = {
+    kind: "ws",
+    call: (method: string) => {
+      calls.push(method);
+      if (method !== "agents.adapters")
+        return Promise.resolve({ sessions: [], values: {} });
+      // The refresh (the user just signed in) answers only when released.
+      return ++probes === 1
+        ? Promise.resolve({ adapters: [cli("unauthenticated")] })
+        : new Promise((resolve) => {
+            release = () => resolve({ adapters: [cli("authenticated")] });
+          });
+    },
+    on: () => () => {},
+    close() {},
+  } as unknown as HostConnection;
+  ui = new AgentUI(
+    host,
+    {
+      workspace: { id: "w", state: { agents: {} } },
+    } as unknown as EditorSession,
+    () => undefined,
+  );
+  await vi.waitFor(() =>
+    expect(agentStore.getState().adapters).toHaveLength(1),
+  );
+  agentStore.setState({
+    selected: { ...session, adapterId: "claude-acp" },
+  });
+  void ui.refresh();
+  const sent = ui.send("Continue", []);
+  release();
+  expect(await sent).toBe(true);
+  expect(calls).toContain("agents.send");
+  expect(agentStore.getState().error).toBeUndefined();
 });
 
 test("a new chat waits for an adapter probe that is in flight", async () => {
@@ -307,4 +441,75 @@ test("a new chat waits for an adapter probe that is in flight", async () => {
   release();
   await created;
   expect(calls).toContain("agents.createSession");
+});
+
+test("50,000 streamed events never grow the store beyond the window", async () => {
+  const page = open([user(1)]);
+  ui = page.ui;
+  await ui.select("s", false);
+  for (let seq = 2; seq <= 50_001; seq++)
+    page.live(message(seq, `m${seq}`, `line ${seq}`));
+  const events = agentStore.getState().events;
+  expect(events.length).toBe(EVENT_WINDOW);
+  // The newest are kept, in order; the oldest page back in on demand.
+  expect(events.at(-1)?.seq).toBe(50_001);
+  expect(events[0]?.seq).toBe(50_001 - EVENT_WINDOW + 1);
+  // Reading further back keeps at most twice the window, and keeps the oldest (the ones
+  // being read): the newest wait for the user to return to the latest output.
+  ui.follow(false);
+  const head = agentStore.getState().events[0]?.seq;
+  for (let seq = 50_002; seq <= 70_001; seq++)
+    page.live(message(seq, `m${seq}`, `line ${seq}`));
+  expect(agentStore.getState().events.length).toBe(2 * EVENT_WINDOW);
+  expect(agentStore.getState().events[0]?.seq).toBe(head);
+});
+
+/** A host log of `count` assistant messages after a first prompt. */
+const longLog = (count: number) => [
+  user(1),
+  ...Array.from({ length: count }, (_, index) =>
+    message(index + 2, `m${index + 2}`, `line ${index + 2}`),
+  ),
+];
+
+test("catching up after a large gap keeps only the window", async () => {
+  const log = [user(1)];
+  const page = open(log);
+  ui = page.ui;
+  await ui.select("s", false);
+  log.push(...longLog(50_000).slice(1));
+  await ui.sync();
+  expect(agentStore.getState().events.length).toBe(EVENT_WINDOW);
+  expect(seqs().at(-1)).toBe(50_001);
+  expect(seqs()[0]).toBe(50_001 - EVENT_WINDOW + 1);
+});
+
+test("selecting a session with a long history keeps only the window", async () => {
+  const page = open(longLog(30_000));
+  ui = page.ui;
+  await ui.select("s", false, 20_000);
+  expect(agentStore.getState().events.length).toBe(EVENT_WINDOW);
+  expect(seqs().at(-1)).toBe(30_001);
+});
+
+test("reading back pages earlier events in and catches up on return", async () => {
+  const log = longLog(30_000);
+  const page = open(log);
+  ui = page.ui;
+  await ui.select("s", false);
+  ui.follow(false);
+  for (let pages = 0; pages < 20; pages++) await ui.earlier();
+  // The pages read stay loaded; the newest were dropped to keep the bound.
+  expect(agentStore.getState().events.length).toBe(2 * EVENT_WINDOW);
+  const head = seqs()[0];
+  expect(head).toBe(30_001 - 700 - 20 * 1000 + 1);
+  // Events that stream in while the view is behind wait for the catch-up.
+  log.push(message(30_002, "late", "late"));
+  page.live(log.at(-1)!);
+  expect(seqs()).not.toContain(30_002);
+  ui.follow(true);
+  await vi.waitFor(() => expect(seqs().at(-1)).toBe(30_002));
+  expect(agentStore.getState().events.length).toBe(EVENT_WINDOW);
+  // Back at the bottom, the window holds the newest events without a gap.
+  expect(seqs()[0]).toBe(30_002 - EVENT_WINDOW + 1);
 });

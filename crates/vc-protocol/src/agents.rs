@@ -486,6 +486,25 @@ dto!(AgentSession {
     #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)] task: Option<String>,
     /// The error of the latest turn, when it had one.
     #[serde(default,skip_serializing_if="Option::is_none")] #[ts(optional)] last_error: Option<String>,
+    /// Older events moved to the session's archive by retention (`agents.archive` reads it).
+    #[serde(default)] #[ts(type = "number")] archived_events: u64,
+});
+/// User setting: stored agent events older than this many days move to the session's archive
+/// (0, the default, keeps everything).
+pub const AGENT_EVENT_RETENTION_DAYS: &str = "agents.eventRetentionDays";
+pub const AGENT_EVENT_RETENTION_DAYS_RANGE: (u64, u64) = (0, 3650);
+/// User setting: a session keeps at most this many stored events, older ones move to its
+/// archive (0, the default, keeps everything; otherwise at least 1000).
+pub const AGENT_EVENTS_PER_SESSION: &str = "agents.eventsPerSession";
+pub const AGENT_EVENTS_PER_SESSION_RANGE: (u64, u64) = (1000, 10_000_000);
+dto!(AgentArchiveParams { session_id: String });
+dto!(AgentArchive {
+    /// The archived events as JSON lines (`{"seq","ts","event"}`), oldest first.
+    content: String,
+    #[ts(type = "number")]
+    count: u64,
+    /// More events are archived than one reply carries (the oldest are returned).
+    truncated: bool,
 });
 dto!(AgentEventEntry {
     #[ts(type = "number")]

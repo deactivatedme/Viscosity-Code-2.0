@@ -32,8 +32,8 @@ Cursor (optional). No force-push, no merge into `main`, no pull request without 
 | 3b Orchestrator: cancelled turn, timeouts, reassignment, retry in place | Done, reviewed, repaired, confirmed | `acaf215` |
 | 3c Agents dashboard (`agents.overview`, Activity, Test Results) | Done, reviewed, repaired, confirmed | `774e9ff` |
 | 4a Audit log, approvals, environment filtering | Done, reviewed, repaired, confirmed, second security review fixed | `2c07412` |
-| 4b GitHub operations through the user's `gh` | Done, reviewed, repaired, confirmed, security re-review fixed (brief items 5-7 not done) | this commit |
-| 4c Layout, bounded history, retention, terminal signals, remote missions | Not started | |
+| 4b GitHub operations through the user's `gh` | Done, reviewed, repaired, confirmed, security re-review fixed (brief items 5-7 not done) | `2400d4f` |
+| 4c Layout, bounded history, retention, terminal signals, remote missions | Done, reviewed, repaired, confirmed, boundary re-review fixed (right panel, Logs tab, conversation virtualisation not done) | this commit |
 | 4d Tests for the brief's categories, documentation set | Not started | |
 
 ## Decisions
@@ -76,11 +76,12 @@ is made at every package boundary.
 
 ## Next executable check
 
-Start 4c (`ui-retention`) with the package runner; it builds on `tmp/packages/out/github-final.json`
-(network Git and `gh` are the only publishing paths; both need `confirm`, are audited, and redact their
-error text). Verified at the 4b commit: Rust 798 passed, Vitest 210/210, Playwright 102 passed /
-2 skipped, clippy, fmt, typecheck, lint, npm audit and the process-launch check clean; cargo audit not
-installed. Before long test runs set
+Start 4d (`tests-docs`) with the package runner: tests for the brief's categories, the full documentation
+set, every `openMinorItems` entry in `tmp/packages/out/*-final.json` (4c adds the per-account
+`daemon.roots` limit), and the final checklist with the full check suite. Verified at the 4c commit:
+Rust 817 passed, Vitest 222/222, Playwright 104 passed / 2 skipped, clippy, fmt, typecheck, lint,
+prettier, npm audit and the process-launch check clean; cargo audit not installed. Routing e2e tests
+are timing-sensitive when every core is busy: run Playwright on an idle machine. Before long test runs set
 `CARGO_INCREMENTAL=0`: the incremental cache filled the session's disk allowance once (target/ reached
 55 GB). After stopping a Playwright run by hand, kill its leftover fixture processes (Vite on 4173,
 viscosityd, private sshd under `tmp/m1-e2e-*`), or the next run's global setup fails.

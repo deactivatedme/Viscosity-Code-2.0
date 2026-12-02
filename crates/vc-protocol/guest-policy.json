@@ -165,6 +165,9 @@
     "pty.kill": {
       "access": "denied"
     },
+    "pty.signal": {
+      "access": "denied"
+    },
     "pty.close": {
       "access": "denied"
     },
@@ -512,6 +515,9 @@
       "access": "denied"
     },
     "agents.overview": {
+      "access": "denied"
+    },
+    "agents.archive": {
       "access": "denied"
     },
     "servers.list": {

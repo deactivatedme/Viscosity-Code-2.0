@@ -1023,6 +1023,53 @@ async fn attach_persistent(
     Ok((forward, url, daemon.token, hello))
 }
 
+/// Writes `<data>/daemon.roots`, the directories the daemon's `workspace.open` accepts (it
+/// reads the file on every open): owner-only, replaced atomically.
+async fn write_roots(
+    transport: &Transport,
+    sftp: &SftpSession,
+    paths: &Paths,
+    roots: &[String],
+) -> Result<()> {
+    if metadata(sftp, &paths.data).await?.is_none() {
+        command(transport, &["mkdir", "-p", "-m", "700", "--", &paths.data]).await?;
+    }
+    let file = format!("{}/daemon.roots", paths.data);
+    let temporary = format!("{file}.{}.tmp", uuid::Uuid::new_v4());
+    let body = serde_json::json!({ "roots": roots }).to_string();
+    let outcome = async {
+        sftp.write(temporary.as_str(), body.as_bytes())
+            .await
+            .map_err(operation)?;
+        sftp.set_metadata(
+            temporary.as_str(),
+            FileAttributes {
+                permissions: Some(0o600),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(operation)?;
+        rename(sftp, &temporary, &file).await
+    }
+    .await;
+    if outcome.is_err() {
+        let _ = sftp.remove_file(temporary.as_str()).await;
+    }
+    outcome
+}
+
+/// Replaces the allowed-roots file of the daemon on this server (see `write_roots`).
+pub async fn allowed_roots(transport: &Transport, version: &str, roots: &[String]) -> Result<()> {
+    let paths = Paths::find(transport, version).await?;
+    let sftp = sftp(transport).await?;
+    paths.check_dirs(&sftp).await?;
+    write_roots(transport, &sftp, &paths, roots).await?;
+    sftp.close().await.map_err(operation)
+}
+
+/// Attaches to the daemon (starting it as the mode says). With `roots`, the daemon's
+/// allowed-roots file is written first: those directories and the one being opened.
 pub async fn attach(
     transport: Arc<Transport>,
     connection_id: &str,
@@ -1030,12 +1077,19 @@ pub async fn attach(
     version: &str,
     directory: Option<String>,
     persistent: bool,
+    roots: Option<Vec<String>>,
 ) -> Result<Helper> {
     let paths = Paths::find(&transport, version).await?;
     let directory = directory.unwrap_or_else(|| paths.home.clone());
     let directory = transport.directory(&directory, false).await?;
     let inspection = sftp(&transport).await?;
     paths.check_dirs(&inspection).await?;
+    if let Some(mut roots) = roots {
+        if !roots.contains(&directory) {
+            roots.push(directory.clone());
+        }
+        write_roots(&transport, &inspection, &paths, &roots).await?;
+    }
     if !metadata(&inspection, &paths.executable)
         .await?
         .is_some_and(|file| file.is_regular())

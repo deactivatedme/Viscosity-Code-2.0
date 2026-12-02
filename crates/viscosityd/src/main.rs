@@ -203,6 +203,8 @@ async fn main() -> Result<()> {
     } else {
         Host::new(config)?
     };
+    // The desktop writes the server profile's project directories here before it attaches.
+    host.restrict_to_roots_file(data_dir.join("daemon.roots"));
     if let Some(endpoint) = &args.devin_test_endpoint {
         eprintln!("Warning: Devin API requests go to the test endpoint {endpoint}, not to Devin.");
         host.devin_endpoint(endpoint, std::time::Duration::from_secs(1))

@@ -14,6 +14,8 @@ payload!(AgentOverviewParams {
     #[serde(default)] #[ts(optional)] before_id: Option<String>,
     #[serde(default)] #[ts(optional)] limit: Option<u32>,
     #[serde(default)] #[ts(optional)] ids: Option<Vec<String>>,
+    /// Only this workspace's agents (Devin cloud sessions belong to none and are left out).
+    #[serde(default)] #[ts(optional)] workspace_id: Option<String>,
 });
 
 /// What an overview row stands for.

@@ -50,9 +50,10 @@ for (const { name, width, height, scale, dark } of cases) {
       );
       const bar = page.getByRole("banner", { name: "Title bar" });
       await expect(bar.locator("[data-app-mark]")).toBeVisible();
+      // A new profile starts on Mono Dark whatever the system colour scheme.
       await expect(page.locator("html")).toHaveAttribute(
         "data-theme-type",
-        dark ? "dark" : "light",
+        "dark",
       );
       await page.evaluate(() => document.fonts.ready.then(() => true));
       if (name === "logo-sidebar")

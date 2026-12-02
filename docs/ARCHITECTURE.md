@@ -103,7 +103,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 
 | Ordering key | Methods |
 | --- | --- |
-| `pty:{ptyId}` | `pty.write`, `pty.resize`, `pty.kill`, `pty.close`, `pty.attach` |
+| `pty:{ptyId}` | `pty.write`, `pty.resize`, `pty.kill`, `pty.signal`, `pty.close`, `pty.attach` |
 | `remote-pty:{connectionId}:{terminalId}` | `servers.terminal.write`, `servers.terminal.resize`, `servers.terminal.close`, `servers.terminal.attach` |
 | `lsp:{workspaceId}:{path}` | `lsp.open`, `lsp.change`, `lsp.save`, `lsp.close` |
 | `agent-session:{sessionId}` | `agents.send`, `agents.cancel`, `agents.respondPermission`, `agents.updateSession`, `agents.deleteSession`, `agents.proposePrompt` |
@@ -130,7 +130,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | Unordered (pty) | `pty.shells`, `pty.spawn`, `pty.list` |
 | Unordered (search) | `search.listFiles`, `search.start`, `search.cancel`, `search.replace` |
 | Unordered (backgrounds) | `backgrounds.list`, `backgrounds.add`, `backgrounds.get`, `backgrounds.remove` |
-| Unordered (agents) | `agents.adapters`, `agents.createSession`, `agents.listSessions`, `agents.getSession`, `agents.deleteAllSessions`, `agents.exportSession`, `agents.searchSessions`, `agents.handoff`, `agents.handoffPreview`, `agents.handoffs`, `agents.overview` |
+| Unordered (agents) | `agents.adapters`, `agents.createSession`, `agents.listSessions`, `agents.getSession`, `agents.deleteAllSessions`, `agents.exportSession`, `agents.searchSessions`, `agents.handoff`, `agents.handoffPreview`, `agents.handoffs`, `agents.overview`, `agents.archive` |
 | Unordered (git) | `git.info`, `git.status`, `git.diffFile`, `git.branches`, `git.log`, `git.diffRefs`, `git.fileAtRef`, `git.worktrees`, `git.mergeCheck`, `git.remotes` |
 | Unordered (github) | `github.status`, `github.prList`, `github.prView`, `github.prChecks`, `github.issue` |
 | Unordered (crews) | `crews.list`, `crews.save`, `crews.delete` |
@@ -771,7 +771,9 @@ mission log entries (`plan_approved`, `merge_approved`, `scope_accepted`) and au
 **Agents dashboard.** `agents.overview` returns one row per agent the host knows to be
 active or recently finished (running or waiting, in a mission that is not finished, in a
 running arena, or updated in the last 24 hours), across workspaces, newest first and paged by
-`(createdAt, id)`; tracked Devin sessions come with the first page. Every value is a stored
+`(createdAt, id)`; tracked Devin sessions come with the first page. `workspaceId` narrows it to
+one workspace's sessions (Devin sessions belong to none and are left out); the bottom panel's
+Test results tab reads it that way. Every value is a stored
 fact or an observation: lifecycle, task, model, the last three tool calls, commands and file
 edits from the event log, the newest turn's start and end, the last error, reported usage
 summed per session, the validation run, an open permission request, and for mission tasks
@@ -825,6 +827,59 @@ into a mission's base take `confirm`; without it they fail with `invalid_params`
 `AgentAdapter::environment`), validation commands with none, plus the active environment profile; children are process-group
 leaders killed with their group on exit, cancel and host shutdown. `docs/SECURITY.md` lists what is
 and is not covered.
+
+**Agent event retention.** Stored agent events are kept by default. Two user settings bound
+them: `agents.eventRetentionDays` (0 keeps everything, otherwise 1–3650) and
+`agents.eventsPerSession` (0, or 1,000–10,000,000). A background pass (at start, then every ten
+minutes, at most 5,000 events per pass) moves events the policy names to the session's archive
+`<data_dir>/archive/agent-events/<session id>.jsonl.gz`: one gzip member per pass of JSON lines
+`{"seq","ts","event"}`, appended by writing the old file and the new member to a temporary
+file that is synced and renamed over it (directory synced), and only then deleted in a
+transaction that checks again that the session is settled and adds the count to
+`agent_sessions.archived_events` (migration 0023). A crash between the two leaves events in
+both places; reading deduplicates by `seq`. Never moved: user and assistant messages, tool
+calls and their results (handoff packages and routing read the calls), permission requests and
+decisions, turn ends, errors and review results (`vc_store::KEPT_KINDS`), anything of the newest
+turn, the newest session options, plan and session start (`vc_store::LATEST_KINDS`), and any
+event of a session that is running, waiting for approval, interrupted, or in a mission that is
+not finished. `AgentSession.archivedEvents` says how many were moved; `agents.archive` returns
+them (at most 50,000 and 32 MiB, oldest first; `truncated` says more remain) and the
+conversation shows the count with a download whenever it is above zero. Each pass streams the
+existing archive into the temporary file (bounded memory, one read of the archive per pass).
+The archive of a deleted session is removed by the next pass. The UI applies one window to
+every load of the displayed session (live events, selection, catch-up after a reconnect,
+earlier pages): while the user follows the latest output it keeps the newest 5,000 events and
+drops the oldest; while the user reads back it keeps up to 10,000 and drops the newest instead,
+ignores the live stream, and catches up from the store when the user returns to the latest
+output. Scrolling to the top pages earlier events in with `beforeSeq`; kept kinds stay before
+and between archived ranges, so paging continues past them and ends only at an empty page.
+
+**Terminals.** `pty.signal {ptyId, signal}` (ordered under `pty:{ptyId}`) sends `interrupt`,
+`terminate`, `kill` or `hangup` to the terminal's foreground process group (the job in front,
+else the shell) on Unix. Windows has no console process groups: `interrupt` types Ctrl+C into
+ConPTY and the others end the terminal's process tree like `pty.kill` (written, not run here).
+A host keeps at most 32 terminals open (running, or exited and not closed), local PTYs and
+direct SSH terminals (`servers.terminal.spawn`) together; each holds at most 2 MiB of
+scrollback, so scrollback is bounded at 64 MiB. Beyond it `pty.spawn` and
+`servers.terminal.spawn` fail with `unavailable`, details
+`{kind: "terminal_limit", limit, scrollbackLimitBytes}`. Output is
+delivered as bytes (base64), never decoded on the host, so a character split across reads
+arrives intact.
+
+**Remote root restriction.** `viscosityd` reads `<data_dir>/daemon.roots` (`{"roots": [...]}`)
+on every `workspace.open`, in addition to any `--root`: a directory outside every listed root is
+refused with `path_outside_workspace` (also for `--root`, previously `permission_denied`); no
+file means no further restriction and an unreadable one allows nothing. The desktop writes the
+file over SFTP (0600, atomic rename) on `servers.attach` from the profile's project directories
+plus the directory being opened, on `servers.projectAdd` before the profile is changed (a failed
+write leaves the profile as it was), and on `servers.projectRemove` before the profile is changed
+(the same). A connection that is reconnecting keeps the list and writes it when the reconnect
+reattaches; a host lock keeps these steps from interleaving. A running persistent daemon
+applies the change at its next open. Removing a project does not close a workspace the daemon
+already has open: its path policy keeps that root until the workspace is closed or the daemon
+restarts. The file belongs to the remote account, not the profile: two profiles that reach the
+same account (directly and through a jump host, or from two desktops) each write only their own
+projects, so the other profile's projects are refused until it attaches again.
 
 ### 12.3 Order of work
 

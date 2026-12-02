@@ -55,11 +55,14 @@ import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import {
   Bot,
   Files,
+  FolderOpen,
   GitBranch,
   Layers,
   LayoutDashboard,
+  ListChecks,
   Search,
   Server,
+  Settings,
   Workflow,
 } from "lucide-react";
 import {
@@ -114,7 +117,18 @@ import type { GuestSession } from "../features/codeshare/controller";
 import { linkCodeshare } from "../features/codeshare/editorLink";
 import { linkSharedTerminals } from "../features/codeshare/SharedTerminals";
 import { TooltipHost } from "../design/primitives/Tooltip";
-import { showError, ToastList } from "./toasts";
+import { showError, showToast, ToastList } from "./toasts";
+import {
+  LAYOUTS_KEY,
+  readLayouts,
+  withLayout,
+  withoutLayout,
+} from "../features/workspace/layouts";
+import type { SavedLayout } from "../features/workspace/layouts";
+import {
+  latestWorkspaceState,
+  updateWorkspaceState,
+} from "../features/workspace/workspaceState";
 import styles from "./shell.module.css";
 
 const RemoteTerminalPanel = lazy(() =>
@@ -206,6 +220,8 @@ export function AppShell({
     | "stack"
     | "remote"
   >(() => (chat ? "agents" : "explorer"));
+  const viewRef = useRef(activeView);
+  viewRef.current = activeView;
   const [standaloneServer, setStandaloneServer] = useState<string>();
   const remoteTerminals = remoteTerminalStore((state) => state.tabs.length > 0);
   const showRemoteTerminals = !!remote && !remote.attached && remoteTerminals;
@@ -781,7 +797,135 @@ export function AppShell({
         setStandaloneUtility(kind);
       }
     };
+    const views = [
+      "explorer",
+      "search",
+      "intelligence",
+      "git",
+      "agents",
+      "missions",
+      "stack",
+      "remote",
+    ] as const;
+    const savedLayouts = () => {
+      const workspace = workspaceStore.getState().workspace;
+      return workspace
+        ? {
+            workspace,
+            layouts: readLayouts(
+              latestWorkspaceState(host, workspace.id) ?? workspace.state,
+            ),
+          }
+        : undefined;
+    };
+    const chooseLayout = (placeholder: string) => {
+      const names = Object.keys(savedLayouts()?.layouts ?? {});
+      return pick({
+        placeholder,
+        items: names.map((name) => ({ id: name, label: name, value: name })),
+      });
+    };
     const dispose = [
+      registerCommand({
+        id: "layout.save",
+        title: "Save Layout…",
+        category: "View",
+        when: () =>
+          !!workspaceStore.getState().workspace &&
+          getSetting("layout.mode") !== "chat",
+        async run() {
+          const saved = savedLayouts();
+          if (!saved) return;
+          const names = Object.keys(saved.layouts);
+          const name = await pick({
+            placeholder: "Name the layout of this workspace",
+            items: [],
+            provide: (query) => {
+              const typed = query.trim();
+              return Promise.resolve([
+                ...(typed && !names.includes(typed)
+                  ? [
+                      {
+                        id: `new:${typed}`,
+                        label: `Save as “${typed}”`,
+                        value: typed,
+                      },
+                    ]
+                  : []),
+                ...names
+                  .filter((item) =>
+                    item.toLowerCase().includes(typed.toLowerCase()),
+                  )
+                  .map((item) => ({
+                    id: item,
+                    label: item,
+                    description: "Replace",
+                    value: item,
+                  })),
+              ]);
+            },
+          });
+          if (!name) return;
+          const current: SavedLayout = {
+            sidebarWidth: layout.current.width,
+            sidebarCollapsed: layout.current.collapsed,
+            agentPanelWidth: getSetting("layout.agentPanelWidth"),
+            agentPanelVisible: getSetting("layout.agentPanelVisible"),
+            sidebarView: viewRef.current,
+            terminalVisible: terminalStore.getState().visible,
+            bottomPanel: lspStore.getState().panel,
+          };
+          updateWorkspaceState(
+            host,
+            saved.workspace,
+            LAYOUTS_KEY,
+            withLayout(saved.layouts, name, current),
+          );
+          showToast(`Saved layout “${name}”.`);
+        },
+      }),
+      registerCommand({
+        id: "layout.apply",
+        title: "Apply Saved Layout…",
+        category: "View",
+        when: () =>
+          Object.keys(savedLayouts()?.layouts ?? {}).length > 0 &&
+          getSetting("layout.mode") !== "chat",
+        async run() {
+          const name = await chooseLayout("Apply a saved layout");
+          const item = name && savedLayouts()?.layouts[name];
+          if (!item) return;
+          pendingWidth.current = item.sidebarWidth;
+          await runCommand("view.resizeSidebar");
+          layout.current.collapsed = item.sidebarCollapsed;
+          setCollapsed(item.sidebarCollapsed);
+          save(COLLAPSED, item.sidebarCollapsed);
+          const view = views.find((known) => known === item.sidebarView);
+          if (view) setActiveView(view);
+          await setSetting("layout.agentPanelWidth", item.agentPanelWidth);
+          await setSetting("layout.agentPanelVisible", item.agentPanelVisible);
+          terminalRef.current?.show(item.terminalVisible);
+          lspStore.setState({ panel: item.bottomPanel });
+        },
+      }),
+      registerCommand({
+        id: "layout.delete",
+        title: "Delete Saved Layout…",
+        category: "View",
+        when: () => Object.keys(savedLayouts()?.layouts ?? {}).length > 0,
+        async run() {
+          const name = await chooseLayout("Delete a saved layout");
+          const saved = savedLayouts();
+          if (!name || !saved) return;
+          updateWorkspaceState(
+            host,
+            saved.workspace,
+            LAYOUTS_KEY,
+            withoutLayout(saved.layouts, name),
+          );
+          showToast(`Deleted layout “${name}”.`);
+        },
+      }),
       registerCommand({
         id: "view.switchLayout",
         title: "Switch Layout",
@@ -1201,6 +1345,13 @@ export function AppShell({
           <nav className={styles.rail} aria-label="Activity">
             <IconButton
               className={styles.railButton}
+              label="Projects"
+              onClick={() => void runCommand("workspace.switch")}
+            >
+              <FolderOpen size={18} />
+            </IconButton>
+            <IconButton
+              className={styles.railButton}
               label="Explorer"
               aria-pressed={
                 !!workspace && !collapsed && activeView === "explorer"
@@ -1315,6 +1466,13 @@ export function AppShell({
             )}
             <IconButton
               className={styles.railButton}
+              label="Workflows"
+              onClick={() => void runCommand("workflows.open")}
+            >
+              <ListChecks size={18} />
+            </IconButton>
+            <IconButton
+              className={styles.railButton}
               label="Agents Dashboard"
               disabled={!workspace}
               onClick={() => void runCommand("dashboard.open")}
@@ -1344,6 +1502,13 @@ export function AppShell({
                 <Server size={18} />
               </IconButton>
             )}
+            <IconButton
+              className={styles.railButton}
+              label="Settings"
+              onClick={() => void runCommand("settings.open")}
+            >
+              <Settings size={18} />
+            </IconButton>
           </nav>
         )}
         {sidebarVisible && (

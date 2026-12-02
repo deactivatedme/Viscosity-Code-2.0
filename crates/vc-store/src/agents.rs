@@ -2,7 +2,7 @@ use crate::{Result, Store, timestamp};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use vc_protocol::{AgentEvent, AgentEventEntry, AgentSession, AgentStatus, SessionLifecycle};
 
-pub(crate) const SESSION: &str = "SELECT id,workspace_id,adapter_id,title,model,permission_mode,persona_id,instructions,cwd,vendor_session_id,status,created_at,updated_at,last_seq,mission_id,handoff_from,handoff_json,task_kind,review_of,arena_id,effort FROM agent_sessions";
+pub(crate) const SESSION: &str = "SELECT id,workspace_id,adapter_id,title,model,permission_mode,persona_id,instructions,cwd,vendor_session_id,status,created_at,updated_at,last_seq,mission_id,handoff_from,handoff_json,task_kind,review_of,arena_id,effort,archived_events FROM agent_sessions";
 
 /// The stored facts a session's lifecycle is derived from.
 #[derive(Clone, Copy, Debug, Default)]
@@ -154,6 +154,7 @@ pub fn row(row: &Row<'_>) -> rusqlite::Result<AgentSession> {
         worktree: None,
         task: None,
         last_error: None,
+        archived_events: row.get::<_, i64>(21)? as u64,
     })
 }
 fn status(value: AgentStatus) -> &'static str {
@@ -417,7 +418,7 @@ impl Store {
 
 pub(crate) fn insert(connection: &Connection, session: &AgentSession) -> Result<()> {
     connection.execute(
-        "INSERT INTO agent_sessions VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,0,?14,?15,?16,?17,?18,?19,?20)",
+        "INSERT INTO agent_sessions VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,0,?14,?15,?16,?17,?18,?19,?20,0)",
         params![
             session.id,
             session.workspace_id,
