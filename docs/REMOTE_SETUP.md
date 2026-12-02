@@ -149,7 +149,8 @@ the authentication:
 
 - **Private key**: the path of the key file (`~/.ssh/id_ed25519`, on Windows
   `C:\Users\<you>\.ssh\id_ed25519`). A passphrase is asked for when the key needs one and is not
-  stored.
+  stored, so, as with a password, a connection made with a passphrase is not reconnected
+  automatically; load the key into an SSH agent to keep automatic reconnection.
 - **SSH agent**: the keys loaded in your agent. On macOS and Ubuntu that is the agent named by
   `SSH_AUTH_SOCK` (`ssh-add ~/.ssh/id_ed25519`). On Windows it is the built-in OpenSSH agent
   service:
@@ -169,7 +170,8 @@ A profile can authenticate with the account's password when the server allows it
 connects and passes it to that one connection attempt. It is not saved: not in the profile, not
 in the database, not in a log, and the UI drops it once it is submitted. Two consequences:
 
-- Automatic reconnection does not apply to a password profile. When the connection drops the
+- Automatic reconnection does not apply to a password profile (nor to one whose jump host uses a
+  password). When the connection drops the
   profile shows as disconnected and you connect, and type the password, again. A persistent
   remote service keeps running meanwhile.
 - A wrong password is reported as "SSH authentication failed" with what the server offered and
@@ -197,9 +199,11 @@ profile to the key and turn password authentication off for the account.
      `loginctl enable-linger <user>` command to run), or enabling the unit failed. Fix the
      cause and install again to get the unit.
    A unit that is already on the server (from `setup.sh`, or from before lingering was turned
-   off) is not lost: without lingering it is left as it is and not used, and when replacing
-   or enabling it fails it is put back as it was and the app says that it still starts the
-   service.
+   off) is not lost: without lingering the app leaves it as it is and does not start it, and when
+   replacing or enabling it fails it is put back as it was and the app says that it still starts
+   the service. While such a unit stays enabled, systemd itself still starts it at the account's
+   next login and restarts it after a crash (`Restart=on-failure`); run
+   `systemctl --user disable viscosityd.service` on the server if you do not want that.
 4. **Open Remote Workspace** starts the service if it is not running: with
    `systemctl --user start viscosityd.service` when the unit exists **and** lingering is on,
    otherwise as a detached process in its own session, which is not stopped when you
@@ -209,7 +213,10 @@ A service that the unit is already running without lingering (systemd started it
 account logged in, or `setup.sh install` did) is not replaced, because that would end the
 work it runs. The server view then warns, above **Open Remote Workspace**, that the service,
 its agent turns and its terminals will not keep running after you disconnect, with the
-`loginctl enable-linger <user>` command. Once lingering is on the warning is gone.
+`loginctl enable-linger <user>` command (which needs an administrator). Without administrator
+rights: **Stop Remote Service**, then **Open Remote Workspace**, which starts the service detached
+from systemd, and run `systemctl --user disable viscosityd.service` so that systemd does not start
+it again at the next login. Once lingering is on the warning is gone.
 
 A Session profile gets no unit: its service is started for each connection and ends with it.
 

@@ -787,7 +787,9 @@ async fn tasks_stream_output_and_health_records_the_exit() {
         .output()
         .is_err()
     {
-        eprintln!("Skipping task verification: Node.js is not installed");
+        eprintln!(
+            "SKIPPED tasks_stream_output_and_health_records_the_exit: Node.js is not installed"
+        );
         return;
     }
     let data = tempfile::tempdir().unwrap();
@@ -1255,7 +1257,9 @@ async fn owned_processes_are_listed_and_only_they_can_be_stopped() {
 
     // A language server, with the scripted stand-in of the vc-lsp tests.
     if vc_lsp::executable("python3").is_none() {
-        eprintln!("Skipping the language-server process: python3 is not on PATH");
+        eprintln!(
+            "SKIPPED owned_processes_are_listed_and_only_they_can_be_stopped (language-server part): python3 is not on PATH"
+        );
         return;
     }
     let script = concat!(

@@ -1,7 +1,10 @@
 # Viscosity Code 2.0 — Architecture
 
-Status: living document. Sections marked **(planned)** describe interfaces that are designed but not yet
-implemented; `docs/ROADMAP.md` records what actually exists and what has been verified.
+Status: living document. It describes the code in this repository. §12.2 holds the contracts of
+the remote-first, multi-agent work (owner brief of 2026-11-30) and is the newer text wherever an
+older section touches the same subject; the older sections point to it.
+`docs/IMPLEMENTATION_CHECKLIST.md` records what exists and how it was verified, `docs/ROADMAP.md`
+the milestones, `docs/KNOWN_LIMITATIONS.md` what does not work or was never verified.
 
 ## 0. Audit of the starting point
 
@@ -52,6 +55,9 @@ transports over the same dispatcher. Consequences:
 | `crates/vc-host` | The `Host`: service composition, dispatcher, event bus. |
 | `crates/viscosityd` | Daemon binary: `Host` over an authenticated localhost WebSocket. |
 | `crates/vc-git`, `vc-secrets`, `vc-providers`, `vc-agents`, `vc-ssh`, `vc-index` | Implemented services. See §6–§10. |
+| `crates/vc-orchestrator`, `vc-checkpoints`, `vc-routing`, `vc-search`, `vc-lsp`, `vc-share`, `vc-platform` | Missions, checkpoints, routing, search, language servers, Codeshare, and the one place processes are launched (`vc-platform`). |
+| `crates/viscosity-relay` | Codeshare relay server (`docs/CODESHARE.md`). |
+| `packaging/server` | `setup.sh` and the `systemd` user unit for a persistent remote daemon (`docs/REMOTE_SETUP.md`). |
 | `extensions/template` | Declarative extension API v1 example. See §11. |
 | `e2e/` | Playwright tests (browser UI ↔ `viscosityd`). |
 | `docs/` | Architecture, integrations, roadmap. |
@@ -170,12 +176,18 @@ Implemented methods are listed in `crates/vc-protocol/methods.json`. Namespaces:
 | `pty.*` | shells, spawn, write, resize, kill, attach (scrollback) | 1 |
 | `git.*` | status, diff, branches, stage/commit, worktrees | 1–5 |
 | `lsp.*` | language-server lifecycle and requests | 1+ |
-| `providers.*`, `accounts.*`, `routing.*`, `usage.*` | Subscription Stack | 2–3 |
+| `accounts.*`, `routing.*`, `usage.*` | Subscription Stack | 2–3 |
 | `devin.*` | Devin cloud sessions over Devin's REST API v3 (integration kind `cloud-api`): create, list, get, messages, send, terminate, follow; the host polls followed sessions and emits `devin.sessionChanged` | 2 |
-| `agents.*`, `sessions.*` | agent runtime | 2 |
-| `ssh.*`, `servers.*`, `tunnels.*` | Remote Development Hub | 4 |
-| `tasks.*`, `handoff.*`, `review.*` | Agent Swarm, Context Passport | 5 |
-| `checkpoints.*`, `index.*`, `memory.*`, `timeline.*`, `health.*`, `workflows.*`, `arena.*` | differentiators | 6 |
+| `agents.*` | agent runtime: adapters, sessions, turns, permissions, handoffs (`agents.handoff`, `agents.handoffPreview`, `agents.handoffs`), the dashboard (`agents.overview`), archives, Codeshare proposals | 2 |
+| `servers.*`, `tunnels.*` | Remote Development Hub: profiles, connect, helper and daemon lifecycle, server facts, direct SSH terminals, project directories | 4 |
+| `crews.*`, `missions.*`, `review.*` | orchestrator and shadow review | 5 |
+| `github.*` | pull requests, issues and checks through the user's `gh` | 4b |
+| `audit.*` | audit log query, export, retention | 4a |
+| `checkpoints.*`, `index.*`, `memory.*`, `timeline.*`, `health.*`, `tasks.*` (environment tasks), `arena.*`, `extensions.*`, `backgrounds.*` | differentiators | 6 |
+| `share.*`, `collab.*` | Codeshare (`docs/CODESHARE.md`) | — |
+
+There is no `sessions.*`, `handoff.*` or `ssh.*` namespace; session and handoff methods are under
+`agents.*` and SSH under `servers.*`. Events are listed under `events` in `methods.json`.
 
 ## 3. Security model
 
@@ -203,8 +215,9 @@ Implemented methods are listed in `crates/vc-protocol/methods.json`. Namespaces:
 
 ## 4. Persistence
 
-SQLite (`rusqlite`, bundled), one database per user profile in the platform data directory
-(`viscosity-code/state.db`), WAL mode, `foreign_keys=ON`. Migrations are embedded, numbered SQL files
+SQLite (`rusqlite`, bundled), one database per user profile, `<data dir>/state.db` (desktop: Tauri's
+app data directory for `com.viscosity.code`; `viscosityd`: `<platform data dir>/viscosity-code/daemon`
+or `--data-dir`), WAL mode, `foreign_keys=ON`. Migrations are embedded, numbered SQL files
 applied in a transaction and recorded in `schema_migrations`; a database newer than the binary is
 refused rather than modified.
 
@@ -235,15 +248,35 @@ CREATE TABLE recovery_buffers (
 );
 ```
 
-Planned tables, by phase **(planned)**:
+Tables by the migration that created them (later migrations add columns and indexes; each step
+has an upgrade test in `crates/vc-store/src/tests.rs`; user-facing effects in
+`docs/MIGRATION_NOTES.md`):
 
-| Phase | Tables |
+| Migration | Tables |
 | --- | --- |
-| 2 | `agent_sessions`, `agent_messages`, `agent_events` (also the Agent Timeline source) |
-| 3 | `provider_accounts` (alias, provider, auth method, secret ref, priority, status), `provider_models`, `usage_records` (each row tagged `observed` / `reported` / `estimated`), `rate_limit_snapshots`, `spending_overrides` (0017); the routing policy is the settings key `routing.policy` and the keyring entry is keyed by account id |
-| 4 | `servers`, `tunnels`, `known_remote_workspaces`, `connection_log` |
-| 5 | `tasks`, `task_edges`, `task_runs`, `worktrees`, `handoffs`, `approvals` |
-| 6 | `checkpoints`, `project_memory`, `health_runs`, `environment_profiles`, `workflows`, `index_*` |
+| 0001 | `settings`, `workspaces`, `recovery_buffers` |
+| 0002 | `backgrounds` |
+| 0003 | `agent_sessions`, `agent_events` (also the Agent Timeline source) |
+| 0004 | `crews`, `missions`, `mission_tasks`, `mission_log` |
+| 0005 | `provider_accounts`, `provider_models`, `metered_account_consent` |
+| 0006 | `usage_records`, `rate_limit_snapshots` |
+| 0007 | `servers`, `connection_log` |
+| 0008 | `checkpoints`, `checkpoint_turns` |
+| 0009 | `arenas`, `arena_contestants` |
+| 0010 | `health_runs` |
+| 0011 | `project_memory` |
+| 0014 | `server_projects` |
+| 0016 | `devin_sessions` |
+| 0017 | `spending_overrides` |
+| 0018 | `handoffs` |
+| 0021 | `audit_log` (append-only; an `UPDATE` trigger aborts) |
+
+Migrations 0012, 0013, 0015, 0019, 0020, 0022 and 0023 change columns, indexes or settings only.
+The routing policy is the settings key `routing.policy`; API keys are keyring entries keyed by
+account id. There are no `tunnels`, `known_remote_workspaces`, `tasks`, `task_edges`,
+`worktrees`, `approvals`, `workflows` or `index_*` tables: tunnels live in memory, mission tasks
+are `mission_tasks`, approvals are `audit_log` rows, workflows and environment profiles are
+settings, and the index is a separate derived database (§10).
 
 ## 5. UI architecture
 
@@ -261,31 +294,37 @@ Planned tables, by phase **(planned)**:
 
 ## 6. Agent runtime **(implemented — Phase 2)**
 
-`vc-providers` defines one adapter trait; `vc-agents` owns sessions and persistence.
+`vc-agents` defines the adapter trait and owns sessions and persistence; `vc-providers` holds the
+HTTP clients the `http-api` adapter uses. The trait (`crates/vc-agents/src/lib.rs`):
 
 ```rust
-trait AgentAdapter {
-    fn descriptor(&self) -> AdapterDescriptor;      // id, display name, integration kind, auth methods,
-                                                    // capability flags (streaming, resume, permissions,
-                                                    // model switch, file edits, terminal)
-    async fn probe(&self) -> ProbeResult;           // installed? version? authenticated? (never reads tokens)
-    async fn list_models(&self) -> Result<ModelList, AdapterError>;   // Unavailable when not exposed
-    async fn start(&self, req: StartRequest, sink: EventSink) -> Result<SessionHandle, AdapterError>;
+#[async_trait]
+pub trait AgentAdapter: Send + Sync {
+    fn descriptor(&self) -> AdapterDescriptor;            // id, name, kind, capability manifest
+    fn environment(&self) -> &'static [&'static str] { &[] } // vendor variables the policy passes
+    async fn probe(&self) -> AdapterStatus;               // installed? version? signed in? (never reads tokens)
+    async fn start_turn(&self, req: TurnRequest, sink: EventSink)
+        -> Result<Box<dyn TurnHandle>, RpcError>;          // one turn; events go to the sink
 }
-trait SessionHandle {
-    async fn send(&self, input: UserInput) -> Result<(), AdapterError>;
-    async fn respond_permission(&self, id: PermissionId, decision: Decision) -> Result<(), AdapterError>;
-    async fn cancel(&self) -> Result<(), AdapterError>;
-    async fn close(self) -> Result<(), AdapterError>;
+pub trait TurnHandle: Send + Sync {
+    fn cancel(&self);
+    fn pid(&self) -> Option<u32> { None }                 // the process running the turn, if local
+    fn respond(&self, _: AgentPermissionParams) -> Result<(), RpcError>; // answer a permission prompt
 }
 ```
 
-Adapters normalise vendor output into one event stream (`AgentEvent`: message delta, message
-complete, tool call started/updated/finished, permission request, plan update, usage, error, turn
-end). Integration kinds are stated honestly in the UI: `acp` (Agent Client Protocol over stdio),
-`native-cli` (the vendor's own CLI in its documented machine-readable mode), `http-api` (documented
-REST API with the user's API key), `terminal` (an interactive CLI in a PTY, not an embedded
-integration).
+A session is a sequence of turns; resumption passes the vendor's session id in the next
+`TurnRequest`. Models are not listed by the trait: the manifest says whether model discovery is
+supported, and native CLIs show suggested models with free entry. Adapters normalise vendor output
+into one event stream (`AgentEvent`: session started, options, plan, user message, assistant
+delta and message, thinking, tool started and finished, permission requested and resolved, usage,
+rate limit, turn completed, error, review completed or failed, diagnostic). Integration kinds,
+stated in the UI: `acp` (Agent Client Protocol over stdio), `native-cli` (the vendor's CLI in its
+documented machine-readable mode), `http-api` (a documented REST API with the user's API key) and
+`cloud-api` (Devin's REST API v3 through `devin.*`, not through this trait; the work runs in the
+vendor's cloud). There is no `terminal` kind. Capability manifest, session lifecycle, handoff and
+rate-limit rules: §12.2 "Adapters", "Session lifecycle", "Handoff package (version 2)",
+"Rate-limit classification".
 
 ## 7. Subscription Stack **(implemented — Phase 3)**
 
@@ -317,6 +356,9 @@ per-workspace metered consent that every send and handoff to a metered account r
 
 ## 8. Remote Development Hub **(implemented)**
 
+Persistent daemon, instance identity, reconnection, server manager, packaging and remote roots:
+§12.2 is the current contract.
+
 `vc-ssh` (pure-Rust SSH client) provides connect with host-key verification, exec, PTY shells, SFTP,
 and port forwarding, plus a diagnostics classifier that maps failures to specific causes
 (authentication, host key mismatch, refused, timeout, port in use, …). Two tiers:
@@ -328,6 +370,9 @@ and port forwarding, plus a diagnostics classifier that maps failures to specifi
    after `host.hello` succeeds through it.
 
 ## 9. Orchestrator, Context Passport, checkpoints **(implemented — Phases 5–6)**
+
+Task contracts, scheduling, timeouts, reassignment, retry in place and the host-wide ceiling:
+§12.2 "Mission scheduling" is the current contract.
 
 ### 9.1 Orchestrator ("missions")
 
@@ -391,22 +436,11 @@ were mid-flight are marked `interrupted` and can be retried; their worktrees and
 
 ### 9.2 Context Passport
 
-A provider-independent JSON document, version-tagged, generated by the host and rendered to
-Markdown as the prompt body:
-
-```jsonc
-{ "version": 1, "objective": "…", "task": { "key": "t2", "title": "…", "description": "…" },
-  "repository": { "baseRef": "main", "branch": "viscosity/m-ab12-t2", "head": "<sha>" },
-  "relevantFiles": ["src/…"],
-  "completedWork": [ { "task": "t1", "summary": "…", "commit": "<sha>", "filesChanged": ["…"] } ],
-  "changes": { "stat": "…", "patch": "…capped…" },
-  "decisions": ["…"], "outstandingProblems": ["…"],
-  "testResults": { "command": ["npm","test"], "exitCode": 1, "outputTail": "…" } ,
-  "reviewFindings": [ … ], "constraints": ["…"], "nextAction": "…" }
-```
-
-It contains only what the host observed (git state, diffs, command output) and what agents wrote in
-their visible answers. It never claims to carry another provider's hidden reasoning or session.
+The mission passport is the handoff package version 2 (§12.2 "Handoff package (version 2)"),
+the same structure a standalone handoff uses. It contains only what the host observed (git
+state, diffs, command output) and what agents wrote in their visible answers; empty fields are
+not rendered. It never claims to carry another provider's hidden reasoning or session. The
+orchestrator's own instructions follow it as a separate prompt section.
 
 ### 9.3 Checkpoints
 
@@ -437,9 +471,12 @@ configuration. Extensions are declarative in API v1. See [Extension API v1](EXTE
 ## 12. Remote-first multi-agent extension (owner brief, 2026-11-30)
 
 This section records the audit against the owner brief of 2026-11-30, the contracts new work
-must follow, and the order of work. Status of each item lives in
-`docs/IMPLEMENTATION_CHECKLIST.md`. Sections above that this audit found stale are corrected
-there as items land; where this section and an older one disagree, this section is newer.
+followed, and the order of work. Status of each item lives in `docs/IMPLEMENTATION_CHECKLIST.md`.
+The stale statements the audits found in §2, §4, §6 and §9.2 (a `sessions.*` and `handoff.*`
+namespace, a `terminal` integration kind, an adapter trait with `list_models` and session
+handles, planned tables that were never created, a passport with static fields) were corrected by
+the tests-docs package; where this section and an older one still disagree, this section is
+newer.
 
 ### 12.1 Audit result
 

@@ -19,6 +19,8 @@ function File({ name, text }: { name: string; text: string }) {
     `Copy ${name}`,
     "Remote",
     async () => {
+      // Absent outside a secure context, e.g. the UI served over plain http to another machine.
+      if (!navigator.clipboard) throw new Error("Clipboard is unavailable");
       await navigator.clipboard.writeText(text);
       showToast(`Copied ${name}.`);
     },

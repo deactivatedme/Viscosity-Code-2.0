@@ -2103,3 +2103,103 @@ fn event_archive_migration_keeps_v22_sessions_with_nothing_archived() {
     assert_eq!((old.archived_events, old.last_seq), (0, 2));
     assert_eq!(store.agent_events("old", None, None, 10).unwrap().len(), 1);
 }
+
+#[test]
+fn migrations_nine_to_twelve_keep_rows_written_at_each_earlier_version() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("state.db");
+    let earlier = Connection::open(&file).unwrap();
+    earlier.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL);").unwrap();
+    let apply = |range: std::ops::Range<usize>| {
+        for (version, name, sql) in &MIGRATIONS[range] {
+            earlier.execute_batch(sql).unwrap();
+            earlier
+                .execute(
+                    "INSERT INTO schema_migrations VALUES(?1,?2,'test')",
+                    params![version, name],
+                )
+                .unwrap();
+        }
+    };
+    // v8: a session and a usage row, which 0009 and 0012 alter.
+    apply(0..8);
+    earlier
+        .execute_batch(
+            "INSERT INTO workspaces (id,root_path,name,last_opened_at) VALUES ('w','/tmp/w','w','old');
+             INSERT INTO agent_sessions (id,workspace_id,adapter_id,title,permission_mode,cwd,status,created_at,updated_at,last_seq)
+               VALUES ('v8','w','claude-code','Written at v8','plan','/tmp/w','idle','old','old',1);
+             INSERT INTO agent_events VALUES ('v8',1,'old','thinking','{\"type\":\"thinking\",\"messageId\":\"m\",\"text\":null}');
+             INSERT INTO usage_records (ts,workspace_id,session_id,adapter_id,provenance,input_tokens,output_tokens)
+               VALUES ('2026-01-01T00:00:00Z','w','v8','ollama','reported',120,30);",
+        )
+        .unwrap();
+    // v9: an arena, before 0010 to 0023.
+    apply(8..9);
+    earlier
+        .execute(
+            "INSERT INTO arenas (id,workspace_id,prompt,base_sha,status,created_at) VALUES ('arena','w','Compare','abc','finished','old')",
+            [],
+        )
+        .unwrap();
+    // v10: a health run, before 0011 to 0023.
+    apply(9..10);
+    earlier
+        .execute(
+            "INSERT INTO health_runs (workspace_id,task_id,label,kind,argv_json,exit_code,duration_ms,output_tail,started_at,trigger) VALUES ('w','test','Tests','test','[\"npm\",\"test\"]',0,42,'ok','old','manual')",
+            [],
+        )
+        .unwrap();
+    // v11: a memory item, before 0012 to 0023.
+    apply(10..11);
+    earlier
+        .execute(
+            "INSERT INTO project_memory (id,workspace_id,category,title,body,source,created_at,updated_at) VALUES ('m','w','convention','Tabs','Use tabs','user','old','old')",
+            [],
+        )
+        .unwrap();
+    drop(earlier);
+
+    let store = Store::open(&file).unwrap();
+    assert_eq!(
+        check_version(&store.connection).unwrap(),
+        MIGRATIONS.last().unwrap().0
+    );
+    let session = store.agent_session("v8").unwrap().unwrap();
+    assert_eq!(
+        (session.title.as_str(), session.last_seq),
+        ("Written at v8", 1)
+    );
+    assert!(session.arena_id.is_none() && session.review_of.is_none());
+    assert_eq!(store.agent_events("v8", None, None, 10).unwrap().len(), 1);
+    let arena = store.arena_get("arena").unwrap().unwrap();
+    assert_eq!(
+        (arena.arena.prompt.as_str(), arena.arena.status.as_str()),
+        ("Compare", "finished")
+    );
+    let health = store.health_history("w", 10).unwrap();
+    assert_eq!(health.len(), 1);
+    assert_eq!(
+        (health[0].argv.clone(), health[0].duration_ms),
+        (vec!["npm".to_string(), "test".to_string()], 42)
+    );
+    let memory = store.memory_list("w").unwrap();
+    assert_eq!(memory.len(), 1);
+    assert_eq!(
+        (memory[0].title.as_str(), memory[0].body.as_str()),
+        ("Tabs", "Use tabs")
+    );
+    let usage = store
+        .usage_summary(vc_protocol::UsageSummaryParams {
+            range: vc_protocol::UsageRange::All,
+            workspace_id: None,
+        })
+        .unwrap();
+    assert_eq!(usage.totals.turns, 1);
+    let shared: (Option<String>, Option<String>) = store
+        .connection
+        .query_row("SELECT share_id, guest_id FROM usage_records", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(shared, (None, None));
+}

@@ -36,6 +36,14 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
   `systemd --user` session, no reboot and no second machine were available.
 - All SSH tests run against a private OpenSSH server on the same machine. All agent turns in tests
   use stand-in executables that speak the vendor's wire format; they are not live integrations.
+- After the tests-docs package and its repair (working tree on `a71a745`, 2026-12-02, Linux x86-64 container,
+  4 CPUs): `cargo fmt --all --check` clean; `cargo clippy --workspace --all-targets -- -D warnings`
+  clean; `cargo test --workspace --no-fail-fast` **808 passed, 0 failed, 13 ignored** (the 13 are
+  the opt-in tests listed in `docs/TESTING.md`: nine real-agent, two real language server, the OS
+  credential store, the index measurement); `npm run typecheck` and `npm run lint` clean; Vitest
+  **76 files, 322 tests passed** (99 of them check the settings defaults in `docs/CONFIGURATION.md` against the registry); full Playwright suite with the container's local config
+  104 passed, 2 skipped (real agents, LSP). Reproduce with the commands in `docs/TESTING.md`; the counts are the sums of
+  the `test result:` lines and the runners' own totals.
 
 ## Packages
 
@@ -53,7 +61,8 @@ When the evidence was uncertain the weaker word was used. No percentages are giv
 | 3c | Agents dashboard | Implemented (stand-in agents) |
 | 4a | Audit log, approvals, environment filtering | Implemented, not yet reviewed (not yet committed). Agents in its tests are stand-ins (the ACP stand-in and shell scripts as Claude Code) |
 | 4b | GitHub operations through the user's `gh` | Implemented, not yet reviewed (not yet committed). `gh` is verified only against a stand-in executable (`crates/vc-host/tests/fixtures/gh`); no request reached GitHub. History, merge-preview and worktree list UI were added in the repair pass; rollback, repository discovery and per-branch test status from the package brief are not done |
-| 4c | Tests for the brief's categories, documentation set | Not started |
+| 4c | Bounded history, event retention, layouts, terminal signals, remote roots (package report "ui-retention") | Done, committed as `a71a745` ("Package 4c"); right panel, Logs tab and virtualising the conversation not done |
+| tests-docs | Tests for the brief's categories, measurements, CI macOS job, documentation set | Implemented, reviewed, repaired (not committed). See §16, §18, the defects table and `docs/KNOWN_LIMITATIONS.md` |
 
 "None" in a Package column means the audit found the gap and no package in `AERO_STATE.md` names it.
 
@@ -580,42 +589,42 @@ taste are Unverified until the owner reviews the application.
 
 | Requirement | Status | Evidence | Package | Notes |
 | --- | --- | --- | --- | --- |
-| Nonblocking UI | Unverified | — | 4c | Not measured |
-| Bounded event buffers | Implemented | backend as before; UI event store bounded (`EVENT_WINDOW`) on every load path | 4c | |
+| Nonblocking UI | Unverified | — | tests-docs | Not measured: no UI frame-time figure under load |
+| Bounded event buffers | Implemented | backend as before; UI event store bounded (`EVENT_WINDOW`) on every load path | 4c | A WebSocket client that reads nothing for over 2 s is disconnected rather than sent `host.eventsLost`; one stalling 1.5 s at a time was disconnected in one of two measured runs (`docs/PERFORMANCE.md`) |
 | Incremental rendering | Partial | `src/features/agents/AgentConversation.tsx` | None | The conversation refolds the whole array on each event |
 | Streaming transport | Implemented | `terminal_data_round_trip_over_websocket` | — | |
-| Efficient session indexing | Unverified | — | 4c | The session list is unpaged; no figure at scale |
+| Efficient session indexing | Partial | `docs/PERFORMANCE.md` "Session store at scale" (`scripts/measure-performance.mjs`) | tests-docs | Paging a session of 100,000 events: newest 1,000 in 4.3 ms, 5,000 in 24.2 ms; but `agents.listSessions` is unpaged: 373 ms and 4.5 MB for 10,000 sessions |
 | Controlled concurrency | Partial | `MAX_IN_FLIGHT = 64` (`crates/vc-host/src/ordering.rs`); `max_parallel` | None | No host-wide agent limit |
 | Resource monitoring | Implemented | `host.processes` (memory and CPU time per owned process, Linux); `ServerFacts`; `owned_processes_are_listed_and_only_they_can_be_stopped` | 1c | Linux only |
 | Process cleanup | Implemented | `no_child_of_the_agent_tree_survives_cancel_or_crash`; `daemon_shutdown_ends_agent_trees` | 4a | |
 | Proper cancellation | Implemented | `agents.rs:454-479` | — | |
-| Reconnection backoff | Implemented | `src/host/reconnect.test.ts`; `crates/vc-ssh/src/manager.rs` | 1b | The host-side delay bounds have no unit test |
-| No leaks | Unverified | — | 4c | No long-run measurement |
-| No subprocess accumulation | Partial | e2e teardown fails on unkillable processes; process groups end with their owner (4a) | 4a | A daemon that is SIGKILLed still leaves its agent processes running |
-| Measure; no unmeasured performance claims | Partial | `docs/PERFORMANCE.md` | 4c | Startup, memory, index and background frame cost are measured; event throughput is not |
+| Reconnection backoff | Implemented | `src/host/reconnect.test.ts`; `crates/vc-ssh/src/manager.rs` `reconnect_backoff_doubles_from_one_second_and_caps_at_thirty` | 1b, tests-docs | |
+| No leaks | Unverified | Daemon RSS 23,120 / 26,944 / 28,256 KiB at 0 / 10 / 50 active stand-in turns (`docs/PERFORMANCE.md`) | tests-docs | No long-run measurement; memory taken during a 200,000-event burst was not returned to the OS (77 MB RSS afterwards) |
+| No subprocess accumulation | Partial | e2e teardown fails on unkillable processes; process groups end with their owner (4a); 0 of 50 cancelled stand-in process groups (shell and its `sleep`) have a process 2 s later, 50 of 50 before cancel (`scripts/measure-performance.mjs`) | 4a, tests-docs | A daemon that is SIGKILLed still leaves its agent processes running |
+| Measure; no unmeasured performance claims | Implemented | `docs/PERFORMANCE.md`; `scripts/measure-performance.mjs` | tests-docs | Event throughput (about 16,000 events/s to one reader), `host.eventsLost` under a slow client in its own process, session store at scale, overview with 50 agents, RSS; one machine (Linux container), release build |
 
 ## §18 Tests
 
 | Category | Status | Evidence | Package | Notes |
 | --- | --- | --- | --- | --- |
 | Adapter contracts | Implemented | `vc-host/src/adapter_contract_tests.rs` | 2a | Every registered adapter against a stand-in; `remoteExecution`, `subagents`, `mcpSupport`, `terminalCommands` by value only |
-| Local and remote session creation | Implemented | `agents.rs:338`, `:486`; `e2e/remote.spec.ts` | 1b | Remote: a stand-in turn on the remote daemon, loopback only |
+| Local and remote session creation | Implemented | `agents.rs` `scripted_agent_persists_sessions_but_not_deltas`; `crates/viscosityd/tests/remote.rs`; `e2e/remote.spec.ts` | 1b | Remote: a stand-in turn on the remote daemon, loopback only |
 | SSH connection failures | Implemented | `openssh.rs:200`, `:44`; `e2e/remote.spec.ts:196` | — | |
-| Connection recovery | Implemented | `viscosityd/tests/remote.rs`; `reconnect.test.ts`; `e2e/remote.spec.ts` | 1a, 1b | |
+| Connection recovery | Implemented | `viscosityd/tests/remote.rs`; `reconnect.test.ts`; `e2e/remote.spec.ts`; `manager.rs` backoff unit test | 1a, 1b, tests-docs | |
 | Process lifecycle | Implemented | `crates/vc-agents/src/tests.rs:158`; `agents.rs:338` | — | Scripted agent tests are Unix-only |
-| Cancellation | Implemented | `agents.rs:454-479`, `:576-614`; `arena_tests.rs:252` | 3b | No test for a cancelled implementer turn in a mission |
+| Cancellation | Implemented | `agents.rs` (Claude and ACP cancel); `arena_tests.rs`; `mission_tests.rs` `a_cancelled_turn_is_not_committed_and_retry_continues_in_place` | 3b | |
 | Event ordering | Implemented | `crates/vc-host/src/ordering.rs:211`; `eventLog.test.ts` | — | |
 | Session persistence | Implemented | `agents.rs:388-400`; `vc-host/src/tests.rs:427` | — | |
-| Database migrations | Partial | `crates/vc-store/src/tests.rs` | 4c | No upgrade test from v8 to v11 |
+| Database migrations | Implemented | `crates/vc-store/src/tests.rs`: an upgrade test per step; 0009 to 0012 in `migrations_nine_to_twelve_keep_rows_written_at_each_earlier_version` | tests-docs | |
 | Worktree isolation | Implemented | `crates/vc-git/src/tests.rs:327`; `mission_tests.rs:170` | — | |
-| Handoff generation | Partial | `handoff.rs:95`; `e2e/routing.spec.ts:177` | 3a | No host-level test of `agents.handoff`; none with a worktree |
-| Task scheduling | Partial | `mission_tests.rs:170`, `:320`, `:349`, `:454` | 3b | Priorities, timeouts and reassignment do not exist yet |
-| Authentication failures | Implemented | `server_tests.rs:103`; `openssh.rs`; `vc-providers/src/tests.rs:219` | 4c | Claude and Codex CLI sign-in mapping is untested |
+| Handoff generation | Implemented | `crates/vc-host/src/handoff_tests.rs` (host-level, git worktree); `mission_tests.rs` `a_handed_off_planner_stays_read_only_and_keeps_the_integration_worktree`; `e2e/routing.spec.ts` | 3a | Stand-in agents |
+| Task scheduling | Implemented | `mission_tests.rs`: priority order, timeouts, bounded automatic retries, reassignment, host-wide ceiling, first-waiting mission gets the freed slot | 3b | Stand-in agents |
+| Authentication failures | Implemented | `server_tests.rs`; `openssh.rs`; `vc-providers/src/tests.rs`; `crates/vc-agents/src/tests.rs` `cli_sign_in_failures_are_auth_errors` | tests-docs | The Claude and Codex sign-in failure lines are scripted from the fixtures, not vendor captures |
 | Permission handling | Implemented | `agents.rs:166`, `:519-556`; `e2e/agents.spec.ts:206`; `e2e/audit.spec.ts` | 4a | The stored decision and its actor are asserted |
 | Terminal streaming | Implemented | `crates/vc-pty/src/tests.rs`; `server_tests.rs:234` | — | |
-| Provider rate limits | Partial | `vc-providers/src/tests.rs:225`; `e2e/routing.spec.ts` | 3a | HTTP accounts only |
-| Resource cleanup | Partial | `vc-pty/src/tests.rs:200`; `windows_process.rs:174` | 4c | No proof agent subprocess trees are gone |
-| Mocks never presented as real integrations | Partial | `e2e/agents-real.spec.ts:20-28` (`test.skip`) | 4c | Nine Rust real-agent tests return success when they did not run |
+| Provider rate limits | Implemented | `vc-providers/src/tests.rs`; `crates/vc-agents/src/tests.rs` `limit_failures_are_rate_limit_errors_and_others_stay_vendor_errors`; `handoff_tests.rs` `failed_turns_are_rate_limits_while_the_agent_reports_its_limit_used_up`; `e2e/routing.spec.ts` | 3a | Vendor limit messages from scripted fixtures; ACP agents other than Claude and Codex ACP report no limit |
+| Resource cleanup | Implemented | `audit_tests.rs` `no_child_of_the_agent_tree_survives_cancel_or_crash`; `agents.rs` `daemon_shutdown_ends_agent_trees`; `vc-pty/src/tests.rs`; `windows_process.rs` | 4a | A SIGKILLed daemon leaves its agents running |
+| Mocks never presented as real integrations | Implemented | real-agent, real-LSP and credential-store tests are `#[ignore]` with their opt-in command and fail when opted in without the precondition; `e2e/agents-real.spec.ts` (`test.skip`); `docs/TESTING.md` | tests-docs | Seven run-time checks (five whole tests: two password SSH, two in setup.rs, the vc-host task test; two parts of tests: the vc-host language-server part, the unwritable-directory check) still pass when the machine lacks root, `unshare`, `openssl`, `python3`, `node` or `systemd-analyze`; they print `SKIPPED`, visible only with `-- --nocapture` (listed in `docs/TESTING.md`) |
 
 ## Defects found by the audit
 
@@ -645,10 +654,10 @@ State is "Fixed in" a package, or "Open" with the package that will address it.
 | Permission request pending at a host crash is never closed | `sessions.rs` | Fixed in 2a: closed on start with `resolvedBy: host` (`restarting_an_agent_host_interrupts_running_sessions`) |
 | Cancelled turn records a denial indistinguishable from the user's | `crates/vc-agents/src/permission_mcp.rs:103-116` | Fixed (2a `resolvedBy`; 4a audit actor `host`) |
 | No owner-side audit log; the only one is Codeshare's, in memory | `crates/vc-host/src/share/mod.rs` | Fixed (4a `audit_log`) |
-| User-cancelled implementer turn is committed as if finished | `crates/vc-orchestrator/src/worker.rs:98-113` | Open (3b) |
-| Retry of an interrupted task force-removes its worktree | `actor.rs:837-840` | Open (3b) |
-| Mission interrupted during planning becomes Failed and cannot be re-planned | `crates/vc-orchestrator/src/lib.rs:122-124` | Open (3b) |
-| Agent turns in missions wait without a deadline | `worker.rs:48-114` | Open (3b) |
+| User-cancelled implementer turn is committed as if finished | `crates/vc-orchestrator/src/worker.rs:98-113` | Fixed in 3b (`a_cancelled_turn_is_not_committed_and_retry_continues_in_place`) |
+| Retry of an interrupted task force-removes its worktree | `actor.rs:837-840` | Fixed in 3b (`retry_in_place_keeps_the_worktree_and_its_commits`) |
+| Mission interrupted during planning becomes Failed and cannot be re-planned | `crates/vc-orchestrator/src/lib.rs:122-124` | Fixed in 3b (`a_mission_interrupted_while_planning_plans_again`) |
+| Agent turns in missions wait without a deadline | `worker.rs:48-114` | Fixed in 3b (`a_timed_out_turn_fails_its_step_and_releases_its_slot`) |
 | `agents.handoff` drops the source session's working directory | `crates/vc-host/src/agents.rs:26-33` | Fixed in 3a |
 | `ContextPassport.decisions` is always empty but rendered and documented | `actor.rs:493` | Fixed in 3a: the mission passport is the handoff package; empty fields are not rendered |
 | Passport `constraints` and `next_action` are static strings | `actor.rs:501`, `:472-476` | Fixed in 3a: removed from the package; the orchestrator's instructions follow it as their own prompt section |
@@ -661,21 +670,21 @@ State is "Fixed in" a package, or "Open" with the package that will address it.
 | `Provenance::Observed` is never produced; a non-estimated cost is always labelled "reported" | `usage.rs:9`, `:50-53` | Fixed in 2c; Claude Code costs stored earlier become estimates (migration 0017); a cancelled turn records no observed row |
 | `docs/INTEGRATIONS.md` says stream token counts are "observed"; the code tags them "reported" | `docs/INTEGRATIONS.md` ("Quota and usage data") | Fixed in 2c |
 | `docs/INTEGRATIONS.md` describes multiple subscription logins per CLI; nothing implements it | `docs/INTEGRATIONS.md` ("Multiple accounts") | Fixed in 2c (the text now says it is not implemented) |
-| `docs/INTEGRATIONS.md` Claude row lists `--input-format stream-json`; the adapter does not pass it | `claude_code.rs:105-114` | Open (4c) |
+| `docs/INTEGRATIONS.md` Claude row lists `--input-format stream-json`; the adapter does not pass it | `claude_code.rs:105-114` | Fixed in tests-docs (the row now says the prompt goes on stdin) |
 | `AgentAuth.method` is captured and never displayed | `claude_code.rs:36` | Fixed in 2c |
 | Sign-in parsers have no test on captured output; the rate-limit fixture test asserts kinds only | `crates/vc-agents/src/tests.rs:19-36` | Partly fixed in 2c: window, reset and utilisation asserted on the captured stream; sign-in parsers tested on written examples, not captures |
-| OS keyring path never exercised | `crates/vc-secrets/src/lib.rs:170-185` | Open (Blocked: needs a desktop session on each OS) |
-| `docs/ARCHITECTURE.md` describes an adapter trait, a `terminal` kind and a `sessions.*` namespace that do not exist | `docs/ARCHITECTURE.md:256-279`, `:169` | Open (4c) |
-| `docs/ARCHITECTURE.md` lists tables that do not exist (`known_remote_workspaces`, `routing_policies`, `tasks`, `handoffs`, `approvals`) | `docs/ARCHITECTURE.md:235-237`, `:171` | Open (4c) |
-| `docs/ARCHITECTURE.md` claims log output passes through a redactor; none exists | `docs/ARCHITECTURE.md:187-188` | Open (4c) |
-| `docs/ROADMAP.md` "Migrations: Done" covers v1 to v7; migrations 0009 to 0012 have no upgrade test | `crates/vc-store/src/tests.rs` | Open (4c) |
+| OS keyring path never exercised | `crates/vc-secrets/src/lib.rs:170-185` | Open (Blocked: needs a desktop session on each OS). The round trip is now the opt-in `native_keyring_round_trip`, which fails without a store |
+| `docs/ARCHITECTURE.md` describes an adapter trait, a `terminal` kind and a `sessions.*` namespace that do not exist | `docs/ARCHITECTURE.md:256-279`, `:169` | Fixed in tests-docs (§2, §6) |
+| `docs/ARCHITECTURE.md` lists tables that do not exist (`known_remote_workspaces`, `routing_policies`, `tasks`, `handoffs`, `approvals`) | `docs/ARCHITECTURE.md:235-237`, `:171` | Fixed in tests-docs (§4 lists the tables by migration) |
+| `docs/ARCHITECTURE.md` claims log output passes through a redactor; none exists | `docs/ARCHITECTURE.md:187-188` | Fixed in 4a (`vc_secrets::scrub` on daemon and desktop logs); §3 states what it covers and what it does not |
+| `docs/ROADMAP.md` "Migrations: Done" covers v1 to v7; migrations 0009 to 0012 have no upgrade test | `crates/vc-store/src/tests.rs` | Fixed in tests-docs (`migrations_nine_to_twelve_keep_rows_written_at_each_earlier_version`) |
 | Dependency audit is a one-off manual run | `scripts/check.mjs`, `.github/workflows` | Fixed (4a `scripts/audit-deps.mjs`) |
-| Nine real-agent tests report success when `VISCOSITY_REAL_AGENTS` is unset | `crates/viscosityd/tests/agents.rs:234-237`, `:661-664`, `:715-719`, `:929-933`, `:1027-1030`, `:1162-1165` | Open (4c) |
-| Two LSP tests and the keyring test pass after printing that they skipped | `crates/vc-lsp/tests/servers.rs`, `crates/vc-secrets/src/lib.rs:170-175` | Open (4c) |
-| `docs/ROADMAP.md` test counts cannot be reproduced from source | `docs/ROADMAP.md` | Open (4c) |
-| `docs/BUILDING.md` says Windows was never run; `docs/ROADMAP.md` Phase 7 says CI is green on Windows | `docs/BUILDING.md:18-20` | Open (4c) |
+| Nine real-agent tests report success when `VISCOSITY_REAL_AGENTS` is unset | `crates/viscosityd/tests/agents.rs:234-237`, `:661-664`, `:715-719`, `:929-933`, `:1027-1030`, `:1162-1165` | Fixed in tests-docs (`#[ignore]` with the opt-in command; opted in without the variable they fail) |
+| Two LSP tests and the keyring test pass after printing that they skipped | `crates/vc-lsp/tests/servers.rs`, `crates/vc-secrets/src/lib.rs:170-175` | Fixed in tests-docs (`#[ignore]`; CI runs the TypeScript one where it installs the server) |
+| `docs/ROADMAP.md` test counts cannot be reproduced from source | `docs/ROADMAP.md` | Partly fixed in tests-docs: the new ROADMAP row and "How to read the evidence" give counts from a `cargo test --workspace --no-fail-fast` run with the command; earlier rows keep their historical counts, marked as such |
+| `docs/BUILDING.md` says Windows was never run; `docs/ROADMAP.md` Phase 7 says CI is green on Windows | `docs/BUILDING.md:18-20` | Fixed in tests-docs: BUILDING.md states what ran on Windows (hosted-runner tests and smoke, one owner install) and what did not |
 | Windows CI runs no scripted agent tests (they are Unix-only) | `crates/viscosityd/tests/agents.rs:336` | Open (limitation) |
-| macOS has no automated test of any kind | `.github/workflows/ci.yml` | Open (limitation) |
+| macOS has no automated test of any kind | `.github/workflows/ci.yml` | Open: a `macos` CI job (Rust tests, type check, Vitest, dependency audit, four existing Playwright specs) was added by tests-docs, allowed to fail, and has never been observed running |
 | `git.log`, `git.worktrees`, `git.mergeCheck` and commit `amend` have no UI caller | `src/protocol/methods.ts` | Open (no package) |
 | Sidebar landmark mislabelled for the Project Intelligence view | `src/shell/AppShell.tsx:1276-1290` | Open (no package) |
 | Agent-panel splitter is pointer-only | `src/shell/AppShell.tsx:1594-1628` | Open (no package) |
@@ -690,52 +699,5 @@ listed.
 
 ## Known limitations
 
-What cannot be verified from the development environment, and what packages 1a and 1b left
-unverified.
-
-**No provider CLIs or credentials.** Only `claude` is installed and no provider is signed in.
-
-- No live turn of any provider was run for this work. Codex, OpenCode, Grok Build and Devin
-  interfaces are documented from vendor repositories and packages, not from a running tool.
-- No API account was ever checked against a live provider; the API adapters are verified against
-  local conformance servers.
-- The OS credential store is exercised nowhere: tests use an in-memory store.
-
-**No macOS or Windows.**
-
-- macOS: no automated test; the installer is built and was never launched.
-- Windows: `cargo test`, type check and unit tests run on a hosted runner; scripted agent tests do
-  not (Unix-only). Password and agent-pipe SSH paths are untested there.
-- Remote shell commands (`kill -0`, `kill -s` as `sh` builtins) were verified only against this
-  machine's `/bin/sh`, not BusyBox or macOS.
-- The desktop webview was not driven through event loss, remote attach or reconnect; only the
-  forwarder's lag mapping is unit-tested.
-
-**No real systemd user session.**
-
-- The `systemd --user` start path and the "Supervised by: systemd user unit" value are exercised
-  only against a stand-in `systemctl` script.
-- Recovery after a server reboot (unit plus linger) is not implemented or tested.
-
-**Loopback-only SSH.** Every SSH test targets a private OpenSSH server on the same machine.
-
-- Nothing was run against a separate remote machine or another SSH server implementation.
-- A server whose sshd forbids TCP forwarding: a persistent attach starts the daemon, then fails and
-  leaves it running. Not tested.
-- Two desktops attached in session mode to one account and data directory take the helper from each
-  other. Not tested.
-- The e2e check that a turn finished without SSH reads the remote daemon directly on loopback, which
-  is possible only because the test runs on the server's machine.
-
-**Left unverified by 1a and 1b.**
-
-- The SIGKILL escalation in `servers.daemonStop` and in the session-daemon takeover (only the
-  SIGTERM paths are tested); a hung daemon in a state other than a wrong token.
-- Agent processes of a daemon that had to be SIGKILLed are not ended.
-- `host.eventsLost` handlers in the explorer, checkpoints, timeline, task output, PTY terminals and
-  Codeshare documents have no test; arena, health, memory, usage, extensions, notifications, LSP,
-  search and intelligence views do not handle the event.
-- Manual "Reconnect Now" with password or host-key prompts; a session-mode profile recovering after
-  a drop in the browser; the restarted-host branch after a local redial.
-- Task output cannot be refetched after event loss; a task whose exit event was dropped is not
-  reconciled.
+Moved to [`docs/KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), which also lists every open item left
+by earlier package reviews with its state (fixed with the named test, or open with what happens).

@@ -368,6 +368,9 @@ linger=$(loginctl show-user "$user" --property=Linger --value 2>/dev/null) || li
 echo ok
 "#;
 
+/// What the user can do alone about a unit that already runs the daemon unsupervised.
+const DETACHED_REMEDY: &str = "Without administrator rights: Stop Remote Service, then open the workspace again, which starts the service detached from systemd, and run `systemctl --user disable viscosityd.service` on the server so that systemd does not start it at the next login.";
+
 /// Whether a user unit would keep the daemon running after the account's last session on
 /// the server ends: `Ok`, or why not.
 async fn supervision(transport: &Transport) -> Result<std::result::Result<(), String>> {
@@ -708,7 +711,10 @@ async fn describe(transport: &Transport, daemon: &Daemon) -> Result<DaemonStatus
     // A unit already running the daemon (started at login, or by setup.sh) is not replaced;
     // that systemd will stop it at logout is said instead.
     let service_note = if managed {
-        supervision(transport).await?.err()
+        supervision(transport)
+            .await?
+            .err()
+            .map(|reason| format!("{reason} {DETACHED_REMEDY}"))
     } else {
         None
     };

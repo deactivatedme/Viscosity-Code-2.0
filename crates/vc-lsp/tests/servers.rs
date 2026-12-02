@@ -18,13 +18,12 @@ struct Harness {
 }
 
 impl Harness {
-    fn new(command: &str, args: Vec<String>) -> Option<Self> {
-        let Some(binary) = executable(command) else {
-            eprintln!("Skipping verification: {command} is not on PATH");
-            return None;
-        };
+    /// A missing server fails the test: the real-server tests are `#[ignore]`d instead.
+    fn new(command: &str, args: Vec<String>) -> Self {
+        let binary = executable(command)
+            .unwrap_or_else(|| panic!("{command} is not on PATH; this test needs it"));
         let (events, inbox) = mpsc::unbounded_channel();
-        Some(Self {
+        Self {
             root: tempfile::tempdir().unwrap(),
             manager: Arc::new(Manager::new(move |event| {
                 let _ = events.send(event);
@@ -35,7 +34,7 @@ impl Harness {
                 args,
             },
             binary,
-        })
+        }
     }
 
     fn write(&self, name: &str, text: &str) -> PathBuf {
@@ -119,12 +118,10 @@ impl Drop for Harness {
 #[tokio::test]
 async fn fake_sync_requests_timeout_cancel_and_restart() {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_server.py");
-    let Some(mut server) = Harness::new(
+    let mut server = Harness::new(
         if cfg!(windows) { "python" } else { "python3" },
         vec![script.to_str().unwrap().into()],
-    ) else {
-        return;
-    };
+    );
     let path = server.write("file.demo", "💡one");
     server.document(SyncAction::Open, &path, "demo", 1, "💡one");
     let pid = server.ready().await;
@@ -201,9 +198,7 @@ async fn fake_sync_requests_timeout_cancel_and_restart() {
 async fn stopped_server_starts_again_for_a_document_that_is_still_open() {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_server.py");
     let command = if cfg!(windows) { "python" } else { "python3" };
-    let Some(mut server) = Harness::new(command, vec![script.to_str().unwrap().into()]) else {
-        return;
-    };
+    let mut server = Harness::new(command, vec![script.to_str().unwrap().into()]);
     let path = server.write("file.demo", "one");
     server.document(SyncAction::Open, &path, "demo", 1, "one");
     let pid = server.ready().await;
@@ -257,11 +252,9 @@ async fn stopped_server_starts_again_for_a_document_that_is_still_open() {
 }
 
 #[tokio::test]
+#[ignore = "needs typescript-language-server on PATH; opt in: cargo test -p vc-lsp --test servers -- --ignored real_typescript"]
 async fn real_typescript_language_features() {
-    let Some(mut server) = Harness::new("typescript-language-server", vec!["--stdio".into()])
-    else {
-        return;
-    };
+    let mut server = Harness::new("typescript-language-server", vec!["--stdio".into()]);
     server.write(
         "tsconfig.json",
         r#"{"compilerOptions":{"target":"es2022","strict":true}}"#,
@@ -341,21 +334,18 @@ async fn real_typescript_language_features() {
 }
 
 #[tokio::test]
+#[ignore = "needs the rust-analyzer component; opt in: cargo test -p vc-lsp --test servers -- --ignored real_rust_analyzer"]
 async fn real_rust_analyzer_diagnostics_and_definition() {
-    let Some(mut server) = Harness::new("rust-analyzer", Vec::new()) else {
-        return;
-    };
+    let mut server = Harness::new("rust-analyzer", Vec::new());
     let probe = std::process::Command::new(&server.binary)
         .arg("--version")
         .output()
         .unwrap();
-    if !probe.status.success() {
-        eprintln!(
-            "Skipping verification: rust-analyzer component not installed: {}",
-            String::from_utf8_lossy(&probe.stderr)
-        );
-        return;
-    }
+    assert!(
+        probe.status.success(),
+        "rust-analyzer component not installed: {}",
+        String::from_utf8_lossy(&probe.stderr)
+    );
     server.write(
         "Cargo.toml",
         "[package]\nname='lsp_fixture'\nversion='0.1.0'\nedition='2024'\n",

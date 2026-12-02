@@ -713,7 +713,7 @@ async fn facts_latency_tools_directories_and_terminal_list_come_from_the_server(
             );
         }
         None => eprintln!(
-            "Skipping the unwritable-directory check: the fixture user is root and there is no /proc/sys"
+            "SKIPPED facts_latency_tools_directories_and_terminal_list_come_from_the_server (unwritable-directory part): the fixture user is root and there is no /proc/sys"
         ),
     }
 

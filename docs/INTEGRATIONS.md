@@ -17,11 +17,33 @@ is implemented; implementation status is tracked in `docs/ROADMAP.md`.
 4. No quota circumvention: no automatic account cycling, no credential sharing across profiles.
 5. A metric the provider does not expose is displayed as "Unavailable".
 
+## Verification summary
+
+One row per provider the app integrates. "Live" is what was run against the vendor's real
+product, with the date; "Stand-in" is what the automated tests run instead. Nothing in the
+2.0 brief work (2026-11-30 onward) was verified live: no vendor CLI other than `claude` is
+installed in the development environment and none is signed in. Details per provider follow in
+the sections below.
+
+| Provider | Surface (kind) | Authentication | Live | Stand-in in tests |
+| --- | --- | --- | --- | --- |
+| Claude Code | `claude -p` stream-json (native-cli); limit and sign-in reads from the CLI | the CLI's own sign-in or the user's key, never read by the app | 2026-11-28: text, file creation, resume, both permission decisions (Rust and Playwright, opt-in tests). Not rerun since | shell stand-ins in `agents.rs`, `adapter_contract_tests.rs`, e2e specs; scripted limit fixtures (`crates/vc-agents/tests/fixtures`) |
+| OpenAI Codex | `codex exec --json` (native-cli); `codex app-server` for account and limit reads only | `codex login` (ChatGPT or key), never read by the app | 2026-11-28: a text turn; the sandboxed write was refused by Codex's workspace-write sandbox. `app-server` reads never run live | shell stand-ins; `crates/vc-agents/tests/fixtures/codex_app_server.py` |
+| OpenCode | `opencode acp` (acp) | `opencode auth login` | Never | `crates/viscosityd/tests/fixtures/opencode_agent.py` |
+| Grok Build | `grok agent --no-leader stdio` (acp) | `grok login` | Never | `grok_agent.py` |
+| Devin cloud | REST API v3 (`cloud-api`, `devin.*`) | `cog_` service-user key in the OS credential store, organisation id | Never (Blocked: no key) | local conformance server (`crates/vc-host/src/devin_tests.rs`, `e2e/devin.spec.ts`) |
+| Devin, Claude Code, Codex over ACP | `devin acp`, `claude-agent-acp`, `codex-acp` (acp) | each CLI's own sign-in | 2026-11-28: Claude and Codex ACP text, file creation and resume; Devin initialized and reported not signed in | `crates/viscosityd/tests/fixtures/acp_agent.py` |
+| Cursor, Antigravity | `cursor-agent acp`, `agy acp` (acp) | each CLI's own sign-in | 2026-11-28: initialized; stopped at the account gate (payment method, not signed in) | `acp_agent.py` |
+| OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, compatible APIs | HTTP APIs (http-api) | the user's API key in the OS credential store (none for local servers) | Never | loopback conformance servers (`crates/vc-providers/src/tests.rs`, `e2e/stack.spec.ts`, `e2e/routing.spec.ts`) |
+| GitHub | the user's `gh` (pull requests, issues, checks); Git network operations through the user's `git` | `gh auth` and Git credential helpers, never read by the app | Never | `crates/vc-host/tests/fixtures/gh` |
+
+The opt-in commands that rerun the live checks are in [Testing](TESTING.md#opt-in-runs).
+
 ## Integration surfaces
 
 | Provider | Surface we will use | Kind | Auth owner | Verified |
 | --- | --- | --- | --- | --- |
-| Claude Code | `claude -p --output-format stream-json --input-format stream-json --verbose --include-partial-messages`; sessions via `--session-id` / `--resume`; permissions via `--permission-mode` and `--permission-prompt-tool` | native-cli | the `claude` binary (subscription sign-in or the user's API key) | Local: v2.1.332 help and `claude auth status`. Docs: `code.claude.com/docs/en/headless`, `.../legal-and-compliance` |
+| Claude Code | `claude -p --output-format stream-json --verbose --include-partial-messages` with the prompt on stdin (the adapter does not pass `--input-format`); sessions via `--session-id` / `--resume`; permissions via `--permission-mode` and `--permission-prompt-tool` | native-cli | the `claude` binary (subscription sign-in or the user's API key) | Local: v2.1.332 help and `claude auth status`. Docs: `code.claude.com/docs/en/headless`, `.../legal-and-compliance` |
 | OpenAI Codex | `codex exec --json` (JSONL events), `codex exec resume`, `-s` sandbox modes, `-C` working dir. `codex app-server` exists but is marked experimental, so it is not used for turns; it is used only to read account and plan limits (`usage.codexAccount`) | native-cli | the `codex` binary (`codex login`: ChatGPT sign-in or API key) | Local: codex-cli 0.172.0 help and `codex login status` |
 | Devin (ACP) | `devin acp --process-model in-process` | acp | Devin CLI | 3000.15.14 negotiated v1 and opened a session. The first prompt required sign-in. File edits and resume were unverified. |
 | Claude Code (ACP) | [`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/README.md) | acp | Adapter and Claude Code | 0.113.0 negotiated v1. Text, an exact two-byte file write, and `session/load` passed. No API-key or OAuth-token environment variables were supplied. The result is consistent with the existing Claude Code sign-in. The adapter did not identify the credential it used. |

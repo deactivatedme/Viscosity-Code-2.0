@@ -247,10 +247,9 @@ async fn permission_bridge_drops_wrong_token_and_answers_spawned_mcp() -> Result
 
 #[cfg(unix)]
 #[tokio::test]
+#[ignore = "real vendor CLI, opt in: VISCOSITY_REAL_AGENTS=1 cargo test -p viscosityd --test agents -- --ignored --test-threads=1"]
 async fn real_claude_and_codex_cli() -> Result<()> {
-    if std::env::var("VISCOSITY_REAL_AGENTS").as_deref() != Ok("1") {
-        return Ok(());
-    }
+    real_agents()?;
     let mut fixture = Fixture::start().await?;
     std::fs::create_dir(fixture.root.path().join(".claude"))?;
     std::fs::write(
@@ -773,6 +772,15 @@ async fn scripted_acp_turns_permissions_cancel_and_failures() -> Result<()> {
 }
 
 /// An executable that starts a scripted stand-in the way the vendor's binary is started.
+/// Opted-in real-agent tests fail rather than pass when the opt-in is missing.
+fn real_agents() -> Result<()> {
+    ensure!(
+        std::env::var("VISCOSITY_REAL_AGENTS").as_deref() == Ok("1"),
+        "real-agent test run without VISCOSITY_REAL_AGENTS=1"
+    );
+    Ok(())
+}
+
 fn stand_in(dir: &Path, name: &str, script: &str) -> Result<std::path::PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join(name);
@@ -1106,9 +1114,7 @@ async fn scripted_opencode_and_grok_follow_the_researched_wire() -> Result<()> {
 }
 
 async fn real_acp(adapter: &str, file: &str) -> Result<()> {
-    if std::env::var("VISCOSITY_REAL_AGENTS").as_deref() != Ok("1") {
-        return Ok(());
-    }
+    real_agents()?;
     let mut fixture = Fixture::start().await?;
     let id = fixture.session(adapter, "agent-managed", None).await?;
     for (phase, prompt, expected) in [
@@ -1149,21 +1155,22 @@ async fn real_acp(adapter: &str, file: &str) -> Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "real vendor CLI, opt in: VISCOSITY_REAL_AGENTS=1 cargo test -p viscosityd --test agents -- --ignored --test-threads=1"]
 async fn real_cursor_acp() -> Result<()> {
     real_acp("cursor-acp", "acp-cursor.txt").await
 }
 
 #[tokio::test]
+#[ignore = "real vendor CLI, opt in: VISCOSITY_REAL_AGENTS=1 cargo test -p viscosityd --test agents -- --ignored --test-threads=1"]
 async fn real_antigravity_acp() -> Result<()> {
     real_acp("antigravity-acp", "acp-agy.txt").await
 }
 
 #[tokio::test]
+#[ignore = "real vendor CLI, opt in: VISCOSITY_REAL_AGENTS=1 cargo test -p viscosityd --test agents -- --ignored --test-threads=1"]
 async fn real_mission_node_project_over_daemon() -> Result<()> {
     use std::{fs, process::Command as Cli, time::Instant};
-    if std::env::var("VISCOSITY_REAL_AGENTS").as_deref() != Ok("1") {
-        return Ok(());
-    }
+    real_agents()?;
     let mut f = Fixture::start().await?;
     let repo = f.root.path();
     let git = |args: &[&str]| -> Result<String> {
@@ -1373,11 +1380,10 @@ async fn real_mission_node_project_over_daemon() -> Result<()> {
 
 #[cfg(unix)]
 #[tokio::test]
+#[ignore = "real vendor CLI, opt in: VISCOSITY_REAL_AGENTS=1 cargo test -p viscosityd --test agents -- --ignored --test-threads=1"]
 async fn live_arena_compares_claude_and_codex() -> Result<()> {
     use std::{fs, process::Command as Cli, time::Instant};
-    if std::env::var("VISCOSITY_REAL_AGENTS").as_deref() != Ok("1") {
-        return Ok(());
-    }
+    real_agents()?;
     let mut fixture = Fixture::start().await?;
     let repo = fixture.root.path();
     let git = |args: &[&str]| -> Result<Vec<u8>> {
@@ -1472,9 +1478,7 @@ async fn live_arena_compares_claude_and_codex() -> Result<()> {
 }
 
 async fn verify_new_acp(adapter: &str, file: &str) -> Result<()> {
-    if std::env::var("VISCOSITY_REAL_AGENTS").as_deref() != Ok("1") {
-        return Ok(());
-    }
+    real_agents()?;
     let mut fixture = Fixture::start().await?;
     let id = fixture.session(adapter, "agent-managed", None).await?;
     let text = fixture
@@ -1592,24 +1596,26 @@ async fn verify_new_acp(adapter: &str, file: &str) -> Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "real vendor CLI, opt in: VISCOSITY_REAL_AGENTS=1 cargo test -p viscosityd --test agents -- --ignored --test-threads=1"]
 async fn verify_devin_acp() -> Result<()> {
     verify_new_acp("devin-acp", "acp-devin.txt").await
 }
 #[tokio::test]
+#[ignore = "real vendor CLI, opt in: VISCOSITY_REAL_AGENTS=1 cargo test -p viscosityd --test agents -- --ignored --test-threads=1"]
 async fn verify_claude_acp() -> Result<()> {
     verify_new_acp("claude-acp", "acp-claude.txt").await
 }
 #[tokio::test]
+#[ignore = "real vendor CLI, opt in: VISCOSITY_REAL_AGENTS=1 cargo test -p viscosityd --test agents -- --ignored --test-threads=1"]
 async fn verify_codex_acp() -> Result<()> {
     verify_new_acp("codex-acp", "acp-codex.txt").await
 }
 
 #[cfg(unix)]
 #[tokio::test]
+#[ignore = "real vendor CLI, opt in: VISCOSITY_REAL_AGENTS=1 cargo test -p viscosityd --test agents -- --ignored --test-threads=1"]
 async fn verify_live_shadow_review() -> Result<()> {
-    if std::env::var("VISCOSITY_REAL_AGENTS").as_deref() != Ok("1") {
-        return Ok(());
-    }
+    real_agents()?;
     let mut fixture = Fixture::start().await?;
     let root = fixture.root.path();
     ensure!(

@@ -502,6 +502,46 @@ mod codex_app_server_standin {
     }
 }
 
+/// The sign-in mapping, on the scripted fixtures with the status or message changed: an HTTP 401
+/// or 403 result from Claude Code, and a Codex failure whose text says it is not logged in, are
+/// authentication errors. Neither text is a vendor capture.
+#[test]
+fn cli_sign_in_failures_are_auth_errors() {
+    let code = |events: Vec<AgentEvent>| {
+        events.into_iter().find_map(|event| match event {
+            AgentEvent::Error { code, .. } => Some(code),
+            _ => None,
+        })
+    };
+    let failed = include_str!("../tests/fixtures/claude-api-500.ndjson");
+    for status in ["401", "403"] {
+        let file = failed.replace(
+            "\"api_error_status\":500",
+            &format!("\"api_error_status\":{status}"),
+        );
+        assert_ne!(file, failed);
+        assert_eq!(
+            code(read(ClaudeParser::default(), &file)),
+            Some(AgentErrorCode::Auth),
+            "{status}"
+        );
+    }
+    let codex = include_str!("../tests/fixtures/codex-turn-failed.ndjson").replace(
+        "Scripted stand-in failure text",
+        "Not logged in. Run codex login.",
+    );
+    assert_eq!(
+        code(read(
+            CodexParser {
+                mode: "workspace-write".into(),
+                model: None,
+            },
+            &codex
+        )),
+        Some(AgentErrorCode::Auth)
+    );
+}
+
 /// Scripted fixtures (see `tests/fixtures/README.md`): a refused limit report or an HTTP 429
 /// is a rate limit; any other failed result stays a vendor error, and so does a Codex turn
 /// failure, whose text names no limit.

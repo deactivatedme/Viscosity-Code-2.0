@@ -390,7 +390,7 @@ test("installing the helper reports how the remote service is supervised, and wh
   await install();
   expect(
     await screen.findByText(
-      `The remote service is not supervised by systemd: the next start runs it as a detached process. ${reason}`,
+      `The remote service is not supervised by systemd: when this app starts it, it runs as a detached process. A unit that is already enabled on the server is still started by systemd at the account's next login. ${reason}`,
     ),
   ).toBeTruthy();
   // A unit installed earlier that this install could not bring up to date.

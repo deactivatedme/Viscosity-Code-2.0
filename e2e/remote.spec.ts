@@ -305,7 +305,7 @@ printf '%s\\n' ${message("m2", "continued after the drop")} ${line({ type: "resu
     // why the service will run as a detached process.
     await expect(
       page.getByText(
-        /^The remote service is not supervised by systemd: the next start runs it as a detached process\. (systemctl was not found on the server\.|`systemctl --user` cannot reach a systemd user session for this login \(.*\)\.) Install the helper again once that is changed\.$/,
+        /^The remote service is not supervised by systemd: when this app starts it, it runs as a detached process\. A unit that is already enabled on the server is still started by systemd at the account's next login\. (systemctl was not found on the server\.|`systemctl --user` cannot reach a systemd user session for this login \(.*\)\.) Install the helper again once that is changed\.$/,
       ),
     ).toBeVisible();
     // The setup guide and the files it installs are part of the built UI.

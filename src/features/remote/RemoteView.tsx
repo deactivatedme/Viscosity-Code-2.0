@@ -603,7 +603,7 @@ function ProfileView({ id, navigation, attach, close }: ServerViewProps) {
  */
 function supervision({ service, serviceNote }: HelperInstalled) {
   if (service === "detached")
-    return `The remote service is not supervised by systemd: the next start runs it as a detached process. ${serviceNote ?? "The reason is unavailable."}`;
+    return `The remote service is not supervised by systemd: when this app starts it, it runs as a detached process. A unit that is already enabled on the server is still started by systemd at the account's next login. ${serviceNote ?? "The reason is unavailable."}`;
   if (service === "systemd")
     return serviceNote
       ? `The systemd user unit viscosityd.service that was already installed on the server still starts the remote service; this install put it back as it was. ${serviceNote}`

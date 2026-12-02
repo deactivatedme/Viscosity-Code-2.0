@@ -1,5 +1,51 @@
 # Build Viscosity Code
 
+This page covers development setup and building. Running the tests is in [Testing](TESTING.md),
+configuration in [Configuration](CONFIGURATION.md).
+
+## Development setup
+
+Install Rust with `rustup` (the toolchain in `rust-toolchain.toml` is picked up automatically),
+Node 26 with npm, Git and Python 3 (stand-in agents in tests), then the platform prerequisites in
+the table below.
+
+```sh
+# Ubuntu
+sudo bash scripts/ci-linux-deps.sh test     # build and test packages, including openssh-server
+git clone <repository> && cd viscosity-code-2.0
+npm ci
+npm run dev                                 # UI on http://localhost:1420 (needs a host, below)
+npm run tauri dev                           # the desktop app with its own host
+```
+
+```sh
+# macOS
+xcode-select --install
+npm ci
+npm run tauri dev
+```
+
+```powershell
+# Windows (PowerShell), after Visual Studio Build Tools and WebView2
+npm ci
+npm run tauri dev
+```
+
+To drive the UI in a browser against a separate host, build and start `viscosityd` with the
+browser origin allowed and open the URL with the host fragment (see the README, "Loopback host"):
+
+```sh
+cargo build -p viscosityd
+target/debug/viscosityd --allow-origin http://localhost:1420 --root "$PWD"
+```
+
+In non-login shells on the development machine run `. ~/.cargo/env` first. Use
+`CARGO_INCREMENTAL=0` when disk space is short: the incremental cache under
+`target/debug/incremental` grows by gigabytes. Before handing work over, run the checks listed in
+[AGENTS.md](../AGENTS.md#commands).
+
+## Build installers
+
 Run `npm ci` at the repository root with Node 26. Use the Rust toolchain pinned in
 [`rust-toolchain.toml`](../rust-toolchain.toml). The [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 document native build tools.
@@ -15,9 +61,15 @@ Look in `target/release/bundle/deb` and `appimage` on Linux, `nsis` and `msi` on
 on macOS. The build downloads platform packaging tools when needed.
 `npm run dist -- --bundles deb` builds only the Debian package on Linux.
 
-The Windows build and Windows-specific behavior (ConPTY terminal, shell detection, Credential
-Manager, notifications) have not been run or tested by this project yet. The macOS build and
-behavior have not been tested either. The installer workflow uploads unsigned workflow artifacts.
+What has run on Windows: `cargo test --workspace` (ConPTY terminal, path policy, worktree
+matching, npm shim launching), the type check and Vitest on a GitHub-hosted Windows runner (CI job
+`windows`), a desktop self-smoke on a hosted runner (job `windows-ui`), and one installation and
+launch of the NSIS installer by the owner on 2026-11-28 ([Roadmap](ROADMAP.md), Phase 7). What has
+not: the scripted agent, mission, arena and review tests (Unix-only), real agent CLIs, Credential
+Manager, notifications and the installers' own behaviour beyond that one launch. The macOS DMG is
+built and has never been launched; the CI job `macos` added for tests has never been observed
+running ([Known limitations](KNOWN_LIMITATIONS.md)).
+The installer workflow uploads unsigned workflow artifacts.
 It does not create or publish a GitHub Release. If signing is added later, configure it in a
 protected GitHub Actions environment and map the secret values to the signing steps in
 [`.github/workflows/release.yml`](../.github/workflows/release.yml). See

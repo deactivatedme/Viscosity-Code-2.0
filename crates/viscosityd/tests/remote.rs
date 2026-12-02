@@ -810,8 +810,11 @@ esac
     let detached = manager.helper_install(&id).await?;
     assert_eq!(detached.service, Some(DaemonManager::Detached));
     let why = detached.service_note.context("No fallback reason")?;
+    // No unit and no daemon: nothing to stop or disable is suggested.
     assert!(
-        why.contains(&format!("loginctl enable-linger {}", fixture.username)),
+        why.contains(&format!("loginctl enable-linger {}", fixture.username))
+            && !why.contains("systemctl --user disable")
+            && !why.contains("Stop Remote Service"),
         "{why}"
     );
     assert!(!unit.exists());
@@ -925,9 +928,12 @@ esac
     let status = status.context("The unit's daemon did not come up")?;
     assert_eq!(status.managed_by, Some(DaemonManager::Systemd));
     let note = status.service_note.context("No note without lingering")?;
+    // The unit runs the daemon: what the user can do without an administrator is said too.
     assert!(
         note.contains("when the last session of")
-            && note.contains(&format!("loginctl enable-linger {}", fixture.username)),
+            && note.contains(&format!("loginctl enable-linger {}", fixture.username))
+            && note.contains("Stop Remote Service")
+            && note.contains("systemctl --user disable viscosityd.service"),
         "{note}"
     );
     manager.attach(attach(), None).await?;

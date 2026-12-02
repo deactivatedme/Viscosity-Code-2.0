@@ -176,12 +176,10 @@ mod tests {
         assert!(store.get("test").unwrap().is_none());
     }
     #[test]
-    fn native_keyring_if_available() {
+    #[ignore = "needs an unlocked OS credential store; opt in: cargo test -p vc-secrets -- --ignored native_keyring"]
+    fn native_keyring_round_trip() {
         let store = KeyringStore;
-        if let Err(error) = store.available() {
-            eprintln!("SKIPPED native keyring: {error}");
-            return;
-        }
+        store.available().unwrap();
         let name = format!(
             "test-probe-{}-{:?}",
             std::process::id(),

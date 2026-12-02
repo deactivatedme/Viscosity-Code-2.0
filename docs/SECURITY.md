@@ -357,9 +357,15 @@ through it. A secret the process never held and that has no recognised shape is 
 
 ## Known gaps
 
-- Windows installers and Windows-specific behavior are unverified. The macOS installer is also
-  unverified. Builds are unsigned. The Linux native Secret Service key storage path has not
-  been exercised end to end.
+- Windows: tests and a desktop self-smoke run on hosted runners and the owner launched the NSIS
+  installer once; Credential Manager and the installers' own behaviour are untested. The macOS
+  installer was never launched. Builds are unsigned. No OS credential store (Secret Service,
+  Keychain, Credential Manager) has been exercised end to end: the round trip is the opt-in test
+  `cargo test -p vc-secrets -- --ignored native_keyring`, which fails rather than passes when no
+  store is available, and was not run in the development container.
+- Agent permission prompts, sandboxing and sign-in of the vendor CLIs were verified live only on
+  2026-11-28 (Claude Code and Codex); every later security behaviour that involves an agent was
+  verified with stand-in agents ([Known limitations](KNOWN_LIMITATIONS.md)).
 - The provider HTTP adapters have passed local conformance tests. Live API providers remain
   untested.
 - Share codes can carry crew instructions that reach agents after user review.

@@ -370,7 +370,7 @@ impl Manager {
             self.state(connection, "reconnecting", Some((*reason).clone()))
                 .await;
             for attempt in 0..10 {
-                let delay = (1_u64 << attempt).min(30) * 1000 + rand::random_range(0..400);
+                let delay = backoff_ms(attempt, rand::random_range(0..400));
                 let support = async {
                     tokio::time::sleep(Duration::from_millis(delay)).await;
                     Transport::connect(&self.known, &connection.plan).await
@@ -787,5 +787,28 @@ impl ConnectPlan {
             jump,
             request,
         }
+    }
+}
+
+/// Delay before reconnect attempt `attempt` (0-based): 1, 2, 4, ... seconds capped at 30, plus jitter.
+fn backoff_ms(attempt: u32, jitter_ms: u64) -> u64 {
+    (1_u64 << attempt.min(5)).min(30) * 1000 + jitter_ms
+}
+
+#[cfg(test)]
+mod tests {
+    use super::backoff_ms;
+
+    #[test]
+    fn reconnect_backoff_doubles_from_one_second_and_caps_at_thirty() {
+        let base: Vec<u64> = (0..10).map(|attempt| backoff_ms(attempt, 0)).collect();
+        assert_eq!(
+            base,
+            [
+                1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000, 30000, 30000
+            ]
+        );
+        assert_eq!(backoff_ms(64, 399), 30399);
+        assert_eq!(backoff_ms(0, 399), 1399);
     }
 }
