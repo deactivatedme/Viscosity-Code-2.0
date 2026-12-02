@@ -3,6 +3,7 @@ import type { EditorSession } from "../editor/EditorSession";
 import {
   Check,
   FileText,
+  History,
   Minus,
   Plus,
   RefreshCw,
@@ -23,6 +24,8 @@ import {
   missingPermission,
   useAllowed,
 } from "../codeshare/store";
+import { GithubPanel } from "../github/GithubPanel";
+import { githubStore } from "../github/GithubSession";
 import styles from "./git.module.css";
 
 const sectionNames = {
@@ -61,6 +64,7 @@ export function GitView({
 }) {
   const guest = codeshareStore((state) => state.controller?.guest === true);
   const state = gitStore();
+  const github = githubStore((store) => store.session);
   const groups = groupChanges(state.files);
   const rows = useRef<HTMLDivElement>(null);
   const active = useRef<ChangeRow | undefined>(undefined);
@@ -146,6 +150,14 @@ export function GitView({
     <section aria-label="Source Control view" className={styles.view}>
       <header className={styles.header}>
         <h2>Source Control</h2>
+        <IconButton
+          size="sm"
+          label="Show Git History"
+          disabled={!state.info?.isRepo}
+          onClick={() => void runGitCommand("git.history")}
+        >
+          <History size={14} />
+        </IconButton>
         <IconButton
           size="sm"
           label="Refresh Source Control"
@@ -372,6 +384,9 @@ export function GitView({
             </div>
           </>
         )
+      )}
+      {github && !guest && state.info?.isRepo && (
+        <GithubPanel session={github} branch={state.info.branch ?? undefined} />
       )}
       {editor && !guest && <CheckpointsList session={editor} />}
     </section>

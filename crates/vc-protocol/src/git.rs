@@ -82,3 +82,31 @@ payload!(GitMergeParams {
     root: String, branch: String, #[ts(optional)] no_ff: Option<bool>, #[ts(optional)] message: Option<String>,
     #[serde(default)] #[ts(optional)] confirm: Option<bool>,
 });
+// Network operations: the only Git calls that reach a remote. They run the user's own git with
+// its configured credentials, never prompt, and end with `timeout` when a remote does not answer.
+payload!(GitRemotes { remotes: Vec<GitRemote> });
+payload!(GitRemote {
+    name: String,
+    /// User information in the URL (`user:token@`) is replaced by `***`.
+    fetch_url: Option<String>,
+    push_url: Option<String>,
+    /// The remote's default branch as last recorded locally (`refs/remotes/<name>/HEAD`).
+    default_branch: Option<String>,
+});
+payload!(GitFetchParams {
+    root: String,
+    remote: String
+});
+payload!(GitPushParams {
+    root: String, remote: String, branch: String,
+    /// Required: pushing publishes the branch.
+    #[serde(default)] #[ts(optional)] confirm: Option<bool>,
+    /// Required, equal to `branch`, when `branch` is (or may be) the remote's default branch.
+    /// Without it the host refuses with details.kind `default_branch_confirm_required`.
+    #[serde(default)] #[ts(optional)] confirm_default_branch: Option<String>,
+});
+payload!(GitPushed {
+    remote: String,
+    branch: String,
+    sha: String
+});

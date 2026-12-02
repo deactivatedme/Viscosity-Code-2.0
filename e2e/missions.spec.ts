@@ -239,7 +239,7 @@ test("edits a plan, approves gated merges, and keeps an isolated integration bra
     .getByRole("button", { name: "one.txt", exact: false })
     .click();
   await expect(
-    page.getByRole("tab", { name: "one.txt (Task Diff)" }),
+    page.getByRole("tab", { name: /^one\.txt \([0-9a-f]{7}\)$/ }),
   ).toBeVisible();
   await expect(
     page.locator(".monaco-diff-editor .editor.modified .view-lines"),

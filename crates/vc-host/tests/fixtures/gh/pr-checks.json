@@ -1,0 +1,1 @@
+[{"bucket":"pass","link":"https://github.com/octo-org/octo-repo/actions/runs/1/job/2","name":"build","state":"SUCCESS","workflow":"CI"},{"bucket":"pending","link":"https://github.com/octo-org/octo-repo/actions/runs/1/job/3","name":"test","state":"IN_PROGRESS","workflow":"CI"},{"bucket":"fail","link":"","name":"lint","state":"FAILURE","workflow":""}]

@@ -137,8 +137,34 @@ export class GitSession {
             );
         },
       }),
+      registerCommand({
+        id: "git.history",
+        title: "Show Git History",
+        category: "Git",
+        when: () => !!gitStore.getState().info?.isRepo,
+        run: () => this.editor.openGitHistory(),
+      }),
+      registerCommand({
+        id: "git.fileHistory",
+        title: "Show Git History of Active File",
+        category: "Git",
+        when: () => !!this.activeRelative(),
+        run: () => {
+          const path = this.activeRelative();
+          if (path) this.editor.openGitHistory(path);
+        },
+      }),
     ];
     void this.refresh();
+  }
+
+  /** The active editor file, relative to the repository, when it is a workspace file. */
+  private activeRelative() {
+    if (!gitStore.getState().info?.isRepo || !this.editor.activePath) return;
+    const tab = describeTab(this.editor.activePath);
+    return tab.kind === "text"
+      ? relativeGitPath(this.top, tab.path)
+      : undefined;
   }
 
   get top() {

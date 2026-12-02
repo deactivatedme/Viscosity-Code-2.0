@@ -31,8 +31,8 @@ Cursor (optional). No force-push, no merge into `main`, no pull request without 
 | 3a Handoff package v2, rate-limit classification, fallback offer | Done, reviewed, repaired, confirmed | `ca1d877` |
 | 3b Orchestrator: cancelled turn, timeouts, reassignment, retry in place | Done, reviewed, repaired, confirmed | `acaf215` |
 | 3c Agents dashboard (`agents.overview`, Activity, Test Results) | Done, reviewed, repaired, confirmed | `774e9ff` |
-| 4a Audit log, approvals, environment filtering | Done, reviewed, repaired, confirmed, second security review fixed | this commit |
-| 4b GitHub operations through the user's `gh` | Not started | |
+| 4a Audit log, approvals, environment filtering | Done, reviewed, repaired, confirmed, second security review fixed | `2c07412` |
+| 4b GitHub operations through the user's `gh` | Done, reviewed, repaired, confirmed, security re-review fixed (brief items 5-7 not done) | this commit |
 | 4c Layout, bounded history, retention, terminal signals, remote missions | Not started | |
 | 4d Tests for the brief's categories, documentation set | Not started | |
 
@@ -76,9 +76,11 @@ is made at every package boundary.
 
 ## Next executable check
 
-Start 4b (`github`) with the package runner; it builds on `tmp/packages/out/audit-security-final.json`
-(destructive Git operations need `confirm` and are audited; `vc_secrets` holds the one redactor and the
-agent environment policy, which `gh` calls must respect). Before long test runs set
+Start 4c (`ui-retention`) with the package runner; it builds on `tmp/packages/out/github-final.json`
+(network Git and `gh` are the only publishing paths; both need `confirm`, are audited, and redact their
+error text). Verified at the 4b commit: Rust 798 passed, Vitest 210/210, Playwright 102 passed /
+2 skipped, clippy, fmt, typecheck, lint, npm audit and the process-launch check clean; cargo audit not
+installed. Before long test runs set
 `CARGO_INCREMENTAL=0`: the incremental cache filled the session's disk allowance once (target/ reached
 55 GB). After stopping a Playwright run by hand, kill its leftover fixture processes (Vite on 4173,
 viscosityd, private sshd under `tmp/m1-e2e-*`), or the next run's global setup fails.

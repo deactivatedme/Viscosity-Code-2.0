@@ -113,6 +113,7 @@ key and pauses new invocations at capacity, preserving its intended order before
 | `recovery:{workspaceId}:{path}` | `recovery.put`, `recovery.delete`, `recovery.get` |
 | `file:{path}` | `fs.writeFile`, `fs.writeBinary`, `fs.createFile`, `fs.createDir`, `fs.delete` |
 | `repository:{root}` | `git.stage`, `git.unstage`, `git.discard`, `git.commit`, `git.checkout`, `git.worktreeAdd`, `git.worktreeRemove`, `git.merge`, `git.commitAll` |
+| `git-remote:{root}` | `git.fetch`, `git.push`, `github.prCreate` |
 | `mission:{missionId}` | `missions.updatePlan`, `missions.approvePlan`, `missions.pause`, `missions.resume`, `missions.cancel`, `missions.approveMerge`, `missions.rejectTask`, `missions.retryTask`, `missions.rebuildTask`, `missions.reassignTask`, `missions.acceptScope`, `missions.replan`, `missions.finish`, `missions.delete` |
 | `arena:{arenaId}` | `arena.cancel`, `arena.pick`, `arena.merge`, `arena.cleanup` |
 | `routing-policy:{scope}` | `routing.setPolicy` |
@@ -130,7 +131,8 @@ key and pauses new invocations at capacity, preserving its intended order before
 | Unordered (search) | `search.listFiles`, `search.start`, `search.cancel`, `search.replace` |
 | Unordered (backgrounds) | `backgrounds.list`, `backgrounds.add`, `backgrounds.get`, `backgrounds.remove` |
 | Unordered (agents) | `agents.adapters`, `agents.createSession`, `agents.listSessions`, `agents.getSession`, `agents.deleteAllSessions`, `agents.exportSession`, `agents.searchSessions`, `agents.handoff`, `agents.handoffPreview`, `agents.handoffs`, `agents.overview` |
-| Unordered (git) | `git.info`, `git.status`, `git.diffFile`, `git.branches`, `git.log`, `git.diffRefs`, `git.fileAtRef`, `git.worktrees`, `git.mergeCheck` |
+| Unordered (git) | `git.info`, `git.status`, `git.diffFile`, `git.branches`, `git.log`, `git.diffRefs`, `git.fileAtRef`, `git.worktrees`, `git.mergeCheck`, `git.remotes` |
+| Unordered (github) | `github.status`, `github.prList`, `github.prView`, `github.prChecks`, `github.issue` |
 | Unordered (crews) | `crews.list`, `crews.save`, `crews.delete` |
 | Unordered (missions) | `missions.create`, `missions.list`, `missions.get`, `missions.passport`, `missions.queue` |
 | Unordered (accounts) | `accounts.providers`, `accounts.secretStore`, `accounts.list`, `accounts.create`, `accounts.update`, `accounts.delete`, `accounts.check`, `accounts.models`, `accounts.envVarPresent` |
@@ -599,6 +601,33 @@ value that was not is `null` on the wire and "Unavailable" on screen.
   readable and writable by the SSH user.
 - *Terminals.* `servers.terminal.list` returns the direct SSH terminals still running in the
   host, so a reloaded UI shows them again.
+
+**Network Git and GitHub.** Every `vc-git` call is offline (`protocol.allow=never`) except
+three, which run the user's own git with its configuration and credential helpers:
+`git.fetch`, `git.push` and the remote default-branch read push uses (`ls-remote --symref`,
+asked of the remote each time). They keep an inherited `GIT_ALLOW_PROTOCOL` but refuse `ext::`,
+never prompt
+(`GIT_TERMINAL_PROMPT=0`, ssh in `BatchMode` unless the user configured an ssh command), run
+in their own process group outside the host's Git lock and ordering key (`git-remote:{root}`,
+so a silent remote never holds staging or committing), and end after 120 seconds
+(`timeout`). A remote that needs credentials git cannot supply is `permission_denied` with
+details.kind `auth_required`. Only a configured remote is named, never a URL; `git.remotes`
+replaces user information in URLs with `***`. `git.push` pushes `refs/heads/<b>` to the same
+name without `+` or a force option (a rejection, including `[remote rejected]` from a hook or
+protected branch, is `conflict`, kind `rejected`), needs `confirm`, and for the remote's
+default branch (as the remote reports it, or as recorded in `refs/remotes/<remote>/HEAD`,
+which a rename on the remote leaves stale), or a remote with none yet, also
+`confirmDefaultBranch` equal to the branch (otherwise kind `default_branch_confirm_required`
+with `defaultBranch`); it is audited as `git.push`. GitHub goes through the user's installed
+`gh` (user setting `github.executable`, else PATH) run from argument vectors in the
+repository with prompts disabled and a 60 second limit. Sign-in state is `gh auth status
+--json hosts`, which carries no token; the host never runs a command that prints one.
+Missing gh is `unavailable`/`gh_missing`, gh's exit code 4 is
+`permission_denied`/`gh_signed_out`, and `github.status` reports either with the fix.
+`github.prCreate` (head, base, title, body, draft) needs `confirm` and is audited as
+`github.prCreate`; values are passed as `--flag=value`. `github.prList`, `github.prView`,
+`github.prChecks` (gh's `bucket`; exit codes 1 and 8 still carry the JSON) and `github.issue`
+read. Nothing merges a pull request. Guests are denied all of these.
 
 **Instance identity.** `host.hello` returns `instanceId`, a random value generated per daemon
 start. A client that reconnects and sees the same `instanceId` knows running turns continued; a

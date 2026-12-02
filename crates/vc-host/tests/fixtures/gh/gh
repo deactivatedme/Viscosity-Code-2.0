@@ -1,0 +1,39 @@
+#!/bin/sh
+# STAND-IN for the GitHub CLI, used by tests only. It is not gh and makes no network request.
+# It answers the commands this app runs with the JSON samples beside it, which follow the field
+# names gh documents for --json (gh 2.89). The signed-out answer and the fields of the error
+# account were captured from a real gh 2.89 on the development machine (the error message is
+# written); the other samples are written from the documented fields, because github.com
+# cannot be reached from where they were made. Copy this directory before use.
+# Behaviour: a file named `mode` beside it holds `signed-out`, `invalid` or nothing (signed in).
+# Every call's arguments are appended to calls.log, one per line, ending with a line `--`.
+here=$(dirname "$0")
+for arg in "$@"; do printf '%s\n' "$arg"; done >> "$here/calls.log"
+echo -- >> "$here/calls.log"
+mode=$(cat "$here/mode" 2>/dev/null)
+signed_out() {
+  echo "To get started with GitHub CLI, please run:  gh auth login" >&2
+  exit 4
+}
+case "$1" in
+  --version)
+    echo "gh version 2.89.0 (2026-03-26)"
+    echo "https://github.com/cli/cli/releases/tag/v2.89.0"
+    exit 0 ;;
+  auth)
+    case "$mode" in
+      signed-out) cat "$here/auth-signed-out.json" ;;
+      invalid) cat "$here/auth-invalid.json" ;;
+      *) cat "$here/auth-signed-in.json" ;;
+    esac
+    exit 0 ;;
+esac
+[ -n "$mode" ] && signed_out
+case "$1 $2" in
+  "pr create") echo "https://github.com/octo-org/octo-repo/pull/42" ;;
+  "pr list") cat "$here/pr-list.json" ;;
+  "pr view") cat "$here/pr-view.json" ;;
+  "pr checks") cat "$here/pr-checks.json"; exit 8 ;;
+  "issue view") cat "$here/issue-view.json" ;;
+  *) echo "unknown command \"$*\" for \"gh\"" >&2; exit 1 ;;
+esac

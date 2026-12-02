@@ -57,6 +57,19 @@ validation commands spawn executables with argument vectors
 [Git command construction](../crates/vc-git/src/command.rs). That config blocks Git transport
 protocols. User-configured hooks and signing programs are still local executables.
 
+The exception is the deliberate network surface: `git.fetch`, `git.push` and the `ls-remote`
+default-branch check ([network Git](../crates/vc-git/src/network.rs)). These run with only
+`protocol.ext.allow=never`; an inherited `GIT_ALLOW_PROTOCOL` is kept without `ext`. They use
+the user's own Git configuration as plain `git` would, so the repository's `core.sshCommand`,
+`credential.helper`, `remote.*.uploadpack` / `receivepack` and `pre-push` hooks run when the
+user presses Fetch or Push. Pressing them in an untrusted repository trusts it as running
+`git fetch` there does. They never prompt (`GIT_TERMINAL_PROMPT=0`; ssh in batch mode) and stop
+after 120 seconds. Inherited `GIT_TRACE*` variables are removed, and their error text has URL
+credentials and secret-shaped values redacted. `gh` (`github.*`) is found on PATH relative to
+the host's directory, never the repository's, or at the absolute path in the user setting
+`github.executable`. It runs without the variables that would point Git at another
+repository.
+
 ## Credentials and network
 
 Stored provider keys use the platform keyring (Linux Secret Service, Windows Credential Manager,
@@ -216,8 +229,10 @@ Written at the point of decision ([host](../crates/vc-host/src/audit.rs)):
   branch (`mission.*`, `git.worktreeRemove`, `git.merge`), recorded before they take effect; a
   decision that cannot be recorded is not carried out.
 - Destructive Git operations (`git.discard`, `git.commitAmend`, `git.worktreeRemove`,
-  `git.merge`, and `arena.merge`, recorded as `git.merge` with the arena and contestant) with
-  `executed` or `failed`. These rows, and the server, credential, metered,
+  `git.merge`, and `arena.merge`, recorded as `git.merge` with the arena and contestant), and
+  the publishing operations `git.push` (remote, branch, default branch) and `github.prCreate`
+  (head, base, title, draft; created through the user's `gh`, whose token the app never reads),
+  with `executed` or `failed`. These rows, and the server, credential, metered,
   handoff and owned-process rows below, are written after the operation so they can say how it
   ended. If that write fails the operation has still happened: its own result is returned and the
   missing row is logged as an error.
@@ -244,8 +259,11 @@ filterable, and each agent conversation lists its own decisions.
 
 Not recorded: the old in-memory Codeshare log is unchanged; edits and other non-destructive
 operations; Git checkout (`git switch` without `--discard-changes` refuses to overwrite local
-changes, so it never loses work). The app has no push, fetch, force or branch-deletion method other
-than the worktree removal and mission cleanup listed above.
+changes, so it never loses work). The app has no force or branch-deletion method other than the
+worktree removal and mission cleanup listed above. It publishes only through `git.push` (one
+branch, never forced; the remote's default branch, or any branch when the push URL differs
+from the URL the default is read from, needs a second confirmation that names it) and
+`github.prCreate`. Both are confirmed and recorded.
 
 ## Authorisation of destructive operations
 

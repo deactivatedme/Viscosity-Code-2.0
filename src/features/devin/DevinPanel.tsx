@@ -8,6 +8,7 @@ import { showError } from "../../shell/toasts";
 import { useAction } from "../../shell/useAction";
 import { CapabilityList } from "../agents/SessionDetails";
 import { openWebUrl } from "../editor/openWebUrl";
+import { githubStore } from "../github/GithubSession";
 import stack from "../stack/stack.module.css";
 import { devinStore } from "./DevinUI";
 import type { DevinUI } from "./DevinUI";
@@ -305,7 +306,28 @@ function NewSession({ ui, close }: { ui: DevinUI; close(): void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const issueUrl = issue.trim();
+  const github = githubStore((state) => state.session);
   const acus = limit.trim() ? Number(limit) : undefined;
+  // Title and body through the user's gh, shown in the prompt for editing before anything is sent.
+  const loadIssue = useAction(
+    "devin.session.loadIssue",
+    "Fill the Devin Prompt from the GitHub Issue",
+    "Devin",
+    useCallback(async () => {
+      if (!github) return;
+      setError("");
+      try {
+        const found = await github.issue(issueUrl);
+        setTitle((current) => current || found.title);
+        setPrompt(
+          `${issuePrompt(issueUrl)}\n\n#${found.number} ${found.title}\n\n${found.body}`.trim(),
+        );
+      } catch (error) {
+        setError(error instanceof Error ? error.message : String(error));
+      }
+    }, [github, issueUrl]),
+    !github || !isGithubIssue(issueUrl),
+  );
   const invalid = !account
     ? "Choose a Devin account."
     : issueUrl && !isGithubIssue(issueUrl)
@@ -359,7 +381,9 @@ function NewSession({ ui, close }: { ui: DevinUI; close(): void }) {
             label="Devin account"
             value={account}
             options={accounts.map(({ id }) => id)}
-            format={(id) => accounts.find((item) => item.id === id)?.alias ?? id}
+            format={(id) =>
+              accounts.find((item) => item.id === id)?.alias ?? id
+            }
             onChange={setAccount}
           />
         </div>
@@ -383,6 +407,20 @@ function NewSession({ ui, close }: { ui: DevinUI; close(): void }) {
             }}
           />
         </label>
+        {github && (
+          <div>
+            <Button
+              type="button"
+              disabled={!isGithubIssue(issueUrl)}
+              onClick={loadIssue}
+            >
+              Fill Prompt from Issue
+            </Button>
+            <span className={stack.muted}>
+              Reads the issue's title and body with your GitHub CLI.
+            </span>
+          </div>
+        )}
         <p className={stack.warn}>
           Devin needs its own access to the repository, set up in Devin (its
           GitHub connection). This app does not grant Devin access to GitHub.
@@ -406,8 +444,8 @@ function NewSession({ ui, close }: { ui: DevinUI; close(): void }) {
           />
         </label>
         <p className={stack.muted}>
-          This text is sent to Devin exactly as shown. The work runs in
-          Devin's cloud, not on this machine.
+          This text is sent to Devin exactly as shown. The work runs in Devin's
+          cloud, not on this machine.
         </p>
         <label>
           ACU limit for this session (optional)
@@ -418,7 +456,9 @@ function NewSession({ ui, close }: { ui: DevinUI; close(): void }) {
             onChange={(event) => setLimit(event.target.value)}
           />
         </label>
-        {invalid && (prompt || issue) && <p className={stack.error}>{invalid}</p>}
+        {invalid && (prompt || issue) && (
+          <p className={stack.error}>{invalid}</p>
+        )}
         {error && (
           <p role="alert" className={stack.error}>
             {error}
@@ -488,8 +528,8 @@ export function DevinPanel() {
       <h1>Devin Cloud</h1>
       <p className={stack.muted}>
         Sessions run in Devin's cloud, not on this machine. Their state is read
-        from Devin's API by asking again every few seconds; Devin offers no
-        live stream.
+        from Devin's API by asking again every few seconds; Devin offers no live
+        stream.
       </p>
       {none ? (
         <section className={stack.section}>
@@ -513,7 +553,9 @@ export function DevinPanel() {
                     format={(id) =>
                       accounts.find((item) => item.id === id)?.alias ?? id
                     }
-                    onChange={(id) => void ui.selectAccount(id).catch(showError)}
+                    onChange={(id) =>
+                      void ui.selectAccount(id).catch(showError)
+                    }
                   />
                 )}
                 <Button size="sm" onClick={refresh}>
@@ -527,7 +569,8 @@ export function DevinPanel() {
             <p className={stack.muted}>
               Account: {account?.alias ?? unavailable} · ACUs consumed by
               followed sessions: {reportedAcus(tracked)}
-              {reportedAcus(tracked) !== unavailable && " (reported by Devin)"}{" "}
+              {reportedAcus(tracked) !== unavailable &&
+                " (reported by Devin)"}{" "}
               · Remaining quota: {unavailable} (Devin's API reports none)
             </p>
             {listError && (

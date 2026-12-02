@@ -266,6 +266,11 @@ export class EditorSession extends EditorDisk {
     );
   }
 
+  /** Commit history of the repository, or of one repository-relative file. */
+  openGitHistory(path = "") {
+    this.select(tabKey("git-history", path));
+  }
+
   openTimeline() {
     const key = tabKey("timeline", "");
     this.select(
@@ -500,7 +505,8 @@ export class EditorSession extends EditorDisk {
     this.collab = hook;
     for (const doc of [...this.readyDocuments()]) {
       if (doc.shared) this.publish({ ...doc, shared: false });
-      if (hook && this.contains(doc.path) && doc.diskHash !== null) hook.attach(doc);
+      if (hook && this.contains(doc.path) && doc.diskHash !== null)
+        hook.attach(doc);
     }
     if (hook)
       for (const view of this.views.values())
@@ -516,7 +522,8 @@ export class EditorSession extends EditorDisk {
     const doc = this.ready(path);
     if (!doc) return;
     const next = { ...doc, ...patch };
-    if (patch.dirty === false) next.savedVersionId = doc.model.getAlternativeVersionId();
+    if (patch.dirty === false)
+      next.savedVersionId = doc.model.getAlternativeVersionId();
     this.publish(next);
     if (patch.dirty === false) void this.recovery.forget(path);
   }

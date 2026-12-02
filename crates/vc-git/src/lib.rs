@@ -3,10 +3,11 @@
 mod command;
 mod diff;
 mod history;
+mod network;
 mod status;
 mod worktrees;
 
-pub use command::Git;
+pub use command::{Git, REPOSITORY_ENV, TRACE_ENV};
 use command::{Result, failure, utf8};
 use status::Status;
 use std::path::{Component, Path, PathBuf};

@@ -3,7 +3,14 @@ import type { AuditEntry } from "../../protocol/generated/AuditEntry";
 /** Filter groups of the Audit view: each names the actions the host records for it. */
 export const actionGroups: Record<string, readonly string[]> = {
   Permissions: ["agent.permission"],
-  Git: ["git.discard", "git.commitAmend", "git.worktreeRemove", "git.merge"],
+  Git: [
+    "git.discard",
+    "git.commitAmend",
+    "git.worktreeRemove",
+    "git.merge",
+    "git.push",
+    "github.prCreate",
+  ],
   Missions: [
     "mission.plan",
     "mission.merge",
@@ -40,6 +47,8 @@ const actionLabels: Record<string, string> = {
   "git.commitAmend": "Amend commit",
   "git.worktreeRemove": "Remove worktree",
   "git.merge": "Merge",
+  "git.push": "Push",
+  "github.prCreate": "Create pull request",
   "git.commit": "Commit",
   "git.commitAll": "Commit all",
   "fs.delete": "Delete file",

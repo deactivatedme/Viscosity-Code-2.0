@@ -10,6 +10,7 @@ mod devin;
 mod extension_format;
 mod extensions;
 mod git;
+mod github;
 mod guest_policy;
 mod health;
 mod index;
@@ -176,6 +177,15 @@ handlers! {
     "git.mergeCheck" => git_merge_check,
     "git.merge" => git_merge,
     "git.commitAll" => git_commit_all,
+    "git.remotes" => git_remotes,
+    "git.fetch" => git_fetch,
+    "git.push" => git_push,
+    "github.status" => github_status,
+    "github.prCreate" => github_pr_create,
+    "github.prList" => github_pr_list,
+    "github.prView" => github_pr_view,
+    "github.prChecks" => github_pr_checks,
+    "github.issue" => github_issue,
     "crews.list" => crews_list,
     "crews.save" => crews_save,
     "crews.delete" => crews_delete,
@@ -876,6 +886,15 @@ impl Host {
             let mut adapters = vc_agents::adapters::acp::AcpAdapter::builtins();
             vc_agents::adapters::acp::AcpAdapter::apply_overrides(&mut adapters, &params.value)?;
         }
+        if params.key == github::EXECUTABLE_SETTING
+            && (params.scope != "user"
+                || !params.value.as_str().is_some_and(github::valid_executable))
+        {
+            return Err(RpcError::invalid_params(
+                "The GitHub CLI path is a user setting: an absolute path, or a program name \
+                 looked up on PATH",
+            ));
+        }
         if params.key == "agents.includeProjectMemory"
             && (!params.scope.starts_with("workspace:") || !params.value.is_boolean())
         {
@@ -1299,6 +1318,8 @@ fn emit(events: &broadcast::Sender<EventEnvelope>, event: &str, payload: impl Se
 
 #[cfg(all(test, unix))]
 mod audit_tests;
+#[cfg(all(test, unix))]
+mod github_tests;
 #[cfg(test)]
 mod tests;
 

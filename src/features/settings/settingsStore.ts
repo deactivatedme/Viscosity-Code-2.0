@@ -41,6 +41,7 @@ export function userOnlySetting(key: SettingKey) {
     key === "agents.acp.custom" ||
     key === "agents.claude.executable" ||
     key === "agents.codex.executable" ||
+    key === "github.executable" ||
     key === "appearance.femboyMode" ||
     key === "appearance.femboyVariant" ||
     key === "appearance.femboyMode.previous"

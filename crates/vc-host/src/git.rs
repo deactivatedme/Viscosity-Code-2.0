@@ -240,6 +240,75 @@ impl Host {
         })
     }
 
+    /// Fetch and push run with their own `Git` handle, outside the host's Git lock, so a slow
+    /// remote does not hold up status and diffs.
+    fn git_network<T>(&self, root: &str, call: impl FnOnce(&Repo<'_>) -> Result<T>) -> Result<T> {
+        let git = vc_git::Git::default();
+        let paths = lock(&self.paths)?.clone();
+        let repo = git
+            .discover(Path::new(root), &paths)?
+            .ok_or_else(|| RpcError::not_found("This folder is not a Git repository."))?;
+        call(&repo)
+    }
+
+    pub(super) fn git_remotes(&self, p: GitRoot) -> Result<GitRemotes> {
+        self.git_repo(&p.root, |repo, _| repo.remotes())
+    }
+
+    pub(super) fn git_fetch(&self, p: GitFetchParams) -> Result<Empty> {
+        self.git_network(&p.root, |repo| repo.fetch(&p.remote))?;
+        Ok(Empty {})
+    }
+
+    /// Pushes one branch, never forced. The remote's default branch needs a second
+    /// confirmation that names it, because others build on it.
+    pub(super) fn git_push(&self, p: GitPushParams) -> Result<GitPushed> {
+        confirmed(p.confirm, "Pushing publishes this branch to the remote")?;
+        let (default, recorded, elsewhere) = self.git_network(&p.root, |repo| {
+            Ok((
+                repo.default_branch(&p.remote)?,
+                repo.recorded_default_branch(&p.remote)?,
+                repo.push_urls_differ(&p.remote)?,
+            ))
+        })?;
+        // An unknown default (an empty remote, or a push URL the default was not read from) is
+        // treated as the default branch, and so is the locally recorded one, which a rename on
+        // the remote leaves behind.
+        if (elsewhere
+            || default.as_ref().is_none_or(|default| *default == p.branch)
+            || recorded.as_ref() == Some(&p.branch))
+            && p.confirm_default_branch.as_deref() != Some(p.branch.as_str())
+        {
+            return Err(RpcError::invalid_params(format!(
+                "{} is {} of {}. Ask the user to confirm pushing to it by name, then call again \
+                 with confirmDefaultBranch.",
+                p.branch,
+                if default.as_ref() == Some(&p.branch) {
+                    "the default branch"
+                } else if recorded.as_ref() == Some(&p.branch) {
+                    "the branch last recorded locally as the default branch"
+                } else if elsewhere {
+                    "possibly the default branch where it pushes (its push URL differs from \
+                     the URL its default branch is read from)"
+                } else {
+                    "possibly the default branch (the remote has none yet)"
+                },
+                p.remote
+            ))
+            .with_details(json!({
+                "kind": "default_branch_confirm_required",
+                "branch": p.branch,
+                "defaultBranch": default,
+                "recordedDefaultBranch": recorded,
+                "pushUrlDiffers": elsewhere,
+            })));
+        }
+        let detail = json!({"remote": p.remote, "branch": p.branch, "defaultBranch": default});
+        self.audited("git.push", &p.root, detail, || {
+            self.git_network(&p.root, |repo| repo.push(&p.remote, &p.branch))
+        })
+    }
+
     pub(super) fn git_commit_all(&self, p: GitCommitAllParams) -> Result<GitOptionalSha> {
         let root = lock(&self.paths)?.resolve(&p.root).map_err(managed_only)?;
         let id = root

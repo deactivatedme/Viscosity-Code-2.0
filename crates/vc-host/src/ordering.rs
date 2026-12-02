@@ -207,6 +207,33 @@ mod tests {
         assert_eq!(documented, actual);
     }
 
+    /// A fetch or push to a remote that does not answer holds only other network calls for
+    /// that repository, never staging or committing.
+    #[tokio::test]
+    async fn a_hanging_fetch_does_not_hold_local_git_writes() {
+        let order = ConnectionOrder::default();
+        let root = serde_json::json!({"root": "/repo", "remote": "origin"});
+        let fetch = order.schedule_key(key("git.fetch", &root), std::future::pending::<()>());
+        let fetch = tokio::spawn(fetch);
+        tokio::task::yield_now().await;
+        for method in ["git.stage", "git.commit", "git.checkout"] {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                order.schedule_key(key(method, &root), async {}),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{method} waited for the fetch"));
+        }
+        // A push to the same repository still waits for the fetch.
+        let push = order.schedule_key(key("git.push", &root), async {});
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), push)
+                .await
+                .is_err()
+        );
+        fetch.abort();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn two_ordered_keys_preserve_all_five_thousand_writes_and_interleave() {
         let order = ConnectionOrder::default();

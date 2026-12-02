@@ -88,6 +88,8 @@ mod devin;
 pub use devin::*;
 mod git;
 pub use git::*;
+mod github;
+pub use github::*;
 mod missions;
 pub use missions::*;
 mod handoff;

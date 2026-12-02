@@ -45,6 +45,8 @@ import { MissionSidebar } from "../features/missions/MissionSidebar";
 import { GitSession, gitStore } from "../features/git/GitSession";
 import { GitBranchStatus, GitView } from "../features/git/GitView";
 import { GitBranchDialog } from "../features/git/GitBranchDialog";
+import { GithubSession } from "../features/github/GithubSession";
+import { PullRequestDialog } from "../features/github/PullRequestDialog";
 import { AgentUI, agentStore } from "../features/agents/AgentUI";
 import { AgentPanel, AgentStatusBar } from "../features/agents/AgentPanel";
 import { AgentSidebar } from "../features/agents/AgentSidebar";
@@ -414,6 +416,14 @@ export function AppShell({
     const gitSession = hasGit ? new GitSession(host, next) : undefined;
     gitRef.current = gitSession;
     setGit(gitSession);
+    const githubSession =
+      gitSession &&
+      new GithubSession(
+        host,
+        workspace.rootPath,
+        () => gitStore.getState().info?.branch ?? undefined,
+        () => gitSession.refresh(),
+      );
     const agents = new AgentUI(host, next, () => terminalRef.current);
     agentRef.current = agents;
     setAgentUI(agents);
@@ -435,6 +445,7 @@ export function AppShell({
       stopAudit?.();
       stopArena();
       stopScoreboard();
+      githubSession?.dispose();
       gitSession?.dispose();
       gitRef.current = undefined;
       missionUi?.dispose();
@@ -1756,6 +1767,7 @@ export function AppShell({
         </footer>
         {modal && <FolderDialog open={openWorkspace} dismiss={dismiss} />}
         {git && <GitBranchDialog session={git} />}
+        {git && <PullRequestDialog />}
         <DialogHost />
         {hasRemote && <RemoteSecretPrompt />}
         <ShareHost host={host} />

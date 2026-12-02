@@ -42,6 +42,7 @@ import type { MissionUI } from "../missions/MissionUI";
 import { describeTab, editableTab, readRefDiff, workspaceFile } from "./tabs";
 import { Dashboard } from "../dashboard/Dashboard";
 import { AuditLog } from "../audit/AuditLog";
+import { GitHistory } from "../git/GitHistory";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { ImagePreview } from "./ImagePreview";
@@ -107,22 +108,27 @@ function Tab({
           ? "My Viscosity Card"
           : tabInfo.kind === "stack"
             ? "Subscription Stack"
-            : tabInfo.kind === "mission-new"
-              ? "New Mission"
-              : tabInfo.kind === "mission"
-                ? (missionName ?? "Mission")
-                : tabInfo.kind === "ref-diff"
-                  ? name +
-                    (readRefDiff(path)?.head
-                      ? " (Task Diff)"
-                      : " (Working Tree)")
-                  : tabInfo.kind === "git-diff"
-                    ? `${name} (${tabInfo.staged ? "Index" : "Working Tree"})`
-                    : tabInfo.kind === "diff"
-                      ? `${name} ↔ disk`
-                      : tabInfo.kind === "markdown-preview"
-                        ? `Preview ${name}`
-                        : name);
+            : tabInfo.kind === "git-history"
+              ? tabInfo.path
+                ? `History of ${name}`
+                : "Git History"
+              : tabInfo.kind === "mission-new"
+                ? "New Mission"
+                : tabInfo.kind === "mission"
+                  ? (missionName ?? "Mission")
+                  : tabInfo.kind === "ref-diff"
+                    ? (() => {
+                        // Tasks, arena contestants and history commits all name a commit.
+                        const head = readRefDiff(path)?.head;
+                        return `${name} (${head ? head.slice(0, 7) : "Working Tree"})`;
+                      })()
+                    : tabInfo.kind === "git-diff"
+                      ? `${name} (${tabInfo.staged ? "Index" : "Working Tree"})`
+                      : tabInfo.kind === "diff"
+                        ? `${name} ↔ disk`
+                        : tabInfo.kind === "markdown-preview"
+                          ? `Preview ${name}`
+                          : name);
   const tab = useRef<HTMLButtonElement>(null);
   const key = `${group}:${path}`;
   const select = `editor.tab.select:${key}`;
@@ -495,6 +501,8 @@ function EditorGroup({
           <Dashboard editor={session} agents={agents} missions={missions} />
         ) : tab?.kind === "audit" ? (
           <AuditLog editor={session} />
+        ) : tab?.kind === "git-history" ? (
+          <GitHistory key={tab.path} editor={session} path={tab.path} />
         ) : tab?.kind === "checkpoint-diff" && path ? (
           <CheckpointDiffPane
             key={path}

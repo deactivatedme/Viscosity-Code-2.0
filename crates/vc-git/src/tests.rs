@@ -19,7 +19,10 @@ impl Fixture {
         Self {
             _runtime: tokio::runtime::Runtime::new().unwrap(),
             home,
-            git: Git { isolated: true },
+            git: Git {
+                isolated: true,
+                network_timeout: None,
+            },
             root,
             policy,
         }
@@ -504,4 +507,206 @@ fn diff_stat_lists_commits_working_changes_and_untracked_files_against_a_base() 
             .diff_stat(&fixture.root, "--output=x", &fixture.policy, 10)
             .is_err()
     );
+}
+
+#[test]
+fn push_and_fetch_through_a_local_bare_remote_never_force() {
+    let fixture = Fixture::new();
+    let _runtime = fixture._runtime.enter();
+    let head = fixture.seed(&["a.txt"]);
+    let bare = fixture.home.path().join("remote.git");
+    let bare_name = bare.to_str().unwrap();
+    fixture.cli(["init", "--bare", "-b", "main", bare_name]);
+    fixture.cli(["remote", "add", "origin", bare_name]);
+    fixture.cli([
+        "remote",
+        "add",
+        "secret",
+        "https://user:hunter2@example.invalid/x.git",
+    ]);
+    let repo = fixture.repo();
+    let remotes = repo.remotes().unwrap().remotes;
+    let secret = remotes.iter().find(|r| r.name == "secret").unwrap();
+    assert_eq!(
+        secret.fetch_url.as_deref(),
+        Some("https://***@example.invalid/x.git")
+    );
+    assert_eq!(
+        secret.push_url.as_deref(),
+        Some("https://***@example.invalid/x.git")
+    );
+    // An empty remote has no default branch yet.
+    assert_eq!(repo.default_branch("origin").unwrap(), None);
+    let pushed = repo.push("origin", "main").unwrap();
+    assert_eq!(pushed.sha, head);
+    let remote_head = fixture.git.output(&bare, ["rev-parse", "main"]).unwrap();
+    assert_eq!(String::from_utf8(remote_head).unwrap().trim(), head);
+    // Pushing the resolved commit still moves the remote-tracking ref.
+    let tracked = fixture
+        .git
+        .output(&fixture.root, ["rev-parse", "refs/remotes/origin/main"])
+        .unwrap();
+    assert_eq!(String::from_utf8(tracked).unwrap().trim(), head);
+    assert_eq!(
+        repo.default_branch("origin").unwrap().as_deref(),
+        Some("main")
+    );
+
+    // Only configured remotes by name; never a URL or an option.
+    for remote in ["--force", bare_name, "missing"] {
+        assert_eq!(
+            repo.push(remote, "main").unwrap_err().code,
+            ErrorCode::NotFound
+        );
+    }
+    // The refspec always starts with refs/heads/, so a `+` cannot force anything.
+    for branch in ["nope", "+main"] {
+        assert_eq!(
+            repo.push("origin", branch).unwrap_err().code,
+            ErrorCode::NotFound
+        );
+    }
+    assert_eq!(
+        repo.push("origin", "a..b").unwrap_err().code,
+        ErrorCode::InvalidParams
+    );
+
+    // Someone else pushes to feature; the local feature is rewritten. The push is rejected,
+    // not forced, and the remote keeps the other commit.
+    fixture.cli(["switch", "-c", "feature"]);
+    fixture.write("a.txt", "feature\n");
+    fixture.cli(["commit", "-am", "Feature"]);
+    repo.push("origin", "feature").unwrap();
+    let other = fixture.home.path().join("other");
+    fixture.cli(["clone", "-b", "feature", bare_name, other.to_str().unwrap()]);
+    let at_other = |args: &[&str]| {
+        let output = fixture.git.run(&other, args).unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    at_other(&["config", "user.name", "Other"]);
+    at_other(&["config", "user.email", "other@example.test"]);
+    fs::write(other.join("b.txt"), "other\n").unwrap();
+    at_other(&["add", "b.txt"]);
+    at_other(&["commit", "-m", "Other"]);
+    at_other(&[
+        "-c",
+        "protocol.file.allow=always",
+        "push",
+        "origin",
+        "feature",
+    ]);
+    let theirs = at_other(&["rev-parse", "HEAD"]);
+    fixture.cli(["commit", "--amend", "-m", "Rewritten"]);
+    let error = repo.push("origin", "feature").unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict, "{error:?}");
+    assert_eq!(error.details.unwrap()["kind"], "rejected");
+    let remote_feature = fixture.git.output(&bare, ["rev-parse", "feature"]).unwrap();
+    assert_eq!(String::from_utf8(remote_feature).unwrap(), theirs);
+
+    // Fetch moves the tracking ref to the other clone's commit (push left it on ours).
+    let tracking = || {
+        String::from_utf8(
+            fixture
+                .git
+                .output(&fixture.root, ["rev-parse", "refs/remotes/origin/feature"])
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_ne!(tracking(), theirs);
+    repo.fetch("origin").unwrap();
+    assert_eq!(tracking(), theirs);
+
+    // The remote's default branch is renamed after the clone recorded it. Fetch keeps the
+    // recorded name; the live answer is the new one.
+    fixture.cli(["remote", "set-head", "origin", "main"]);
+    fixture
+        .git
+        .output(&bare, ["symbolic-ref", "HEAD", "refs/heads/feature"])
+        .unwrap();
+    repo.fetch("origin").unwrap();
+    assert_eq!(
+        repo.recorded_default_branch("origin").unwrap().as_deref(),
+        Some("main")
+    );
+    assert_eq!(
+        repo.default_branch("origin").unwrap().as_deref(),
+        Some("feature")
+    );
+
+    // A hook that declines the push (as a protected branch does) is a rejection.
+    let hook = bare.join("hooks/pre-receive");
+    fs::write(&hook, "#!/bin/sh\necho protected >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fixture.cli(["switch", "-c", "declined"]);
+    let error = repo.push("origin", "declined").unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict, "{error:?}");
+    assert_eq!(error.details.unwrap()["kind"], "rejected");
+    assert!(
+        error.message.contains("[remote rejected]"),
+        "{}",
+        error.message
+    );
+}
+
+/// A remote that asks for credentials: git must fail at once with `auth_required` instead of
+/// waiting for a prompt. A remote that never answers ends with `timeout`.
+#[test]
+fn authentication_required_and_unresponsive_remotes_fail_without_prompting() {
+    use std::io::{Read, Write};
+    let mut fixture = Fixture::new();
+    fixture.git.network_timeout = Some(std::time::Duration::from_secs(3));
+    let _runtime = fixture._runtime.enter();
+    fixture.seed(&["a.txt"]);
+
+    let asks = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let asks_port = asks.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in asks.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut request = [0; 4096];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\
+                  Content-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let silent_port = silent.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for stream in silent.incoming() {
+            held.push(stream);
+        }
+    });
+    fixture.cli([
+        "remote",
+        "add",
+        "private",
+        &format!("http://127.0.0.1:{asks_port}/x.git"),
+    ]);
+    fixture.cli([
+        "remote",
+        "add",
+        "silent",
+        &format!("http://127.0.0.1:{silent_port}/x.git"),
+    ]);
+    let repo = fixture.repo();
+    for error in [
+        repo.fetch("private").unwrap_err(),
+        repo.push("private", "main").unwrap_err(),
+    ] {
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{error:?}");
+        assert_eq!(error.details.unwrap()["kind"], "auth_required");
+    }
+    let started = std::time::Instant::now();
+    let error = repo.push("silent", "main").unwrap_err();
+    assert_eq!(error.code, ErrorCode::Timeout, "{error:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
 }

@@ -352,6 +352,33 @@
         "root": "git_root_is_shared_root"
       }
     },
+    "git.remotes": {
+      "access": "denied"
+    },
+    "git.fetch": {
+      "access": "denied"
+    },
+    "git.push": {
+      "access": "denied"
+    },
+    "github.status": {
+      "access": "denied"
+    },
+    "github.prCreate": {
+      "access": "denied"
+    },
+    "github.prList": {
+      "access": "denied"
+    },
+    "github.prView": {
+      "access": "denied"
+    },
+    "github.prChecks": {
+      "access": "denied"
+    },
+    "github.issue": {
+      "access": "denied"
+    },
     "crews.list": {
       "access": "denied"
     },

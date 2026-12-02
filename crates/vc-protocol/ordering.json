@@ -127,6 +127,17 @@
       ]
     },
     {
+      "prefix": "git-remote",
+      "fields": [
+        "root"
+      ],
+      "methods": [
+        "git.fetch",
+        "git.push",
+        "github.prCreate"
+      ]
+    },
+    {
       "prefix": "mission",
       "fields": [
         "missionId"
@@ -276,6 +287,12 @@
     "git.fileAtRef",
     "git.worktrees",
     "git.mergeCheck",
+    "git.remotes",
+    "github.status",
+    "github.prList",
+    "github.prView",
+    "github.prChecks",
+    "github.issue",
     "crews.list",
     "crews.save",
     "crews.delete",

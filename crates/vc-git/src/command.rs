@@ -13,14 +13,85 @@ use vc_protocol::RpcError;
 
 pub type Result<T> = std::result::Result<T, RpcError>;
 
+/// Longest a fetch or push may run: a remote that never answers, or a credential helper that
+/// waits for input, ends with a timeout instead of holding the request.
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
+
 #[derive(Default)]
 pub struct Git {
     #[cfg(test)]
     pub(crate) isolated: bool,
+    #[cfg(test)]
+    pub(crate) network_timeout: Option<Duration>,
 }
+
+/// An inherited `GIT_ALLOW_PROTOCOL` overrides `protocol.ext.allow=never`, so `ext` is dropped
+/// from it; the rest of the user's list is kept.
+fn without_ext(allowed: &OsStr) -> String {
+    allowed
+        .to_string_lossy()
+        .split(':')
+        .filter(|name| *name != "ext")
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+#[cfg(test)]
+#[test]
+fn an_inherited_protocol_list_is_kept_without_ext() {
+    assert_eq!(without_ext(OsStr::new("https:ssh")), "https:ssh");
+    assert_eq!(without_ext(OsStr::new("ext:https")), "https");
+    assert_eq!(without_ext(OsStr::new("ext")), "");
+    assert_eq!(without_ext(OsStr::new("")), "");
+}
+
+/// Variables that point git at another repository. The RPC root is authoritative, including
+/// when the host launches from a Git hook; gh, which runs git, drops them too.
+pub const REPOSITORY_ENV: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_NAMESPACE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+];
+
+/// Tracing prints transport commands, URLs with credentials included, to stderr, which
+/// reaches error messages.
+pub const TRACE_ENV: &[&str] = &[
+    "GIT_TRACE",
+    "GIT_TRACE_PACKET",
+    "GIT_TRACE_PACKFILE",
+    "GIT_TRACE_PERFORMANCE",
+    "GIT_TRACE_SETUP",
+    "GIT_TRACE_CURL",
+    "GIT_TRACE_CURL_NO_DATA",
+    "GIT_TRACE_SHALLOW",
+    "GIT_TRACE2",
+    "GIT_TRACE2_EVENT",
+    "GIT_TRACE2_PERF",
+    "GIT_CURL_VERBOSE",
+    "GIT_TRACE_REDACT",
+];
 
 impl Git {
     fn command<I, S>(&self, dir: &Path, args: I) -> Command
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.base(dir, false, args)
+    }
+
+    /// Every call is offline (`protocol.allow=never`) except the deliberate network surface
+    /// (`network`): fetch, push and reading a remote's default branch.
+    fn base<I, S>(&self, dir: &Path, network: bool, args: I) -> Command
     where
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
@@ -36,7 +107,11 @@ impl Git {
                 "-c",
                 "color.ui=false",
                 "-c",
-                "protocol.allow=never",
+                if network {
+                    "protocol.ext.allow=never"
+                } else {
+                    "protocol.allow=never"
+                },
                 "-c",
                 "core.fsmonitor=false",
                 "-c",
@@ -49,37 +124,56 @@ impl Git {
                 ("LC_ALL", "C"),
                 ("GIT_LITERAL_PATHSPECS", "1"),
                 ("GIT_NO_LAZY_FETCH", "1"),
-                ("GIT_ALLOW_PROTOCOL", ""),
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        // The RPC root is authoritative, including when the host launches from a Git hook.
-        for name in [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_COMMON_DIR",
-            "GIT_INDEX_FILE",
-            "GIT_NAMESPACE",
-            "GIT_OBJECT_DIRECTORY",
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-            "GIT_PREFIX",
-            "GIT_GLOB_PATHSPECS",
-            "GIT_NOGLOB_PATHSPECS",
-            "GIT_ICASE_PATHSPECS",
-        ] {
+        for name in REPOSITORY_ENV.iter().chain(TRACE_ENV) {
             command.env_remove(name);
+        }
+        if network {
+            // The user's protocol policy applies; only `ext::` (runs a command) is refused.
+            if let Some(allowed) = std::env::var_os("GIT_ALLOW_PROTOCOL") {
+                command.env("GIT_ALLOW_PROTOCOL", without_ext(&allowed));
+            }
+        } else {
+            command.env("GIT_ALLOW_PROTOCOL", "");
         }
         #[cfg(test)]
         if self.isolated {
             command.envs([
                 ("GIT_CONFIG_GLOBAL", "/dev/null"),
-                ("GIT_ALLOW_PROTOCOL", "file"),
                 ("GIT_CONFIG_SYSTEM", "/dev/null"),
             ]);
+            if !network {
+                command.env("GIT_ALLOW_PROTOCOL", "file");
+            }
+            for name in ["GIT_ASKPASS", "SSH_ASKPASS", "GIT_CONFIG_COUNT"] {
+                command.env_remove(name);
+            }
         }
         command
+    }
+
+    /// Runs a network command with the user's git, its configuration and credential helpers.
+    /// It never prompts: no terminal prompt, and ssh in batch mode unless the user configured
+    /// their own ssh command.
+    pub(crate) fn network<I, S>(&self, dir: &Path, args: I) -> Result<Output>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let configured = self.run(dir, ["config", "--get", "core.sshCommand"])?;
+        let mut command = self.base(dir, true, args);
+        if !configured.status.success()
+            && std::env::var_os("GIT_SSH_COMMAND").is_none()
+            && std::env::var_os("GIT_SSH").is_none()
+        {
+            command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+        }
+        self.capture_command(command, usize::MAX, true)
+            .map(|(output, _)| output)
     }
 
     pub(crate) fn run<I, S>(&self, dir: &Path, args: I) -> Result<Output>
@@ -115,7 +209,7 @@ impl Git {
         S: AsRef<OsStr>,
     {
         let command = self.command(dir, args);
-        self.capture_command(command, limit)
+        self.capture_command(command, limit, false)
     }
 
     pub fn shadow(
@@ -191,7 +285,7 @@ impl Git {
         if let Some(path) = input {
             command.stdin(Stdio::from(std::fs::File::open(path)?));
         }
-        let (output, truncated) = self.capture_command(command, limit)?;
+        let (output, truncated) = self.capture_command(command, limit, false)?;
         if output.status.success() || (allow_no_match && output.status.code() == Some(1)) {
             Ok((output.stdout, truncated))
         } else {
@@ -199,16 +293,38 @@ impl Git {
         }
     }
 
-    fn capture_command(&self, mut command: Command, limit: usize) -> Result<(Output, bool)> {
+    fn capture_command(
+        &self,
+        mut command: Command,
+        limit: usize,
+        network: bool,
+    ) -> Result<(Output, bool)> {
+        #[cfg(test)]
+        let network_timeout = self.network_timeout.unwrap_or(NETWORK_TIMEOUT);
+        #[cfg(not(test))]
+        let network_timeout = NETWORK_TIMEOUT;
+        let timeout = if network {
+            network_timeout
+        } else {
+            LOCAL_TIMEOUT
+        };
         tokio::runtime::Handle::current().block_on(async {
-            tokio::time::timeout(Duration::from_secs(60), async {
-                let mut child = command.spawn().map_err(|error| {
+            tokio::time::timeout(timeout, async {
+                let spawn_error = |error: std::io::Error| {
                     if error.kind() == ErrorKind::NotFound {
                         RpcError::unavailable("Git is not installed")
                     } else {
                         error.into()
                     }
-                })?;
+                };
+                let mut tree: Option<vc_platform::TreeChild> = None;
+                let mut plain = None;
+                let child: &mut tokio::process::Child = if network {
+                    // A process group: on timeout the remote helper and ssh end with git.
+                    &mut *tree.insert(vc_platform::spawn_tree(&mut command).map_err(spawn_error)?)
+                } else {
+                    plain.insert(command.spawn().map_err(spawn_error)?)
+                };
                 let stdout = child
                     .stdout
                     .take()
@@ -229,7 +345,12 @@ impl Git {
                 ))
             })
             .await
-            .map_err(|_| RpcError::timeout("Git command exceeded 60 seconds"))?
+            .map_err(|_| {
+                RpcError::timeout(format!(
+                    "Git command exceeded {} seconds",
+                    timeout.as_secs()
+                ))
+            })?
         })
     }
 

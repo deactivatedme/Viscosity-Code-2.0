@@ -148,14 +148,22 @@ export abstract class EditorSaves extends EditorDocuments {
       const action = await confirm({
         title: text("editor.dialog.conflict.title"),
         body: `${fileName(doc.path)} changed on disk while it was being edited together. Overwrite it with the shared text?`,
-        actions: [{ id: "overwrite", label: "Overwrite", variant: "primary" }, CANCEL],
+        actions: [
+          { id: "overwrite", label: "Overwrite", variant: "primary" },
+          CANCEL,
+        ],
         cancelId: CANCEL.id,
       });
       if (action !== "overwrite") return false;
       const saved = await collab.save(doc.path, true);
       const latest = this.ready(doc.path);
       if (latest)
-        this.publish({ ...latest, diskHash: saved.hash, dirty: false, external: null });
+        this.publish({
+          ...latest,
+          diskHash: saved.hash,
+          dirty: false,
+          external: null,
+        });
       return true;
     }
   }

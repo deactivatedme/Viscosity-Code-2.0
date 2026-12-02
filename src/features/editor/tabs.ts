@@ -16,6 +16,7 @@ export type TabKind =
   | "timeline"
   | "dashboard"
   | "audit"
+  | "git-history"
   | "arena"
   | "arena-new"
   | "arena-scoreboard"
@@ -47,6 +48,7 @@ const prefixes = [
   "timeline",
   "dashboard",
   "audit",
+  "git-history",
   "arena",
   "arena-new",
   "arena-scoreboard",
@@ -107,6 +109,7 @@ export function workspaceFile(tab: TabDescriptor) {
     "timeline",
     "dashboard",
     "audit",
+    "git-history",
     "arena",
     "arena-new",
     "arena-scoreboard",

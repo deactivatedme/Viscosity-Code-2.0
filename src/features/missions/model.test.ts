@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import type { MissionDetails } from "../../protocol/generated/MissionDetails";
 import type { MissionTask } from "../../protocol/generated/MissionTask";
 import {
@@ -8,6 +8,7 @@ import {
   graph,
   logEvent,
   taskEvent,
+  pullRequestBody,
   unapprovedMerges,
   words,
 } from "./model";
@@ -137,4 +138,28 @@ describe("merge into base", () => {
       ]),
     ).toBe(2);
   });
+});
+
+test("a pull request body lists the merged tasks with their recorded validation", () => {
+  const task = (title: string, status: MissionTask["status"], extra = {}) =>
+    ({
+      title,
+      status,
+      summary: null,
+      validation: null,
+      ...extra,
+    }) as MissionTask;
+  expect(
+    pullRequestBody({ goal: " Add search " }, [
+      task("Index", "merged", {
+        summary: "Builds the index",
+        validation: { exitCode: 0, timedOut: false },
+      }),
+      task("Draft", "failed"),
+      task("UI", "merged"),
+    ]),
+  ).toBe(
+    "Add search\n\n## Tasks\n- Index: Builds the index (validation exit 0)\n- UI",
+  );
+  expect(pullRequestBody({ goal: "Only goal" }, [])).toBe("Only goal");
 });

@@ -6,6 +6,7 @@ import type { MissionUI } from "./MissionUI";
 import { ACCEPT, CANCEL, missionStore } from "./MissionUI";
 import { MissionButton } from "./commandButton";
 import { MissionGraph } from "./MissionGraph";
+import { MissionPublish } from "./MissionPublish";
 import { MissionPlan } from "./MissionPlan";
 import { MissionTaskDetail } from "./MissionTaskDetail";
 import { statusLabel, unapprovedMerges } from "./model";
@@ -199,6 +200,7 @@ export function MissionBoard({ ui, id }: { ui: MissionUI; id: string }) {
                     label="Discard…"
                     action={() => finish("discard")}
                   />
+                  <MissionPublish mission={mission} tasks={tasks} />
                 </div>
               </details>
             )}
@@ -206,6 +208,9 @@ export function MissionBoard({ ui, id }: { ui: MissionUI; id: string }) {
               <span className={styles.muted}>
                 Finished · {statusLabel(mission.finishAction)}
               </span>
+            )}
+            {mission.finishAction === "keep_branch" && (
+              <MissionPublish mission={mission} tasks={tasks} />
             )}
           </div>
         </header>

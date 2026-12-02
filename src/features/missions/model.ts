@@ -1,3 +1,4 @@
+import type { Mission } from "../../protocol/generated/Mission";
 import type { MissionTask } from "../../protocol/generated/MissionTask";
 import type { MissionDetails } from "../../protocol/generated/MissionDetails";
 import type { MissionTaskChanged } from "../../protocol/generated/MissionTaskChanged";
@@ -194,4 +195,26 @@ export function unapprovedMerges(
       task.review?.verdict !== "approve" &&
       !approved.has(task.key),
   ).length;
+}
+
+/** A pull request description offered for a mission's branch: its goal and what each merged
+ * task reports, shown for editing before anything is sent. Validation is the recorded run. */
+export function pullRequestBody(
+  mission: Pick<Mission, "goal">,
+  tasks: readonly MissionTask[],
+): string {
+  const merged = tasks.filter(({ status }) => status === "merged");
+  const lines = merged.map((task) => {
+    const validation = task.validation
+      ? task.validation.timedOut
+        ? " (validation timed out)"
+        : ` (validation exit ${task.validation.exitCode ?? "Unavailable"})`
+      : "";
+    const summary = task.summary?.trim() ? `: ${task.summary.trim()}` : "";
+    return `- ${task.title}${summary}${validation}`;
+  });
+  return [
+    mission.goal.trim(),
+    ...(lines.length ? ["", "## Tasks", ...lines] : []),
+  ].join("\n");
 }

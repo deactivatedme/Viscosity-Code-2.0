@@ -1,0 +1,98 @@
+.panel {
+  flex-shrink: 0;
+  max-height: 45%;
+  overflow: auto;
+  border-top: var(--vc-border);
+}
+.remote {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-2);
+  padding: var(--vc-space-2) var(--vc-space-3);
+  min-width: 0;
+  font-size: var(--vc-text-xs);
+}
+.remote > span {
+  color: var(--vc-fg-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.problem {
+  display: grid;
+  gap: var(--vc-space-2);
+  padding: var(--vc-space-4);
+  color: var(--vc-fg-1);
+  font-size: var(--vc-text-xs);
+}
+.problem p:first-child {
+  color: var(--vc-warn);
+}
+.pulls,
+.checks {
+  list-style: none;
+}
+.pullTitle {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--vc-row-h);
+  padding: var(--vc-space-1) var(--vc-space-3);
+  background: transparent;
+  border: 0;
+  color: var(--vc-fg-1);
+  text-align: start;
+}
+.pullTitle > span,
+.pullTitle > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pullTitle > small {
+  color: var(--vc-fg-3);
+  font-size: var(--vc-text-xs);
+}
+.checks {
+  display: grid;
+  gap: var(--vc-space-1);
+  padding: var(--vc-space-1) var(--vc-space-3) var(--vc-space-2)
+    var(--vc-space-5);
+  font-size: var(--vc-text-xs);
+  color: var(--vc-fg-2);
+}
+.checks span {
+  display: inline-block;
+  min-width: calc(var(--vc-space-8) * 2);
+  margin-inline-end: var(--vc-space-2);
+}
+[data-bucket="pass"] {
+  color: var(--vc-ok);
+}
+[data-bucket="fail"],
+[data-bucket="cancel"] {
+  color: var(--vc-err);
+}
+[data-bucket="pending"] {
+  color: var(--vc-warn);
+}
+.form label {
+  display: grid;
+  gap: var(--vc-space-1);
+  color: var(--vc-fg-1);
+  font-size: var(--vc-text-sm);
+}
+.form textarea {
+  resize: vertical;
+  padding: var(--vc-space-2) var(--vc-space-3);
+  background: var(--vc-bg-2);
+  border: var(--vc-border);
+  border-radius: var(--vc-radius-1);
+  color: var(--vc-fg-0);
+  font: inherit;
+}
+.form .check {
+  display: flex;
+  align-items: center;
+  gap: var(--vc-space-2);
+}

@@ -432,6 +432,12 @@ export const registry = {
     "Path to the installed Codex CLI. Empty searches PATH.",
     { type: "string", default: "" },
   ),
+  "github.executable": setting(
+    "github.executable",
+    "GitHub CLI Executable",
+    "Path to the installed GitHub CLI (gh) used for pull requests. Empty searches PATH.",
+    { type: "string", default: "" },
+  ),
   "agents.showCliIntegrations": setting(
     "agents.showCliIntegrations",
     "Show CLI integrations",

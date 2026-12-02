@@ -7338,6 +7338,7 @@ dependencies = [
  "vc-fs",
  "vc-platform",
  "vc-protocol",
+ "vc-secrets",
 ]
 
 [[package]]
