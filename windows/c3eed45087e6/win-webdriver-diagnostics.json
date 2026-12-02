@@ -1,0 +1,856 @@
+{
+  "application": "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\target\\debug\\viscosity-code-desktop.exe",
+  "applicationExists": true,
+  "runtime": "157.0.4341.60",
+  "driverVersion": "Microsoft Edge WebDriver 157.0.4341.60 (fbcb2989a6c61b72a4919fe1028e58e70131cd46)",
+  "attempts": [
+    {
+      "strategy": "default",
+      "environment": {
+        "APPDATA": "C:\\Users\\runneradmin\\AppData\\Roaming",
+        "LOCALAPPDATA": "C:\\Users\\runneradmin\\AppData\\Local",
+        "TEMP": "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp",
+        "VISCOSITY_DATA_DIR": "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\host-default",
+        "WEBVIEW2_USER_DATA_FOLDER": null,
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": null
+      },
+      "error": "SessionNotCreatedError: session not created: DevToolsActivePort file doesn't exist",
+      "processes": [
+        {
+          "ProcessId": 2652,
+          "ParentProcessId": 8232,
+          "CommandLine": null
+        },
+        {
+          "ProcessId": 7580,
+          "ParentProcessId": 2652,
+          "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --type=crashpad-handler --user-data-dir=C:\\Windows\\SystemTemp\\scoped_dir7560_609302048\\EBWebView /prefetch:4 /pfhostedapp:9b8cba5fd618c0f6d3a8d4f531bbaf487fac29a7 --monitor-self-annotation=ptype=crashpad-handler --user-stream-region=316,65568 --database=C:\\Windows\\SystemTemp\\scoped_dir7560_609302048\\EBWebView\\Crashpad --annotation=IsOfficialBuild=1 --annotation=channel= --annotation=chromium-version=157.0.8103.80 \"--annotation=exe=C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --annotation=plat=Win64 \"--annotation=prod=Edge WebView2\" --annotation=ver=157.0.4341.60 --initial-client-data=0x180,0x184,0x188,0x15c,0x190,0x7ff8ff00b3a0,0x7ff8ff00b3b0,0x7ff8ff00b3c0"
+        },
+        {
+          "ProcessId": 5688,
+          "ParentProcessId": 2652,
+          "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --type=gpu-process --gpu-recent-crash-count=0 --noerrdialogs --user-data-dir=\"C:\\Windows\\SystemTemp\\scoped_dir7560_609302048\\EBWebView\" --webview-exe-name=viscosity-code-desktop.exe --webview-exe-version=2.0.0-alpha.1 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --gpu-preferences=WAAAAAAAAABgAAACAAAAAAAAAAAAAGAAQAAAAAAAAAADAAAAAAAAADgAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAKAAAAAAAAAAoAAAAAAAAAAgAAAAAAAAAEAAAAAIAAAABAAAAAAAAAAgAAAAAAAAACAAAAAAAAAA= --startup-read-main-dll --metrics-shmem-handle=1864,i,12439902168586287827,14165778766366130252,262144 --field-trial-handle=2080,i,1304987180970559300,13571475528564417074,262144 --disable-features=msPdfOOUI,msSmartScreenProtection,msWebOOUI --variations-seed-version --pseudonymization-salt-handle=2096,i,8107549102288264377,17253613978306868186,4 --trace-process-track-uuid=3190708988185955192 --mojo-platform-channel-handle=2060 /prefetch:2 /pfhostedapp:9b8cba5fd618c0f6d3a8d4f531bbaf487fac29a7"
+        },
+        {
+          "ProcessId": 6492,
+          "ParentProcessId": 2652,
+          "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en-US --service-sandbox-type=none --noerrdialogs --user-data-dir=\"C:\\Windows\\SystemTemp\\scoped_dir7560_609302048\\EBWebView\" --webview-exe-name=viscosity-code-desktop.exe --webview-exe-version=2.0.0-alpha.1 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --startup-read-main-dll --metrics-shmem-handle=2224,i,15432347368180878583,3779575451681569896,524288 --field-trial-handle=2080,i,1304987180970559300,13571475528564417074,262144 --disable-features=msPdfOOUI,msSmartScreenProtection,msWebOOUI --variations-seed-version --pseudonymization-salt-handle=2096,i,8107549102288264377,17253613978306868186,4 --trace-process-track-uuid=3190708989122997041 --mojo-platform-channel-handle=2220 /prefetch:11 /pfhostedapp:9b8cba5fd618c0f6d3a8d4f531bbaf487fac29a7"
+        },
+        {
+          "ProcessId": 8168,
+          "ParentProcessId": 2652,
+          "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --type=utility --utility-sub-type=storage.mojom.StorageService --lang=en-US --service-sandbox-type=service --noerrdialogs --user-data-dir=\"C:\\Windows\\SystemTemp\\scoped_dir7560_609302048\\EBWebView\" --webview-exe-name=viscosity-code-desktop.exe --webview-exe-version=2.0.0-alpha.1 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --startup-read-main-dll --metrics-shmem-handle=2584,i,15506203035150117459,12087010301164710439,524288 --field-trial-handle=2080,i,1304987180970559300,13571475528564417074,262144 --disable-features=msPdfOOUI,msSmartScreenProtection,msWebOOUI --variations-seed-version --pseudonymization-salt-handle=2096,i,8107549102288264377,17253613978306868186,4 --trace-process-track-uuid=3190708990060038890 --mojo-platform-channel-handle=1972 /prefetch:13 /pfhostedapp:9b8cba5fd618c0f6d3a8d4f531bbaf487fac29a7"
+        },
+        {
+          "ProcessId": 2460,
+          "ParentProcessId": 2652,
+          "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --type=renderer --noerrdialogs --user-data-dir=\"C:\\Windows\\SystemTemp\\scoped_dir7560_609302048\\EBWebView\" --webview-exe-name=viscosity-code-desktop.exe --webview-exe-version=2.0.0-alpha.1 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --autoplay-policy=no-user-gesture-required --disable-gpu-compositing --video-capture-use-gpu-memory-buffer --lang=en-US --device-scale-factor=1 --num-raster-threads=2 --enable-main-frame-before-activation --renderer-client-id=5 --ssd-no-pressure-read-main-dll --launch-time-ticks=556577463 --metrics-shmem-handle=3744,i,14618860358610777837,2463017681850923487,1048576 --field-trial-handle=2080,i,1304987180970559300,13571475528564417074,262144 --disable-features=msPdfOOUI,msSmartScreenProtection,msWebOOUI --variations-seed-version --pseudonymization-salt-handle=2096,i,8107549102288264377,17253613978306868186,4 --trace-process-track-uuid=3190708990997080739 --mojo-platform-channel-handle=3760 /pfhostedapp:9b8cba5fd618c0f6d3a8d4f531bbaf487fac29a7 /prefetch:1"
+        }
+      ],
+      "activePorts": [
+        {
+          "path": "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\target\\debug\\viscosity-code-desktop.exe.WebView2\\DevToolsActivePort",
+          "exists": false
+        },
+        {
+          "path": "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\target\\debug\\viscosity-code-desktop.exe.WebView2\\EBWebView\\DevToolsActivePort",
+          "exists": false
+        },
+        {
+          "path": "C:\\Users\\runneradmin\\AppData\\Local\\com.viscosity.code\\DevToolsActivePort",
+          "exists": false
+        },
+        {
+          "path": "C:\\Users\\runneradmin\\AppData\\Local\\com.viscosity.code\\EBWebView\\DevToolsActivePort",
+          "exists": false
+        },
+        {
+          "path": "C:\\Windows\\SystemTemp\\scoped_dir7560_609302048\\EBWebView\\DevToolsActivePort",
+          "exists": false
+        },
+        {
+          "path": "C:\\Windows\\SystemTemp\\scoped_dir7560_609302048\\EBWebView\\EBWebView\\DevToolsActivePort",
+          "exists": false
+        }
+      ],
+      "guest": {
+        "accent": "#0a0a0a",
+        "background": "#ffffff",
+        "cancellations": [],
+        "devicePixelRatio": 1,
+        "editorFontPx": null,
+        "errors": [],
+        "fonts": {
+          "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+          "editor": null,
+          "families": {
+            "Inter Variable": true,
+            "JetBrains Mono Variable": true,
+            "Source Serif 4 Variable": true
+          },
+          "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+          "loaded": [
+            "Source Serif 4 Variable",
+            "Inter Variable",
+            "JetBrains Mono Variable"
+          ],
+          "status": "loaded"
+        },
+        "innerSize": [
+          984,
+          687
+        ],
+        "layout": "chat",
+        "messages": [],
+        "pid": 8232,
+        "terminalRowHeight": null,
+        "themeType": "light",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0",
+        "violations": [],
+        "webviewVersion": "157.0.4341.60",
+        "window": {
+          "controls": [
+            "Minimize",
+            "Maximize",
+            "Close"
+          ],
+          "frame": "false",
+          "maximized": "false",
+          "titleBar": true
+        },
+        "workers": [],
+        "zeroTransferResources": [
+          {
+            "name": "http://ipc.localhost/plugin%3Awebview%7Cset_webview_background_color",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/plugin%3Aevent%7Clisten",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/plugin%3Awebview%7Cset_webview_background_color",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/plugin%3Awindow%7Cis_maximized",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/plugin%3Aevent%7Clisten",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/plugin%3Awebview%7Cset_webview_background_color",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          }
+        ]
+      }
+    },
+    {
+      "strategy": "explicit",
+      "environment": {
+        "APPDATA": "C:\\Users\\runneradmin\\AppData\\Roaming",
+        "LOCALAPPDATA": "C:\\Users\\runneradmin\\AppData\\Local",
+        "TEMP": "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp",
+        "VISCOSITY_DATA_DIR": "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\host-explicit",
+        "WEBVIEW2_USER_DATA_FOLDER": "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\explicit-webview",
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": null
+      },
+      "error": "SessionNotCreatedError: session not created: DevToolsActivePort file doesn't exist",
+      "processes": [
+        {
+          "ProcessId": 948,
+          "ParentProcessId": 8220,
+          "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --embedded-browser-webview=1 --webview-exe-name=viscosity-code-desktop.exe --webview-exe-version=2.0.0-alpha.1 --user-data-dir=\"D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\explicit-webview\\EBWebView\" --noerrdialogs --embedded-browser-webview-dpi-awareness=2 --autoplay-policy=no-user-gesture-required --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --lang=en-US --mojo-named-platform-channel-pipe=8220.5640.12643545746748308039 /pfhostedapp:922a2d2a9617fac7435ee333d9481762626a14c9"
+        },
+        {
+          "ProcessId": 944,
+          "ParentProcessId": 948,
+          "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --type=crashpad-handler --user-data-dir=D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\explicit-webview\\EBWebView /prefetch:4 /pfhostedapp:922a2d2a9617fac7435ee333d9481762626a14c9 --monitor-self-annotation=ptype=crashpad-handler --user-stream-region=332,65568 --database=D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\explicit-webview\\EBWebView\\Crashpad --annotation=IsOfficialBuild=1 --annotation=channel= --annotation=chromium-version=157.0.8103.80 \"--annotation=exe=C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --annotation=plat=Win64 \"--annotation=prod=Edge WebView2\" --annotation=ver=157.0.4341.60 --initial-client-data=0x180,0x184,0x188,0xa0,0x190,0x7ff8ff00b3a0,0x7ff8ff00b3b0,0x7ff8ff00b3c0"
+        },
+        {
+          "ProcessId": 3996,
+          "ParentProcessId": 948,
+          "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --type=gpu-process --gpu-recent-crash-count=0 --noerrdialogs --user-data-dir=\"D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\explicit-webview\\EBWebView\" --webview-exe-name=viscosity-code-desktop.exe --webview-exe-version=2.0.0-alpha.1 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --gpu-preferences=WAAAAAAAAABgAAACAAAAAAAAAAAAAGAAQAAAAAAAAAADAAAAAAAAADgAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAKAAAAAAAAAAoAAAAAAAAAAgAAAAAAAAAEAAAAAIAAAABAAAAAAAAAAgAAAAAAAAACAAAAAAAAAA= --startup-read-main-dll --metrics-shmem-handle=1836,i,5225207646808727002,4563165208789091805,262144 --field-trial-handle=1932,i,8231292550751023418,3821029294799776530,262144 --disable-features=msPdfOOUI,msSmartScreenProtection,msWebOOUI --variations-seed-version --pseudonymization-salt-handle=2028,i,12808771553251120926,12202624137172944609,4 --trace-process-track-uuid=3190708988185955192 --mojo-platform-channel-handle=1940 /prefetch:2 /pfhostedapp:922a2d2a9617fac7435ee333d9481762626a14c9"
+        },
+        {
+          "ProcessId": 4468,
+          "ParentProcessId": 948,
+          "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en-US --service-sandbox-type=none --noerrdialogs --user-data-dir=\"D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\explicit-webview\\EBWebView\" --webview-exe-name=viscosity-code-desktop.exe --webview-exe-version=2.0.0-alpha.1 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --startup-read-main-dll --metrics-shmem-handle=2228,i,591658036986153332,4229766314666825405,524288 --field-trial-handle=1932,i,8231292550751023418,3821029294799776530,262144 --disable-features=msPdfOOUI,msSmartScreenProtection,msWebOOUI --variations-seed-version --pseudonymization-salt-handle=2028,i,12808771553251120926,12202624137172944609,4 --trace-process-track-uuid=3190708989122997041 --mojo-platform-channel-handle=2244 /prefetch:11 /pfhostedapp:922a2d2a9617fac7435ee333d9481762626a14c9"
+        },
+        {
+          "ProcessId": 6308,
+          "ParentProcessId": 948,
+          "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --type=utility --utility-sub-type=storage.mojom.StorageService --lang=en-US --service-sandbox-type=service --noerrdialogs --user-data-dir=\"D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\explicit-webview\\EBWebView\" --webview-exe-name=viscosity-code-desktop.exe --webview-exe-version=2.0.0-alpha.1 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --startup-read-main-dll --metrics-shmem-handle=2604,i,17001145289237339887,16939799992291023614,524288 --field-trial-handle=1932,i,8231292550751023418,3821029294799776530,262144 --disable-features=msPdfOOUI,msSmartScreenProtection,msWebOOUI --variations-seed-version --pseudonymization-salt-handle=2028,i,12808771553251120926,12202624137172944609,4 --trace-process-track-uuid=3190708990060038890 --mojo-platform-channel-handle=2720 /prefetch:13 /pfhostedapp:922a2d2a9617fac7435ee333d9481762626a14c9"
+        },
+        {
+          "ProcessId": 4120,
+          "ParentProcessId": 948,
+          "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\157.0.4341.60\\msedgewebview2.exe\" --type=renderer --noerrdialogs --user-data-dir=\"D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\explicit-webview\\EBWebView\" --webview-exe-name=viscosity-code-desktop.exe --webview-exe-version=2.0.0-alpha.1 --embedded-browser-webview=1 --embedded-browser-webview-dpi-awareness=2 --autoplay-policy=no-user-gesture-required --video-capture-use-gpu-memory-buffer --lang=en-US --device-scale-factor=1 --num-raster-threads=2 --enable-main-frame-before-activation --renderer-client-id=5 --ssd-no-pressure-read-main-dll --launch-time-ticks=617240520 --metrics-shmem-handle=3892,i,8490014216255554239,18298415977147628192,1048576 --field-trial-handle=1932,i,8231292550751023418,3821029294799776530,262144 --disable-features=msPdfOOUI,msSmartScreenProtection,msWebOOUI --variations-seed-version --pseudonymization-salt-handle=2028,i,12808771553251120926,12202624137172944609,4 --trace-process-track-uuid=3190708990997080739 --mojo-platform-channel-handle=3896 /pfhostedapp:922a2d2a9617fac7435ee333d9481762626a14c9 /prefetch:1"
+        }
+      ],
+      "activePorts": [
+        {
+          "path": "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\explicit-webview\\DevToolsActivePort",
+          "exists": false
+        },
+        {
+          "path": "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\explicit-webview\\EBWebView\\DevToolsActivePort",
+          "exists": false
+        },
+        {
+          "path": "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\target\\debug\\viscosity-code-desktop.exe.WebView2\\DevToolsActivePort",
+          "exists": false
+        },
+        {
+          "path": "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\target\\debug\\viscosity-code-desktop.exe.WebView2\\EBWebView\\DevToolsActivePort",
+          "exists": false
+        },
+        {
+          "path": "C:\\Users\\runneradmin\\AppData\\Local\\com.viscosity.code\\DevToolsActivePort",
+          "exists": false
+        },
+        {
+          "path": "C:\\Users\\runneradmin\\AppData\\Local\\com.viscosity.code\\EBWebView\\DevToolsActivePort",
+          "exists": false
+        },
+        {
+          "path": "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-kem3Wj\\explicit-webview\\EBWebView\\EBWebView\\DevToolsActivePort",
+          "exists": false
+        }
+      ],
+      "guest": {
+        "accent": "#0a0a0a",
+        "background": "#ffffff",
+        "cancellations": [],
+        "devicePixelRatio": 1,
+        "editorFontPx": null,
+        "errors": [],
+        "fonts": {
+          "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+          "editor": null,
+          "families": {
+            "Inter Variable": true,
+            "JetBrains Mono Variable": true,
+            "Source Serif 4 Variable": true
+          },
+          "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+          "loaded": [
+            "Source Serif 4 Variable",
+            "Inter Variable",
+            "JetBrains Mono Variable"
+          ],
+          "status": "loaded"
+        },
+        "innerSize": [
+          984,
+          687
+        ],
+        "layout": "chat",
+        "messages": [],
+        "pid": 8220,
+        "terminalRowHeight": null,
+        "themeType": "light",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0",
+        "violations": [],
+        "webviewVersion": "157.0.4341.60",
+        "window": {
+          "controls": [
+            "Minimize",
+            "Maximize",
+            "Close"
+          ],
+          "frame": "false",
+          "maximized": "false",
+          "titleBar": true
+        },
+        "workers": [],
+        "zeroTransferResources": [
+          {
+            "name": "http://ipc.localhost/plugin%3Awebview%7Cset_webview_background_color",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/plugin%3Aevent%7Clisten",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/plugin%3Awebview%7Cset_webview_background_color",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/plugin%3Awindow%7Cis_maximized",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/plugin%3Aevent%7Clisten",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/plugin%3Awebview%7Cset_webview_background_color",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          },
+          {
+            "name": "http://ipc.localhost/rpc",
+            "status": 200
+          }
+        ]
+      }
+    }
+  ],
+  "strategy": null,
+  "error": "AssertionError [ERR_ASSERTION]: Both EdgeDriver profile strategies failed"
+}

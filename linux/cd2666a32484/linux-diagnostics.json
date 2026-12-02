@@ -1,0 +1,488 @@
+{
+  "platform": "linux",
+  "webview2Version": null,
+  "stages": [
+    {
+      "mark": "linux-01-greeting",
+      "captureSize": [
+        1256,
+        776
+      ],
+      "accent": "#d97757",
+      "background": "#faf9f5",
+      "devicePixelRatio": 1,
+      "editorFontPx": null,
+      "errors": [],
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": false,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [],
+      "pid": 5688,
+      "terminalRowHeight": null,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "workers": [],
+      "zeroTransferResources": []
+    },
+    {
+      "mark": "linux-02-files",
+      "captureSize": [
+        1256,
+        776
+      ],
+      "accent": "#d97757",
+      "background": "#faf9f5",
+      "devicePixelRatio": 1,
+      "editorFontPx": 13,
+      "errors": [],
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": "\"JetBrains Mono Variable\", \"Cascadia Mono\", Consolas, \"SF Mono\", monospace, \"Droid Sans Mono\", monospace",
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable",
+          "JetBrains Mono Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5688,
+      "terminalRowHeight": null,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": []
+    },
+    {
+      "mark": "linux-03-terminal",
+      "captureSize": [
+        1256,
+        776
+      ],
+      "accent": "#d97757",
+      "background": "#faf9f5",
+      "devicePixelRatio": 1,
+      "editorFontPx": 13,
+      "errors": [],
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": "\"JetBrains Mono Variable\", \"Cascadia Mono\", Consolas, \"SF Mono\", monospace, \"Droid Sans Mono\", monospace",
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5688,
+      "terminalRowHeight": 20,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": []
+    },
+    {
+      "mark": "linux-04-source-control",
+      "captureSize": [
+        1256,
+        776
+      ],
+      "accent": "#d97757",
+      "background": "#faf9f5",
+      "devicePixelRatio": 1,
+      "editorFontPx": 13,
+      "errors": [
+        {
+          "message": "Canceled: Canceled"
+        }
+      ],
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": "\"JetBrains Mono Variable\", \"Cascadia Mono\", Consolas, \"SF Mono\", monospace, \"Droid Sans Mono\", monospace",
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5688,
+      "terminalRowHeight": 0,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": []
+    },
+    {
+      "mark": "linux-05-appearance",
+      "captureSize": [
+        1256,
+        776
+      ],
+      "accent": "#d97757",
+      "background": "#faf9f5",
+      "devicePixelRatio": 1,
+      "editorFontPx": null,
+      "errors": [
+        {
+          "message": "Canceled: Canceled"
+        }
+      ],
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5688,
+      "terminalRowHeight": 0,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": []
+    },
+    {
+      "mark": "linux-06-femboy",
+      "captureSize": [
+        1256,
+        776
+      ],
+      "accent": "#ff4f9a",
+      "background": "color-mix(in srgb, #fff7fb 80%, transparent)",
+      "devicePixelRatio": 1,
+      "editorFontPx": null,
+      "errors": [
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Error: TextModel got disposed before DiffEditorWidget model got reset\n\n@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:519:56286\n_deliver@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:8:3374\n_deliverQueue@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:8:3466\nfire@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:8:3806\ndispose@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:277:70508\n@tauri://localhost/assets/main-BLOwx9bh.js:321:9372\nvl@tauri://localhost/assets/main-BLOwx9bh.js:9:95171\nKu@tauri://localhost/assets/main-BLOwx9bh.js:9:121745\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:120995\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121127\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121127\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121127\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121185\nuf@tauri://localhost/assets/main-BLOwx9bh.js:9:132701\nsf@tauri://localhost/assets/main-BLOwx9bh.js:9:132227\ntf@tauri://localhost/assets/main-BLOwx9bh.js:9:129957\nef@tauri://localhost/assets/main-BLOwx9bh.js:9:129422\nPd@tauri://localhost/assets/main-BLOwx9bh.js:9:124826\nNd@tauri://localhost/assets/main-BLOwx9bh.js:9:124132\njf@tauri://localhost/assets/main-BLOwx9bh.js:9:136100\nEf@tauri://localhost/assets/main-BLOwx9bh.js:9:134654\nOf@tauri://localhost/assets/main-BLOwx9bh.js:9:134928\n@tauri://localhost/assets/main-BLOwx9bh.js:9:136154"
+        }
+      ],
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": false
+        },
+        "greeting": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "loaded": [
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5688,
+      "terminalRowHeight": 0,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": []
+    },
+    {
+      "mark": "linux-07-ide-ink",
+      "captureSize": [
+        1256,
+        776
+      ],
+      "accent": "#e8e8ea",
+      "background": "#0a0a0b",
+      "devicePixelRatio": 1,
+      "editorFontPx": null,
+      "errors": [
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Error: TextModel got disposed before DiffEditorWidget model got reset\n\n@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:519:56286\n_deliver@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:8:3374\n_deliverQueue@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:8:3466\nfire@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:8:3806\ndispose@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:277:70508\n@tauri://localhost/assets/main-BLOwx9bh.js:321:9372\nvl@tauri://localhost/assets/main-BLOwx9bh.js:9:95171\nKu@tauri://localhost/assets/main-BLOwx9bh.js:9:121745\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:120995\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121127\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121127\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121127\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121185\nuf@tauri://localhost/assets/main-BLOwx9bh.js:9:132701\nsf@tauri://localhost/assets/main-BLOwx9bh.js:9:132227\ntf@tauri://localhost/assets/main-BLOwx9bh.js:9:129957\nef@tauri://localhost/assets/main-BLOwx9bh.js:9:129422\nPd@tauri://localhost/assets/main-BLOwx9bh.js:9:124826\nNd@tauri://localhost/assets/main-BLOwx9bh.js:9:124132\njf@tauri://localhost/assets/main-BLOwx9bh.js:9:136100\nEf@tauri://localhost/assets/main-BLOwx9bh.js:9:134654\nOf@tauri://localhost/assets/main-BLOwx9bh.js:9:134928\n@tauri://localhost/assets/main-BLOwx9bh.js:9:136154"
+        }
+      ],
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": false
+        },
+        "greeting": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "loaded": [
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "ide",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5688,
+      "terminalRowHeight": 0,
+      "themeType": "dark",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": []
+    },
+    {
+      "mark": "linux-08-chat",
+      "captureSize": [
+        1256,
+        776
+      ],
+      "accent": "#e8e8ea",
+      "background": "#0a0a0b",
+      "devicePixelRatio": 1,
+      "editorFontPx": null,
+      "errors": [
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Error: TextModel got disposed before DiffEditorWidget model got reset\n\n@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:519:56286\n_deliver@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:8:3374\n_deliverQueue@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:8:3466\nfire@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:8:3806\ndispose@tauri://localhost/assets/monacoRuntime-WfwSyi1b.js:277:70508\n@tauri://localhost/assets/main-BLOwx9bh.js:321:9372\nvl@tauri://localhost/assets/main-BLOwx9bh.js:9:95171\nKu@tauri://localhost/assets/main-BLOwx9bh.js:9:121745\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:120995\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121127\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121127\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121347\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121127\nUu@tauri://localhost/assets/main-BLOwx9bh.js:9:121057\nWu@tauri://localhost/assets/main-BLOwx9bh.js:9:121185\nuf@tauri://localhost/assets/main-BLOwx9bh.js:9:132701\nsf@tauri://localhost/assets/main-BLOwx9bh.js:9:132227\ntf@tauri://localhost/assets/main-BLOwx9bh.js:9:129957\nef@tauri://localhost/assets/main-BLOwx9bh.js:9:129422\nPd@tauri://localhost/assets/main-BLOwx9bh.js:9:124826\nNd@tauri://localhost/assets/main-BLOwx9bh.js:9:124132\njf@tauri://localhost/assets/main-BLOwx9bh.js:9:136100\nEf@tauri://localhost/assets/main-BLOwx9bh.js:9:134654\nOf@tauri://localhost/assets/main-BLOwx9bh.js:9:134928\n@tauri://localhost/assets/main-BLOwx9bh.js:9:136154"
+        },
+        {
+          "message": "Canceled: Canceled"
+        }
+      ],
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": false
+        },
+        "greeting": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "loaded": [
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5688,
+      "terminalRowHeight": 0,
+      "themeType": "dark",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": []
+    }
+  ],
+  "error": null
+}

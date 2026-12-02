@@ -1,0 +1,1570 @@
+{
+  "platform": "linux",
+  "windowManager": "openbox",
+  "webview2Version": null,
+  "stages": [
+    {
+      "mark": "linux-01-greeting",
+      "accent": "#0a0a0a",
+      "background": "#ffffff",
+      "cancellations": [],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": null,
+        "firstLine": null,
+        "fontPx": null,
+        "loadErrorCode": null,
+        "loadState": "not_open",
+        "modelReadOnly": null,
+        "readOnly": null,
+        "readOnlyReason": null,
+        "renderedLines": 0
+      },
+      "editorFontPx": null,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable",
+          "JetBrains Mono Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [],
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "program": null,
+        "rowHeight": null,
+        "spawnError": null
+      },
+      "terminalRowHeight": null,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Maximize",
+          "Close"
+        ],
+        "frame": "true",
+        "maximized": "false",
+        "titleBar": true
+      },
+      "workers": [],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1256,
+        776
+      ]
+    },
+    {
+      "mark": "linux-02-files",
+      "accent": "#0a0a0a",
+      "background": "#ffffff",
+      "cancellations": [],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": false,
+        "firstLine": "export const smoke = 43;",
+        "fontPx": 13,
+        "loadErrorCode": null,
+        "loadState": "ready",
+        "modelReadOnly": false,
+        "readOnly": false,
+        "readOnlyReason": null,
+        "renderedLines": 2
+      },
+      "editorFontPx": 13,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": "\"JetBrains Mono Variable\", \"Cascadia Mono\", Consolas, \"SF Mono\", monospace, \"Droid Sans Mono\", monospace",
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable",
+          "JetBrains Mono Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "program": null,
+        "rowHeight": null,
+        "spawnError": null
+      },
+      "terminalRowHeight": null,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Maximize",
+          "Close"
+        ],
+        "frame": "true",
+        "maximized": "false",
+        "titleBar": true
+      },
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": false,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1256,
+        776
+      ]
+    },
+    {
+      "mark": "linux-02-files-after",
+      "accent": "#0a0a0a",
+      "background": "#ffffff",
+      "cancellations": [],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": false,
+        "firstLine": "",
+        "fontPx": 13,
+        "loadErrorCode": null,
+        "loadState": "ready",
+        "modelReadOnly": false,
+        "readOnly": false,
+        "readOnlyReason": null,
+        "renderedLines": 4
+      },
+      "editorFontPx": 13,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": "\"JetBrains Mono Variable\", \"Cascadia Mono\", Consolas, \"SF Mono\", monospace, \"Droid Sans Mono\", monospace",
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable",
+          "JetBrains Mono Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "program": null,
+        "rowHeight": null,
+        "spawnError": null
+      },
+      "terminalRowHeight": null,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Maximize",
+          "Close"
+        ],
+        "frame": "true",
+        "maximized": "false",
+        "titleBar": true
+      },
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1256,
+        776
+      ]
+    },
+    {
+      "mark": "linux-03-terminal",
+      "accent": "#0a0a0a",
+      "background": "#ffffff",
+      "cancellations": [],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": false,
+        "firstLine": "",
+        "fontPx": 13,
+        "loadErrorCode": null,
+        "loadState": "ready",
+        "modelReadOnly": false,
+        "readOnly": false,
+        "readOnlyReason": null,
+        "renderedLines": 4
+      },
+      "editorFontPx": 13,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": "\"JetBrains Mono Variable\", \"Cascadia Mono\", Consolas, \"SF Mono\", monospace, \"Droid Sans Mono\", monospace",
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "cols": 80,
+        "firstLines": [
+          "smoke $ ",
+          "",
+          ""
+        ],
+        "program": "/bin/sh",
+        "rowHeight": 20,
+        "rows": 24,
+        "spawnError": null
+      },
+      "terminalRowHeight": 20,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Maximize",
+          "Close"
+        ],
+        "frame": "true",
+        "maximized": "false",
+        "titleBar": true
+      },
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1256,
+        776
+      ]
+    },
+    {
+      "mark": "linux-03-terminal-after",
+      "accent": "#0a0a0a",
+      "background": "#ffffff",
+      "cancellations": [],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": false,
+        "firstLine": "",
+        "fontPx": 13,
+        "loadErrorCode": null,
+        "loadState": "ready",
+        "modelReadOnly": false,
+        "readOnly": false,
+        "readOnlyReason": null,
+        "renderedLines": 4
+      },
+      "editorFontPx": 13,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": "\"JetBrains Mono Variable\", \"Cascadia Mono\", Consolas, \"SF Mono\", monospace, \"Droid Sans Mono\", monospace",
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "cols": 77,
+        "firstLines": [
+          "smoke $ echo win-$((40+2))",
+          "win-42",
+          "smoke $ "
+        ],
+        "program": "/bin/sh",
+        "rowHeight": 20,
+        "rows": 11,
+        "spawnError": null
+      },
+      "terminalRowHeight": 20,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Maximize",
+          "Close"
+        ],
+        "frame": "true",
+        "maximized": "false",
+        "titleBar": true
+      },
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1256,
+        776
+      ]
+    },
+    {
+      "mark": "linux-04-source-control",
+      "accent": "#0a0a0a",
+      "background": "#ffffff",
+      "cancellations": [
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        }
+      ],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": false,
+        "firstLine": "export const smoke = 42;",
+        "fontPx": 13,
+        "loadErrorCode": null,
+        "loadState": "ready",
+        "modelReadOnly": false,
+        "readOnly": false,
+        "readOnlyReason": null,
+        "renderedLines": 1
+      },
+      "editorFontPx": 13,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": "\"JetBrains Mono Variable\", \"Cascadia Mono\", Consolas, \"SF Mono\", monospace, \"Droid Sans Mono\", monospace",
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable",
+          "JetBrains Mono Variable",
+          "codicon"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "cols": 77,
+        "firstLines": [
+          "smoke $ echo win-$((40+2))",
+          "win-42",
+          "smoke $ "
+        ],
+        "program": "/bin/sh",
+        "rowHeight": null,
+        "rows": 11,
+        "spawnError": null
+      },
+      "terminalRowHeight": 0,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Maximize",
+          "Close"
+        ],
+        "frame": "true",
+        "maximized": "false",
+        "titleBar": true
+      },
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1256,
+        776
+      ]
+    },
+    {
+      "mark": "linux-05-appearance",
+      "accent": "#0a0a0a",
+      "background": "#ffffff",
+      "cancellations": [
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        }
+      ],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": null,
+        "firstLine": null,
+        "fontPx": null,
+        "loadErrorCode": null,
+        "loadState": "ready",
+        "modelReadOnly": null,
+        "readOnly": null,
+        "readOnlyReason": null,
+        "renderedLines": 0
+      },
+      "editorFontPx": null,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "cols": 77,
+        "firstLines": [
+          "smoke $ echo win-$((40+2))",
+          "win-42",
+          "smoke $ "
+        ],
+        "program": "/bin/sh",
+        "rowHeight": null,
+        "rows": 11,
+        "spawnError": null
+      },
+      "terminalRowHeight": 0,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Maximize",
+          "Close"
+        ],
+        "frame": "true",
+        "maximized": "false",
+        "titleBar": true
+      },
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1256,
+        776
+      ]
+    },
+    {
+      "mark": "linux-06-femboy",
+      "accent": "#ff4f9a",
+      "background": "color-mix(in srgb, #fff7fb 80%, transparent)",
+      "cancellations": [
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        }
+      ],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": null,
+        "firstLine": null,
+        "fontPx": null,
+        "loadErrorCode": null,
+        "loadState": "ready",
+        "modelReadOnly": null,
+        "readOnly": null,
+        "readOnlyReason": null,
+        "renderedLines": 0
+      },
+      "editorFontPx": null,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": false
+        },
+        "greeting": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "loaded": [
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "particles": {
+        "canvasExists": true,
+        "canvasSize": [
+          1256,
+          776
+        ],
+        "documentHidden": false,
+        "motion": "system",
+        "motionOff": false,
+        "nonTransparentPixels": 126,
+        "sampledRows": 16,
+        "settings": {
+          "background.animation": "petals",
+          "background.animationColor": "",
+          "background.animationDensity": "medium",
+          "background.animationSpeed": 1,
+          "background.slideshow": [],
+          "background.slideshowMinutes": 5,
+          "background.surfaceOpacity": 80,
+          "background.wallpaper": "",
+          "background.wallpaperBlur": 0,
+          "background.wallpaperFit": "cover",
+          "background.wallpaperOffsetX": 16,
+          "background.wallpaperOpacity": 100,
+          "background.wallpaperPosition": "right"
+        },
+        "systemReducedMotion": false
+      },
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "cols": 77,
+        "firstLines": [
+          "smoke $ echo win-$((40+2))",
+          "win-42",
+          "smoke $ "
+        ],
+        "program": "/bin/sh",
+        "rowHeight": null,
+        "rows": 11,
+        "spawnError": null
+      },
+      "terminalRowHeight": 0,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Maximize",
+          "Close"
+        ],
+        "frame": "true",
+        "maximized": "false",
+        "titleBar": true
+      },
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1256,
+        776
+      ]
+    },
+    {
+      "mark": "linux-07-ide-ink",
+      "accent": "#e8e8ea",
+      "background": "#0a0a0b",
+      "cancellations": [
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        }
+      ],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": null,
+        "firstLine": null,
+        "fontPx": null,
+        "loadErrorCode": null,
+        "loadState": "ready",
+        "modelReadOnly": null,
+        "readOnly": null,
+        "readOnlyReason": null,
+        "renderedLines": 0
+      },
+      "editorFontPx": null,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": false
+        },
+        "greeting": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "loaded": [
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "ide",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "cols": 77,
+        "firstLines": [
+          "smoke $ echo win-$((40+2))",
+          "win-42",
+          "smoke $ "
+        ],
+        "program": "/bin/sh",
+        "rowHeight": null,
+        "rows": 11,
+        "spawnError": null
+      },
+      "terminalRowHeight": 0,
+      "themeType": "dark",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Maximize",
+          "Close"
+        ],
+        "frame": "true",
+        "maximized": "false",
+        "titleBar": true
+      },
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1256,
+        776
+      ]
+    },
+    {
+      "mark": "linux-08-chat",
+      "accent": "#e8e8ea",
+      "background": "#0a0a0b",
+      "cancellations": [
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        }
+      ],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": null,
+        "firstLine": null,
+        "fontPx": null,
+        "loadErrorCode": null,
+        "loadState": "ready",
+        "modelReadOnly": null,
+        "readOnly": null,
+        "readOnlyReason": null,
+        "renderedLines": 0
+      },
+      "editorFontPx": null,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": false
+        },
+        "greeting": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "loaded": [
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "cols": 77,
+        "firstLines": [
+          "smoke $ echo win-$((40+2))",
+          "win-42",
+          "smoke $ "
+        ],
+        "program": "/bin/sh",
+        "rowHeight": null,
+        "rows": 11,
+        "spawnError": null
+      },
+      "terminalRowHeight": 0,
+      "themeType": "dark",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Maximize",
+          "Close"
+        ],
+        "frame": "true",
+        "maximized": "false",
+        "titleBar": true
+      },
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1256,
+        776
+      ]
+    },
+    {
+      "mark": "linux-08-chat-after",
+      "accent": "#e8e8ea",
+      "background": "#0a0a0b",
+      "cancellations": [
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        }
+      ],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": null,
+        "firstLine": null,
+        "fontPx": null,
+        "loadErrorCode": null,
+        "loadState": "ready",
+        "modelReadOnly": null,
+        "readOnly": null,
+        "readOnlyReason": null,
+        "renderedLines": 0
+      },
+      "editorFontPx": null,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": false
+        },
+        "greeting": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "loaded": [
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "cols": 77,
+        "firstLines": [
+          "smoke $ echo win-$((40+2))",
+          "win-42",
+          "smoke $ "
+        ],
+        "program": "/bin/sh",
+        "rowHeight": null,
+        "rows": 11,
+        "spawnError": null
+      },
+      "terminalRowHeight": 0,
+      "themeType": "dark",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Maximize",
+          "Close"
+        ],
+        "frame": "true",
+        "maximized": "false",
+        "titleBar": true
+      },
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1256,
+        776
+      ]
+    },
+    {
+      "mark": "linux-09-maximized",
+      "accent": "#e8e8ea",
+      "background": "#0a0a0b",
+      "cancellations": [
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        }
+      ],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": null,
+        "firstLine": null,
+        "fontPx": null,
+        "loadErrorCode": null,
+        "loadState": "ready",
+        "modelReadOnly": null,
+        "readOnly": null,
+        "readOnlyReason": null,
+        "renderedLines": 0
+      },
+      "editorFontPx": null,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": false
+        },
+        "greeting": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "loaded": [
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1280,
+        800
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "cols": 77,
+        "firstLines": [
+          "smoke $ echo win-$((40+2))",
+          "win-42",
+          "smoke $ "
+        ],
+        "program": "/bin/sh",
+        "rowHeight": null,
+        "rows": 11,
+        "spawnError": null
+      },
+      "terminalRowHeight": 0,
+      "themeType": "dark",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Restore",
+          "Close"
+        ],
+        "frame": "false",
+        "maximized": "true",
+        "titleBar": true
+      },
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1280,
+        800
+      ]
+    },
+    {
+      "mark": "linux-09-maximized-after",
+      "accent": "#e8e8ea",
+      "background": "#0a0a0b",
+      "cancellations": [
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        },
+        {
+          "message": "Canceled: Canceled"
+        }
+      ],
+      "devicePixelRatio": 1,
+      "editor": {
+        "editContext": null,
+        "firstLine": null,
+        "fontPx": null,
+        "loadErrorCode": null,
+        "loadState": "ready",
+        "modelReadOnly": null,
+        "readOnly": null,
+        "readOnlyReason": null,
+        "renderedLines": 0
+      },
+      "editorFontPx": null,
+      "errors": [],
+      "failures": [],
+      "files": {
+        "explorerRows": 3,
+        "fixtureRead": {
+          "ok": true
+        },
+        "root": "/home/runner/work/Viscosity-Code-2.0/Viscosity-Code-2.0/tmp/ui-smoke-gIWjIP/workspace"
+      },
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": true,
+          "Source Serif 4 Variable": false
+        },
+        "greeting": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "loaded": [
+          "Inter Variable",
+          "JetBrains Mono Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1256,
+        776
+      ],
+      "layout": "chat",
+      "messages": [
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        },
+        {
+          "level": "error",
+          "message": "%c  ERR color: #f33 NotAllowedError: The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."
+        }
+      ],
+      "pid": 5865,
+      "sourceControl": {
+        "detected": true,
+        "error": null
+      },
+      "terminal": {
+        "cols": 77,
+        "firstLines": [
+          "smoke $ echo win-$((40+2))",
+          "win-42",
+          "smoke $ "
+        ],
+        "program": "/bin/sh",
+        "rowHeight": null,
+        "rows": 11,
+        "spawnError": null
+      },
+      "terminalRowHeight": 0,
+      "themeType": "dark",
+      "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+      "violations": [],
+      "webviewVersion": "2.52.6",
+      "window": {
+        "controls": [
+          "Minimize",
+          "Maximize",
+          "Close"
+        ],
+        "frame": "true",
+        "maximized": "false",
+        "titleBar": true
+      },
+      "workers": [
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/editor.worker-uluNhpFQ.js"
+        },
+        {
+          "error": null,
+          "ready": true,
+          "url": "/assets/ts.worker-DuQZX8vd.js"
+        }
+      ],
+      "zeroTransferResources": [],
+      "captureSize": [
+        1256,
+        776
+      ]
+    }
+  ],
+  "nativeWindow": null,
+  "errors": [],
+  "results": [
+    {
+      "failures": [],
+      "name": "linux-01-greeting"
+    },
+    {
+      "failures": [],
+      "name": "linux-02-files"
+    },
+    {
+      "failures": [],
+      "name": "linux-03-terminal"
+    },
+    {
+      "failures": [],
+      "name": "linux-04-source-control"
+    },
+    {
+      "failures": [],
+      "name": "linux-05-appearance"
+    },
+    {
+      "failures": [],
+      "name": "linux-06-femboy"
+    },
+    {
+      "failures": [],
+      "name": "linux-07-ide-ink"
+    },
+    {
+      "failures": [],
+      "name": "linux-08-chat"
+    },
+    {
+      "failures": [],
+      "name": "linux-09-maximized"
+    }
+  ]
+}

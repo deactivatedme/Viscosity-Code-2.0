@@ -1,0 +1,16 @@
+{
+    "windowRect":  {
+                       "left":  12,
+                       "top":  12,
+                       "right":  1012,
+                       "bottom":  708
+                   },
+    "monitorWorkArea":  {
+                            "left":  0,
+                            "top":  0,
+                            "right":  1024,
+                            "bottom":  720
+                        },
+    "dpiScale":  1,
+    "fullyInside":  true
+}

@@ -1,0 +1,113 @@
+{
+  "platform": "win",
+  "webview2Version": "157.0.4341.60",
+  "stages": [
+    {
+      "mark": "win-01-greeting",
+      "captureSize": [
+        1000,
+        696
+      ],
+      "accent": "#d97757",
+      "background": "#faf9f5",
+      "devicePixelRatio": 1,
+      "editorFontPx": null,
+      "errors": [],
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": false,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        984,
+        657
+      ],
+      "layout": "chat",
+      "messages": [],
+      "pid": 6072,
+      "terminalRowHeight": null,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0",
+      "violations": [],
+      "webviewVersion": "157.0.4341.60",
+      "workers": [],
+      "zeroTransferResources": [
+        {
+          "name": "http://ipc.localhost/plugin%3Awindow%7Cset_theme",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/plugin%3Awebview%7Cset_webview_background_color",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/plugin%3Aevent%7Clisten",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/plugin%3Awindow%7Cset_theme",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/plugin%3Awebview%7Cset_webview_background_color",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        }
+      ]
+    }
+  ],
+  "error": "Error: Error: Smoke step 7 (typeInEditor): Error: Smoke input is disabled or read-only"
+}

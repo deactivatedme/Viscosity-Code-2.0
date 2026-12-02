@@ -1,0 +1,14 @@
+{
+  "smokeOutcome": "success",
+  "commit": "6fae71c5553422b8c3c3b5d53c65d22851f876ff",
+  "failedStep": null,
+  "digest": null,
+  "failures": [
+    {
+      "step": "Check Windows WebDriver attach",
+      "exitCode": 1,
+      "signal": null,
+      "digest": "    Updating crates.io index\n     Ignored package `tauri-driver v2.2.0` is already installed, use --force to override\nMicrosoft Edge WebDriver 157.0.4341.60 (fbcb2989a6c61b72a4919fe1028e58e70131cd46); WebView2 157.0.4341.60; application D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\target\\debug\\viscosity-code-desktop.exe\ndefault: SessionNotCreatedError: session not created: DevToolsActivePort file doesn't exist\nexplicit: SessionNotCreatedError: session not created: DevToolsActivePort file doesn't exist\nAssertionError [ERR_ASSERTION]: Both EdgeDriver profile strategies failed"
+    }
+  ]
+}

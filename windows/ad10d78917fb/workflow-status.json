@@ -1,0 +1,14 @@
+{
+  "smokeOutcome": "failure",
+  "commit": "ad10d78917fb5fd82c46fc4e278d2439334e4790",
+  "failedStep": "Capture Windows desktop",
+  "digest": "{\n  stage: 'Windows first-launch fallback',\n  message: 'Error: Windows WebDriver unavailable. First-launch fallback captured.\\n' +\n    '    at file:///D:/a/Viscosity-Code-2.0/Viscosity-Code-2.0/e2e-desktop/ui-smoke.mjs:350:11\\n' +\n    '    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)'\n}",
+  "failures": [
+    {
+      "step": "Capture Windows desktop",
+      "exitCode": 1,
+      "signal": null,
+      "digest": "{\n  stage: 'Windows first-launch fallback',\n  message: 'Error: Windows WebDriver unavailable. First-launch fallback captured.\\n' +\n    '    at file:///D:/a/Viscosity-Code-2.0/Viscosity-Code-2.0/e2e-desktop/ui-smoke.mjs:350:11\\n' +\n    '    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)'\n}"
+    }
+  ]
+}

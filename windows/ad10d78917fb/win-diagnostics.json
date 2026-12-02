@@ -1,0 +1,218 @@
+{
+  "platform": "win",
+  "webview2Version": "157.0.4341.60",
+  "stages": [
+    {
+      "stage": "greeting fallback",
+      "accent": "#d97757",
+      "background": "#faf9f5",
+      "devicePixelRatio": 1,
+      "errors": [],
+      "fonts": {
+        "body": "\"Inter Variable\", \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif",
+        "editor": null,
+        "families": {
+          "Inter Variable": true,
+          "JetBrains Mono Variable": false,
+          "Source Serif 4 Variable": true
+        },
+        "greeting": "\"Source Serif 4 Variable\", \"Source Serif 4\", Georgia, \"Times New Roman\", serif",
+        "loaded": [
+          "Source Serif 4 Variable",
+          "Inter Variable"
+        ],
+        "status": "loaded"
+      },
+      "innerSize": [
+        1028,
+        749
+      ],
+      "layout": "chat",
+      "messages": [],
+      "pid": 4664,
+      "themeType": "light",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0",
+      "violations": [],
+      "workers": [],
+      "zeroTransferResources": [
+        {
+          "name": "http://ipc.localhost/plugin%3Awindow%7Cset_theme",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/plugin%3Awebview%7Cset_webview_background_color",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/plugin%3Aevent%7Clisten",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/plugin%3Awindow%7Cset_theme",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/plugin%3Awebview%7Cset_webview_background_color",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/plugin%3Awindow%7Cset_theme",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/plugin%3Awebview%7Cset_webview_background_color",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        },
+        {
+          "name": "http://ipc.localhost/rpc",
+          "status": 200
+        }
+      ]
+    }
+  ],
+  "error": {
+    "stage": "Windows first-launch fallback",
+    "message": "Error: Windows WebDriver unavailable. First-launch fallback captured.\n    at file:///D:/a/Viscosity-Code-2.0/Viscosity-Code-2.0/e2e-desktop/ui-smoke.mjs:350:11\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)"
+  },
+  "webdriverBlocked": "SessionNotCreatedError: session not created: DevToolsActivePort file doesn't exist"
+}

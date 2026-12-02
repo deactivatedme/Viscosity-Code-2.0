@@ -1,0 +1,20 @@
+{
+  "smokeOutcome": "failure",
+  "commit": "cd2666a324842f1f795e3119cbbf0c09e8a5ca63",
+  "failedStep": "Check Windows WebDriver attach",
+  "digest": "    Updating crates.io index\n  Installing tauri-driver v2.2.0\nwarning: default toolchain implicitly overridden with `1.100.1-x86_64-pc-windows-msvc` by rustup toolchain file\n  |\n  = help: use `cargo +stable install` if you meant to use the stable toolchain\n  = note: rustup selects the toolchain based on the parent environment and not the environment of the package being installed\n    Updating crates.io index\n    Updating crates.io index\n  Installing C:\\Users\\runneradmin\\.cargo\\bin\\tauri-driver.exe\n   Installed package `tauri-driver v2.2.0` (executable `tauri-driver.exe`)\nMicrosoft Edge WebDriver 157.0.4341.60 (fbcb2989a6c61b72a4919fe1028e58e70131cd46); WebView2 157.0.4341.60; application D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\target\\debug\\viscosity-code-desktop.exe\ndefault: SessionNotCreatedError: session not created: DevToolsActivePort file doesn't exist\nexplicit: SessionNotCreatedError: session not created: DevToolsActivePort file doesn't exist\nAssertionError [ERR_ASSERTION]: Both EdgeDriver profile strategies failed",
+  "failures": [
+    {
+      "step": "Capture Windows desktop",
+      "exitCode": 1,
+      "signal": null,
+      "digest": "PASS win-01-greeting\nError: Error: Smoke step 7 (typeInEditor): Error: Smoke input is disabled or read-only\n    at ready (file:///D:/a/Viscosity-Code-2.0/Viscosity-Code-2.0/e2e-desktop/self-smoke.mjs:127:24)\n    at async file:///D:/a/Viscosity-Code-2.0/Viscosity-Code-2.0/e2e-desktop/self-smoke.mjs:140:22"
+    },
+    {
+      "step": "Check Windows WebDriver attach",
+      "exitCode": 1,
+      "signal": null,
+      "digest": "    Updating crates.io index\n  Installing tauri-driver v2.2.0\nwarning: default toolchain implicitly overridden with `1.100.1-x86_64-pc-windows-msvc` by rustup toolchain file\n  |\n  = help: use `cargo +stable install` if you meant to use the stable toolchain\n  = note: rustup selects the toolchain based on the parent environment and not the environment of the package being installed\n    Updating crates.io index\n    Updating crates.io index\n  Installing C:\\Users\\runneradmin\\.cargo\\bin\\tauri-driver.exe\n   Installed package `tauri-driver v2.2.0` (executable `tauri-driver.exe`)\nMicrosoft Edge WebDriver 157.0.4341.60 (fbcb2989a6c61b72a4919fe1028e58e70131cd46); WebView2 157.0.4341.60; application D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\target\\debug\\viscosity-code-desktop.exe\ndefault: SessionNotCreatedError: session not created: DevToolsActivePort file doesn't exist\nexplicit: SessionNotCreatedError: session not created: DevToolsActivePort file doesn't exist\nAssertionError [ERR_ASSERTION]: Both EdgeDriver profile strategies failed"
+    }
+  ]
+}

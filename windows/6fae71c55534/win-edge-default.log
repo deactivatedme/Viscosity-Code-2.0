@@ -1,0 +1,89 @@
+[1795937720.992][INFO]: Starting Microsoft Edge WebDriver 157.0.4341.60 (fbcb2989a6c61b72a4919fe1028e58e70131cd46) on port 49918
+[1795937720.992][INFO]: Please see https://aka.ms/WebDriverSecurity for suggestions on keeping Microsoft Edge WebDriver safe.
+[1795937720.998][INFO]: msedgedriver was started successfully on port 49918
+[1795937721.488][INFO]: [5b331ed7cee46e80496ed95002b8fd8f] COMMAND InitSession {
+   "capabilities": {
+      "alwaysMatch": {
+         "browserName": "webview2",
+         "ms:edgeChromium": true,
+         "ms:edgeOptions": {
+            "args": [ "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\tmp\\ui-smoke-QSi04s\\workspace" ],
+            "binary": "D:\\a\\Viscosity-Code-2.0\\Viscosity-Code-2.0\\target\\debug\\viscosity-code-desktop.exe"
+         },
+         "se:remoteUrl": "http://127.0.0.1:49917"
+      },
+      "firstMatch": [ {
+      } ]
+   }
+}
+[1795937721.490][INFO]: Populating Preferences file: {
+   "alternate_error_pages": {
+      "enabled": false
+   },
+   "autofill": {
+      "enabled": false
+   },
+   "browser": {
+      "check_default_browser": false
+   },
+   "distribution": {
+      "import_bookmarks": false,
+      "import_history": false,
+      "import_search_engine": false,
+      "make_chrome_default_for_user": false,
+      "skip_first_run_ui": true
+   },
+   "dns_prefetching": {
+      "enabled": false
+   },
+   "profile": {
+      "content_settings": {
+         "pattern_pairs": {
+            "https://*,*": {
+               "media-stream": {
+                  "audio": "Default",
+                  "video": "Default"
+               }
+            }
+         }
+      },
+      "default_content_setting_values": {
+         "geolocation": 1
+      },
+      "default_content_settings": {
+         "geolocation": 1,
+         "mouselock": 1,
+         "notifications": 1,
+         "popups": 1,
+         "ppapi-broker": 1
+      },
+      "password_manager_enabled": false
+   },
+   "safebrowsing": {
+      "enabled": false
+   },
+   "search": {
+      "suggest_enabled": false
+   },
+   "translate": {
+      "enabled": false
+   }
+}
+[1795937721.491][INFO]: Populating Local State file: {
+   "background_mode": {
+      "enabled": false
+   },
+   "ssl": {
+      "rev_checking": {
+         "enabled": false
+      }
+   }
+}
+[1795937721.492][INFO]: ChromeDriver supports communication with Chrome via pipes. This is more reliable and more secure.
+[1795937721.492][INFO]: Use the --remote-debugging-pipe Chrome switch instead of the default --remote-debugging-port to enable this communication mode.
+[1795937721.493][INFO]: WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = --allow-pre-commit-input --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-client-side-phishing-detection --disable-default-apps --disable-features=IgnoreDuplicateNavs,Prewarm --disable-hang-monitor --disable-popup-blocking --disable-prompt-on-repost --disable-sync --enable-automation --enable-logging --log-level=0 --no-first-run --no-service-autorun --password-store=basic --remote-debugging-port=0 --test-type=webdriver --use-mock-keychain
+[1795937721.493][INFO]: Launching Microsoft Edge: "D:\a\Viscosity-Code-2.0\Viscosity-Code-2.0\target\debug\viscosity-code-desktop.exe" --d:\a\viscosity-code-2.0\viscosity-code-2.0\tmp\ui-smoke-qsi04s\workspace
+[1795937781.518][INFO]: Failed to connect to msedge. Attempting to kill it.
+[1795937781.664][INFO]: [5b331ed7cee46e80496ed95002b8fd8f] RESPONSE InitSession ERROR session not created: DevToolsActivePort file doesn't exist
+[1795937781.664][DEBUG]: Log type 'driver' lost 0 entries on destruction
+[1795937781.664][DEBUG]: Log type 'browser' lost 0 entries on destruction
